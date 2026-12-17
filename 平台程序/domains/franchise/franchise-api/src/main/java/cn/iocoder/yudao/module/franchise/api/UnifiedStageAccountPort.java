@@ -36,6 +36,9 @@ public interface UnifiedStageAccountPort {
     /** 工程锁后核验原合同、原客户及完整的有效期次，不把缺失依据当作无需收款。 */
     default boolean lockGatePlan(PostSnapshot post, Long customerId, long contractId, Integer expectedVersion) { return false; }
 
+    /** 仅供只读入口提示；写入须在工程锁内重新调用 lockGatePlan。 */
+    default boolean readGatePlan(PostSnapshot post, Long customerId, long contractId, Integer expectedVersion) { return false; }
+
     /** 期次累计实收（分；Σ 该期全部分笔 = 已收-退回的净口径由 sales 侧保证） */
     long stageCollectedCents(PostSnapshot post, long contractId, String stage);
 

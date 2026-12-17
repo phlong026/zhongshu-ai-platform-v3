@@ -258,6 +258,24 @@ public class EngCollectionService {
         }, companyId, LocalDate.now(COLLECTION_BUSINESS_ZONE), projectId);
     }
 
+    /** Only a verified owner reading a retained roof receipt needs this hint. The command rechecks under lock. */
+    public Map<String,Object> toppingReopen(PostSnapshot post, long projectId, List<Map<String,Object>> records) {
+        if (!"store".equals(post.orgType()) || !java.util.Set.of("engineer","project-manager").contains(post.roleCode())
+                || records.stream().noneMatch(r -> "CAP_DONE".equals(r.get("stage")) || "TOPPING".equals(r.get("stage"))))
+            return Map.of();
+        var project = projectService.requireProject(post, projectId);
+        if (!canViewProjectAmounts(post, project)) return Map.of();
+        var nodes = planNodes.selectByProject(post.orgId(), projectId).stream()
+                .filter(n -> FrEngPlanNodeDO.MILESTONE_TOPPING.equals(n.getMilestone())
+                        && FrEngPlanNodeDO.STATUS_DONE.equals(n.getStatus())).toList();
+        if (nodes.size() != 1) return Map.of();
+        var node = nodes.get(0);
+        var block = planService.toppingBlock(post, project, node, false);
+        return Map.of("projectId",Long.toString(projectId),"nodeId",node.getId().toString(),
+                "userId",Long.toString(post.userId()),"postId",Long.toString(post.postId()),
+                "cleared",block == null,"reason",block == null ? "" : block);
+    }
+
     public List<Map<String,Object>> declarations(PostSnapshot post,long projectId) {
         var project=projectService.requireProject(post,projectId);
         if (!canViewProjectAmounts(post,project)) return List.of();

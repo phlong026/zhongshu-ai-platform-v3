@@ -38,8 +38,17 @@ public class UnifiedStageAccountAdapter implements UnifiedStageAccountPort {
 
     @Override
     public boolean lockGatePlan(PostSnapshot post, Long customerId, long contractId, Integer expectedVersion) {
+        return gatePlan(post, customerId, contractId, expectedVersion, true);
+    }
+
+    @Override
+    public boolean readGatePlan(PostSnapshot post, Long customerId, long contractId, Integer expectedVersion) {
+        return gatePlan(post, customerId, contractId, expectedVersion, false);
+    }
+
+    private boolean gatePlan(PostSnapshot post, Long customerId, long contractId, Integer expectedVersion, boolean lock) {
         if (customerId == null || !Long.valueOf(contractId).equals(activeContractId(post, customerId))) return false;
-        var c = contracts.lockById(contractId);
+        var c = lock ? contracts.lockById(contractId) : contracts.selectById(contractId);
         if (c == null || c.getCompanyId() != post.orgId() || !customerId.equals(c.getCustomerId())
                 || (expectedVersion != null && !expectedVersion.equals(c.getPaymentPlanVersion()))
                 || !"SIGNED".equals(c.getStatus()) || c.getSignedDate() == null

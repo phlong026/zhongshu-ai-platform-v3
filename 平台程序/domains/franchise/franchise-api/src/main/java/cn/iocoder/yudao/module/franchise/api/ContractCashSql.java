@@ -90,6 +90,54 @@ public final class ContractCashSql {
                         AND (b.commission_id IS NULL OR other_project.source_commission_id=b.commission_id)))))
         """;
 
+    /** Presence of a cash fact must not depend on a positive (or still present) legacy term.
+     * A disconnected receipt is not a refund. Only one uniquely owned, fully reversed claim can clear it.
+     * cfg(org,today,project_id) identifies the engineering project, never a customer-wide fallback. */
+    public static final String UNLINKED_TOPPING_UNCLEARED = """
+        SELECT EXISTS (
+          SELECT 1 FROM cfg d JOIN fr_eng_project p ON p.company_id=d.org AND p.id=d.project_id
+          JOIN fr_eng_collection x ON x.company_id=p.company_id AND x.project_id=p.id
+        """ + AGREEMENT_RECEIPT_JOIN + """
+            AND NOT EXISTS (SELECT 1 FROM fr_eng_collection other WHERE other.company_id=x.company_id
+              AND other.receipt_id=x.receipt_id AND other.id<>x.id)
+            AND NOT EXISTS (SELECT 1 FROM fr_sale_stage_receipt sr WHERE sr.company_id=x.company_id
+              AND sr.receipt_id=x.receipt_id)
+          LEFT JOIN (
+        """ + CLIENT_REFUNDS_AT_CUTOFF + """
+          ) f ON f.company_id=x.company_id AND f.receipt_id=x.receipt_id
+          WHERE x.stage IN ('CAP_DONE','TOPPING') AND x.occurred_at<=d.today
+            -- A valid formal receipt follows its current stage, including legitimate reassignment.
+            AND NOT EXISTS (SELECT 1 FROM fr_sale_stage_receipt a JOIN fr_sale_payment_stage s
+              ON s.id=a.stage_id AND s.company_id=a.company_id AND s.contract_id=a.contract_id AND NOT s.deleted
+              WHERE a.company_id=p.company_id AND a.contract_id=p.sale_contract_id AND a.receipt_id=x.receipt_id
+                AND s.customer_id=p.customer_id)
+            AND NOT (r.id IS NOT NULL AND r.received_date IS NOT NULL AND r.received_date<=d.today
+              AND (r.status='已撤销' OR r.status='已登记' AND LEAST(r.amount_cents,x.amount_cents)<=COALESCE(f.refunded,0))))
+        """;
+
+    /** Check ownership before using a formal stage net. A null node index selects delivery installments. */
+    public static final String PROJECT_GATE_VERIFIED = """
+        SELECT EXISTS (
+          SELECT 1 FROM cfg d JOIN fr_eng_project p ON p.company_id=d.org AND p.id=d.project_id
+          WHERE p.sale_contract_id=d.contract_id
+            AND NOT EXISTS (SELECT 1 FROM fr_eng_project other WHERE other.company_id=p.company_id
+              AND other.sale_contract_id=p.sale_contract_id AND other.id<>p.id)
+            AND NOT EXISTS (
+              SELECT 1 FROM fr_sale_payment_stage s
+              JOIN LATERAL (SELECT a.*,p.id project_id FROM fr_sale_stage_receipt a
+                  WHERE a.company_id=s.company_id AND a.stage_id=s.id) x ON true
+        """ + AGREEMENT_RECEIPT_JOIN + """
+              WHERE s.company_id=p.company_id AND s.contract_id=p.sale_contract_id AND NOT s.deleted
+                AND CASE WHEN d.node_idx IS NULL THEN NOT s.after_delivery ELSE
+                  s.stage='CAP_DONE' OR s.trigger_type='LEGACY_TOPPING'
+                  OR (s.trigger_type='NODE_COMPLETED' AND s.trigger_node_index=d.node_idx) END
+                AND (x.contract_id<>s.contract_id OR r.id IS NULL OR r.received_date IS NULL
+                  OR (d.node_idx IS NOT NULL AND r.received_date>d.today AND EXISTS (
+                    SELECT 1 FROM fr_eng_collection mirror WHERE mirror.company_id=p.company_id
+                      AND mirror.project_id=p.id AND mirror.receipt_id=x.receipt_id AND mirror.occurred_at<=d.today))
+                  OR r.status NOT IN ('已登记','已撤销'))))
+        """;
+
     /**
      * Current, read-only legacy terms. Supply cfg(org,today), agreement_projects(company_id,id)
      * already scoped to the reader, and ATTRIBUTION. A null amount means an unverifiable term,

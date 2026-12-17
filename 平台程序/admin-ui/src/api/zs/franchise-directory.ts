@@ -92,8 +92,8 @@ export const getFranchiseDirectory = (params: {
   pageSize: number
 }): Promise<{ list: DirectoryItem[]; total: number }> => request.get({ url: base, params })
 
-export const getDirectoryCandidates = (keyword: string): Promise<DirectoryItem[]> =>
-  request.get({ url: `${base}/candidates`, params: { keyword } })
+export const getDirectoryCandidates = (keyword: string, brandId?: string): Promise<DirectoryItem[]> =>
+  request.get({ url: `${base}/candidates`, params: { keyword, brandId } })
 
 export const getDirectoryRegions = (): Promise<MapRegion[]> =>
   request.get({ url: `${base}/regions` })
@@ -136,6 +136,7 @@ export const onboardFromDirectory = (data: {
   expectedVersion: number
   brandIds?: string[]
   districtCode: string
+  accountDisplayName?: string
   adminName: string
   adminMobile: string
   areaPinyin?: string

@@ -767,6 +767,188 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(engCollectTodo(engineer)).as("补收后催收消失").isNull();
     }
 
+    private long b02ManualProject() {
+        long id = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,customer_name,name,manager_user_id,assigned_engineer_user_id,
+                    source_type,revision,author_user_id,actual_start_at)
+                VALUES(?,?,'合成客户',?,?,?,'MANUAL',1,?,CURRENT_DATE)
+                """, id,store.orgId(),"历史工程" + id,engineer.userId(),engineer.userId(),engineer.userId());
+        jdbc.update("INSERT INTO fr_eng_closure(id,company_id,project_id) VALUES(?,?,?)",
+                IDS.incrementAndGet(),store.orgId(),id);
+        return id;
+    }
+
+    private long b02CompletedRoof(long project) {
+        long node = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date,completed_at)
+                VALUES (?,?,?,9,'封顶节点','TOPPING','DONE',CURRENT_DATE,CURRENT_DATE)
+                """, node,store.orgId(),project);
+        return node;
+    }
+
+    private void b02LegacyCash(long project, String stage, Long receipt) {
+        jdbc.update("""
+                INSERT INTO fr_eng_collection(id,company_id,project_id,stage,amount_cents,transaction_no,occurred_at,
+                  file_asset_id,receipt_id,purpose,registrar_user_id)
+                VALUES(?,?,?,?,10000,?,CURRENT_DATE,9002,?,?,?)
+                """, IDS.incrementAndGet(),store.orgId(),project,stage,txn(),receipt,
+                "BASE_DONE".equals(stage) ? "基础完成款" : "工程尾款",engineer.userId());
+    }
+
+    private void b02AssertReview(long project, long node) {
+        assertThatThrownBy(() -> asRun(engineer, () -> planService.reopenNode(engineer,project,node,"调整",idem())))
+                .isInstanceOfSatisfying(ServiceException.class, ex -> {
+                    assertThat(ex.getCode()).isEqualTo(1115000003);
+                    assertThat(ex.getMessage()).contains("核对原单");
+                });
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_plan_node WHERE id=?",String.class,node)).isEqualTo("DONE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE aggregate_id=? AND command='eng-node-reopen'",
+                Integer.class, project)).isZero();
+    }
+
+    @Test
+    void b02HistoricalRoofCollectionSurvivesMissingZeroAndMismatchedTerm() {
+        long project = b02ManualProject(), node = b02CompletedRoof(project);
+        b02LegacyCash(project,"CAP_DONE",null);
+        b02AssertReview(project,node);
+        jdbc.update("INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents) VALUES(?,?,?,'CAP_DONE',0)",
+                IDS.incrementAndGet(),store.orgId(),project);
+        b02AssertReview(project,node);
+        jdbc.update("UPDATE fr_eng_collection_term SET stage='TOPPING',amount_cents=10000 WHERE project_id=?",project);
+        b02AssertReview(project,node);
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_eng_collection WHERE project_id=?",
+                Long.class,project)).isEqualTo(10000L);
+    }
+
+    @Test
+    void b02HistoricalRoofOnlyEffectiveNetBlocksAndNoUnrelatedMoneyIsBorrowed() {
+        long project = b02ManualProject(), node = b02CompletedRoof(project), receipt = IDS.incrementAndGet();
+        b02LegacyCash(project,"TOPPING",receipt);
+        b02AssertReview(project,node); // 仅有失联收据，不能当已冲销
+        jdbc.update("""
+                INSERT INTO fr_fin_receipt(id,company_id,project_id,source_type,name,amount_cents,status,received_date,registrar_user_id)
+                VALUES(?,?,?,'engineering','历史封顶款',10000,'已登记',CURRENT_DATE,?)
+                """,receipt,store.orgId(),project,finance.userId());
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,operator_user_id,refund_direction,date)
+                VALUES(?,?,?,9999,'已核实','部分退回',?,'client',CURRENT_DATE)
+                """,IDS.incrementAndGet(),receipt,store.orgId(),finance.userId());
+        b02AssertReview(project,node); // 剩 1 分也不可撤
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,operator_user_id,refund_direction,date)
+                VALUES(?,?,?,1,'已核实','退清',?,'client',CURRENT_DATE)
+                """,IDS.incrementAndGet(),receipt,store.orgId(),finance.userId());
+        jdbc.update("UPDATE fr_fin_receipt SET project_id=? WHERE id=?",projectId,receipt);
+        b02AssertReview(project,node); // 别的项目退清，不能拿来抵本项目封顶款
+        jdbc.update("UPDATE fr_fin_receipt SET project_id=?,received_date=CURRENT_DATE+2 WHERE id=?",project,receipt);
+        b02AssertReview(project,node); // 历史记录与未来日期冲突，不能当已退清
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=CURRENT_DATE WHERE id=?",receipt);
+        b02LegacyCash(project,"BASE_DONE",null);
+        b02LegacyCash(b02ManualProject(),"CAP_DONE",null);
+        as(engineer, () -> planService.reopenNode(engineer,project,node,"调整",idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_plan_node WHERE id=?",String.class,node)).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.queryForObject("SELECT sum(amount_cents) FROM fr_fin_refund WHERE receipt_id=?",Long.class,receipt))
+                .isEqualTo(10000L);
+    }
+
+    @Test
+    void b02FormalOrphanReceiptNeedsReviewButReassignmentFollowsItsActualNonRoofStage() {
+        long node = b02CompletedRoof(projectId), stage = stageRowOf(contractsActiveId(),"CAP_DONE");
+        as(finance, () -> contracts.collect(finance, stage,
+                new SaleContractService.CollectCommand(10000L,"bank",txn(),LocalDate.now()),idem()));
+        long receipt = jdbc.queryForObject("SELECT receipt_id FROM fr_sale_stage_receipt WHERE stage_id=?",Long.class,stage);
+        b02LegacyCash(projectId,"CAP_DONE",receipt);
+        jdbc.update("DELETE FROM fr_sale_stage_receipt WHERE receipt_id=?",receipt);
+        b02AssertReview(projectId,node);
+        jdbc.update("""
+                INSERT INTO fr_sale_stage_receipt(id,company_id,contract_id,stage_id,receipt_id,amount_cents)
+                VALUES(?,?,?,?,?,10000)
+                """,IDS.incrementAndGet(),store.orgId(),contractsActiveId(),signStageId,receipt);
+        as(engineer, () -> planService.reopenNode(engineer,projectId,node,"调整",idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_plan_node WHERE id=?",String.class,node)).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
+    void b02ReadHintUsesActualRefundAndReopenRechecksAfterItChanges() {
+        long node = b02CompletedRoof(projectId), stage = stageRowOf(contractsActiveId(),"CAP_DONE");
+        as(finance, () -> contracts.collect(finance, stage,
+                new SaleContractService.CollectCommand(10000L,"bank",txn(),LocalDate.now()),idem()));
+        long receipt = jdbc.queryForObject("SELECT receipt_id FROM fr_sale_stage_receipt WHERE stage_id=?",Long.class,stage);
+        b02LegacyCash(projectId,"CAP_DONE",receipt);
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngCollectionController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"collections",collectionService);
+        assertThat(as(engineer, () -> controller.summary(projectId,null)).getData()).doesNotContainKey("toppingReopen");
+        var blocked = (Map<?,?>) as(engineer, () -> controller.summary(projectId,"verified-v1")).getData().get("toppingReopen");
+        assertThat(blocked.get("cleared")).isEqualTo(false);
+        // 到日工程留痕与未来收据冲突需核原单；两边均未到日则不把未来款当实收。
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=CURRENT_DATE+2 WHERE id=?",receipt);
+        b02AssertReview(projectId,node);
+        jdbc.update("UPDATE fr_eng_collection SET occurred_at=CURRENT_DATE+2 WHERE receipt_id=?",receipt);
+        var future = (Map<?,?>) as(engineer, () -> controller.summary(projectId,"verified-v1")).getData().get("toppingReopen");
+        assertThat(future.get("cleared")).isEqualTo(true);
+        jdbc.update("UPDATE fr_eng_collection SET occurred_at=CURRENT_DATE WHERE receipt_id=?",receipt);
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=CURRENT_DATE WHERE id=?",receipt);
+        long refund = IDS.incrementAndGet();
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,receipt_id,company_id,amount_cents,status,reason,operator_user_id,refund_direction,date)
+                VALUES(?,?,?,10000,'已核实','退清',?,'client',CURRENT_DATE)
+                """,refund,receipt,store.orgId(),finance.userId());
+        assertThat(as(engineer, () -> controller.summary(projectId,"verified-v1")).getData().get("toppingReopen"))
+                .isEqualTo(Map.of("cleared",true,"reason","","nodeId",Long.toString(node),"projectId",Long.toString(projectId),
+                        "userId",Long.toString(engineer.userId()),"postId",Long.toString(engineer.postId())));
+        jdbc.update("UPDATE fr_fin_refund SET amount_cents=9999 WHERE id=?",refund);
+        assertError(() -> asRun(engineer, () -> planService.reopenNode(engineer,projectId,node,"调整",idem())),
+                cn.iocoder.yudao.module.franchise.engineering.enums.FranchiseEngineeringErrorCodes.NODE_ACTION_INVALID);
+        jdbc.update("UPDATE fr_fin_refund SET amount_cents=10000 WHERE id=?",refund);
+        as(engineer, () -> planService.reopenNode(engineer,projectId,node,"调整",idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_plan_node WHERE id=?",String.class,node)).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_eng_collection WHERE receipt_id=?",Long.class,receipt))
+                .isEqualTo(10000L);
+    }
+
+    @Test
+    void b02NoRoofPaymentStillAllowsReopenWithoutAnAgreement() {
+        long project = b02ManualProject(), node = b02CompletedRoof(project);
+        as(engineer, () -> planService.reopenNode(engineer,project,node,"调整",idem()));
+        assertThat(jdbc.queryForObject("SELECT status FROM fr_eng_plan_node WHERE id=?",String.class,node)).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
+    void b02SharedContractCannotClearTwoProjectsOrAuthoriseReopen() {
+        long other = b02ManualProject(), contract = contractsActiveId(), node = b02CompletedRoof(projectId);
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE WHERE id=?",projectId);
+        jdbc.update("UPDATE fr_sale_payment_stage SET after_delivery=true WHERE contract_id=?",contract);
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=?,customer_id=? WHERE id=?",contract,customerId,other);
+        var cmd = new EngClosureService.DeliverCommand(LocalDate.now(),"接收人",null,9002L,"交付");
+        b02AssertReview(projectId,node);
+        assertError(() -> asRun(engineer, () -> closureService.deliver(engineer,projectId,cmd,idem())), GATE_NOT_MET);
+        jdbc.update("UPDATE fr_eng_project SET sale_contract_id=NULL WHERE id=?",other);
+        as(engineer, () -> closureService.deliver(engineer,projectId,cmd,idem()));
+        assertThat(jdbc.queryForObject("SELECT delivered_at FROM fr_eng_closure WHERE project_id=?",LocalDate.class,projectId))
+                .isEqualTo(cmd.date());
+    }
+
+    @Test
+    void b02ReceiptWithConflictingProjectOrCustomerCannotClearTheContract() {
+        long other = b02ManualProject(), contract = contractsActiveId();
+        as(finance, () -> contracts.collect(finance, signStageId,
+                new SaleContractService.CollectCommand(40000000L, "bank", txn(), LocalDate.now()), idem()));
+        long receipt = jdbc.queryForObject("SELECT receipt_id FROM fr_sale_stage_receipt WHERE stage_id=?",Long.class,signStageId);
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE WHERE id=?",projectId);
+        jdbc.update("UPDATE fr_sale_payment_stage SET after_delivery=true WHERE contract_id=? AND id<>?",contract,signStageId);
+        var cmd = new EngClosureService.DeliverCommand(LocalDate.now(),"接收人",null,9002L,"交付");
+        jdbc.update("UPDATE fr_fin_receipt SET project_id=? WHERE id=?",other,receipt);
+        assertError(() -> asRun(engineer, () -> closureService.deliver(engineer,projectId,cmd,idem())), GATE_NOT_MET);
+        jdbc.update("UPDATE fr_fin_receipt SET project_id=?,customer_id=? WHERE id=?",projectId,IDS.incrementAndGet(),receipt);
+        assertError(() -> asRun(engineer, () -> closureService.deliver(engineer,projectId,cmd,idem())), GATE_NOT_MET);
+        jdbc.update("UPDATE fr_fin_receipt SET customer_id=? WHERE id=?",customerId,receipt);
+        as(engineer, () -> closureService.deliver(engineer,projectId,cmd,idem()));
+        assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_receipt WHERE id=?",Long.class,receipt)).isEqualTo(40000000L);
+    }
+
     @Test
     void b02NoBeforeDeliveryStagesIsNotTheSameAsMissingOrVoidedContract() {
         long contract = contractsActiveId();

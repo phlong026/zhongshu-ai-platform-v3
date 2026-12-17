@@ -22,6 +22,7 @@
           />
         </el-select>
         <span v-if="searchError" class="field-error">{{ searchError }}</span>
+        <span v-else class="preview-muted">先输入门店名称查询，确认没有原档后再选手动开户。</span>
       </el-form-item>
       <el-alert
         v-if="record"
@@ -58,6 +59,16 @@
           />
         </el-select>
         <span v-if="regionError" class="field-error">地区加载失败，请重新打开本页。</span>
+      </el-form-item>
+      <el-form-item v-if="eligible" label="开户名称" required>
+        <el-input
+          v-model.trim="accountDisplayName"
+          :disabled="busy"
+          maxlength="30"
+          show-word-limit
+          placeholder="请填写能区分门店的开户名称"
+        />
+        <span class="preview-muted">保留名录原名。超长请填 30 字以内简称，同名异店请加品牌或门店标识。</span>
       </el-form-item>
       <el-form-item label="老板姓名">
         <el-input
@@ -154,8 +165,8 @@ import type { FranchiseBrand } from '@/api/zs/brand-management'
 import FranchiseBrandSelect from './FranchiseBrandSelect.vue'
 import { buildCredentialCopyText, orderedFranchiseBrands } from './franchiseAccountForm'
 
-const props = defineProps<{ initialRecord?: DirectoryItem | null }>()
-const emit = defineEmits<{ busy: [value: boolean] }>()
+const props = defineProps<{ initialRecord?: DirectoryItem | null; brandId?: string }>()
+const emit = defineEmits<{ busy: [value: boolean]; searched: [value: boolean] }>()
 const candidates = ref<DirectoryItem[]>([])
 const regions = ref<MapRegion[]>([])
 const selectedId = ref('')
@@ -164,6 +175,8 @@ const selectedBrands = ref<FranchiseBrand[]>([])
 const districtCode = ref('')
 const adminName = ref('')
 const adminMobile = ref('')
+const accountDisplayName = ref('')
+const previewedName = ref('')
 const ownerPinyin = ref('')
 const remark = ref('')
 const busy = ref(false)
@@ -203,7 +216,7 @@ const selectedDistrict = computed(() =>
 const eligible = computed(
   () =>
     !!record.value &&
-    record.value.recordType === 'FRANCHISE' &&
+    inScope(record.value) &&
     record.value.matchStatus === 'RESOLVED' &&
     !record.value.linkedOrgId &&
     districtOptions.value.length > 0 &&
@@ -213,7 +226,10 @@ const canSubmit = computed(
   () =>
     eligible.value &&
     !!selectedDistrict.value &&
+    !!accountDisplayName.value.trim() &&
+    accountDisplayName.value.trim().length <= 30 &&
     !!preview.value &&
+    previewedName.value === accountDisplayName.value.trim() &&
     !previewLoading.value &&
     !busy.value &&
     /^1\d{10}$/.test(adminMobile.value)
@@ -226,6 +242,10 @@ function clearCredentials() {
   copyFallback.value = ''
 }
 
+function inScope(item: DirectoryItem) {
+  return item.recordType === 'FRANCHISE' && (!props.brandId || item.brandId === props.brandId)
+}
+
 function candidateLabel(item: DirectoryItem) {
   return [item.brandName || item.brand, item.name, item.originalRegionText,
     item.linkedOrgId ? '已开户' : item.matchStatus === 'RESOLVED' ? '待开户' : '区县待确认'
@@ -235,13 +255,16 @@ function candidateLabel(item: DirectoryItem) {
 async function searchCandidates(keyword = '') {
   if (!active) return
   const generation = ++searchGeneration
+  emit('searched', false)
   searching.value = true
   searchError.value = ''
   try {
-    const rows = (await getDirectoryCandidates(keyword)).filter((item) => item.recordType === 'FRANCHISE')
+    const rows = (await getDirectoryCandidates(keyword.trim(), props.brandId)).filter(inScope)
     if (!active || generation !== searchGeneration) return
     candidates.value =
-      record.value && !rows.some((r) => r.id === record.value?.id) ? [record.value, ...rows] : rows
+      record.value && inScope(record.value) && !rows.some((r) => r.id === record.value?.id)
+        ? [record.value, ...rows] : rows
+    emit('searched', !!keyword.trim())
   } catch (error: any) {
     if (!active || generation !== searchGeneration) return
     searchError.value = error?.msg || error?.message || '名录加载失败，请重新搜索'
@@ -252,7 +275,7 @@ async function searchCandidates(keyword = '') {
 
 function selectRecord(id: string) {
   if (busy.value) return
-  const next = candidates.value.find((r) => r.id === id && r.recordType === 'FRANCHISE') || null
+  const next = candidates.value.find((r) => r.id === id && inScope(r)) || null
   if (next?.id !== record.value?.id) {
     selectedBrands.value = []
     adminName.value = ''
@@ -260,6 +283,8 @@ function selectRecord(id: string) {
     ownerPinyin.value = ''
     remark.value = ''
   }
+  const original = next?.name?.trim() || ''
+  accountDisplayName.value = original.length <= 30 ? original : ''
   record.value = next
   districtCode.value = districtOptions.value.length === 1 ? districtOptions.value[0].code : ''
   clearCredentials()
@@ -273,15 +298,21 @@ function schedulePreview() {
   previewError.value = ''
   previewLoading.value = false
   if (!active || !eligible.value || !selectedDistrict.value || !adminName.value.trim()) return
+  if (!accountDisplayName.value.trim() || accountDisplayName.value.trim().length > 30) {
+    previewError.value = '请填写 30 字以内的开户名称，名录原名不会改动'
+    return
+  }
   previewLoading.value = true
   timer = setTimeout(async () => {
     const region = selectedDistrict.value
     const selected = record.value
     if (!region || !selected) return
     try {
+      const displayName = accountDisplayName.value.trim()
       const data = await previewFranchise({
         brand: selected.brandName || selected.brand,
         brandId: directoryBrand.value?.id,
+        customOrgName: displayName,
         brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
         province: region.provinceName,
         city: region.cityName,
@@ -289,10 +320,17 @@ function schedulePreview() {
         adminName: adminName.value.trim(),
         ownerPinyin: ownerPinyin.value.trim() || undefined
       })
-      if (active && generation === previewGeneration) preview.value = data
+      if (active && generation === previewGeneration) {
+        previewedName.value = displayName
+        preview.value = data
+      }
     } catch (error: any) {
-      if (active && generation === previewGeneration)
-        previewError.value = error?.msg || error?.message || '账号预览失败，请检查姓名和区县'
+      if (active && generation === previewGeneration) {
+        const reason = error?.msg || error?.message || '账号预览失败，请检查姓名和区县'
+        previewError.value = /不属于当前品牌|同名/.test(reason)
+          ? reason + '。如是不同门店，请在开户名称中加入品牌或分店标识'
+          : reason
+      }
     } finally {
       if (active && generation === previewGeneration) previewLoading.value = false
     }
@@ -310,6 +348,9 @@ async function submit() {
     const response = await onboardFromDirectory({
       recordId: selected.id,
       expectedVersion: selected.version,
+      accountDisplayName: accountDisplayName.value.trim() === selected.name
+        ? undefined
+        : accountDisplayName.value.trim(),
       brandIds: directoryBrand.value ? selectedBrandIds.value : undefined,
       districtCode: districtCode.value,
       adminName: adminName.value.trim(),
@@ -346,7 +387,7 @@ async function copyCredentials() {
 }
 
 watch(
-  [districtCode, adminName, ownerPinyin, () => selectedBrandIds.value.join(',')],
+  [districtCode, accountDisplayName, adminName, ownerPinyin, () => selectedBrandIds.value.join(',')],
   () => {
     clearCredentials()
     schedulePreview()
@@ -359,7 +400,7 @@ watch([adminMobile, remark], clearCredentials)
 watch(
   () => props.initialRecord,
   (value) => {
-    if (!value || value.recordType !== 'FRANCHISE' || busy.value) return
+    if (!value || !inScope(value) || busy.value) return
     candidates.value = [value, ...candidates.value.filter((r) => r.id !== value.id)]
     selectedId.value = value.id
     selectRecord(value.id)

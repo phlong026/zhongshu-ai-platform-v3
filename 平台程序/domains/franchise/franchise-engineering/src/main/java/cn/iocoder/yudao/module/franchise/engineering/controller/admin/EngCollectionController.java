@@ -47,7 +47,12 @@ public class EngCollectionController {
         boolean verified = ReceivableReadView.verified(readView);
         var result = new java.util.LinkedHashMap<String,Object>();
         result.put("stages", collections.summary(reader, id, verified));
-        result.put("records", collections.list(reader, id));
+        var records = collections.list(reader, id);
+        result.put("records", records);
+        if (verified) {
+            var hint = collections.toppingReopen(reader, id, records);
+            if (!hint.isEmpty()) result.put("toppingReopen",hint);
+        }
         result.put("declarations", collections.declarations(reader, id));
         result.put("declarationResubmitVersion",1);
         if (verified) result.put(ReceivableReadView.PARAMETER, ReceivableReadView.VERIFIED_V1);

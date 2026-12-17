@@ -158,7 +158,7 @@ public class EngClosureService {
         if (contractId == null && project.getCustomerId() != null
                 && unifiedStages.activeContractId(post,project.getCustomerId()) != null) return review;
         if (contractId != null) {
-            if (!unifiedStages.lockGatePlan(post, project.getCustomerId(), contractId,project.getPaymentPlanVersion())) return review;
+            if (!planService.verifyGatePlan(post, project, null, true)) return review;
             return jdbcTemplate.query("""
                     WITH cfg AS (SELECT ?::bigint org, ?::date today)
                     SELECT s.id, COALESCE(s.label,s.stage) AS label, s.amount_cents,
