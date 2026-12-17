@@ -231,6 +231,7 @@ test('500 名客户返回时旧服务缺少前缀：弃旧后按原筛选完整�
   page.filterCustomers();page.onHide();calls.length=0;
   legacy=true;rows[1]={...rows[1],id:'5001'};
   await page.loadPlatformList();
+  assert.equal(calls[0].stablePrefix,true);
   assert.equal(calls.length,1);
   assert.equal(page.data.customers.length,0);
   assert.equal(page.data.visibleCustomers.length,0);
@@ -242,7 +243,7 @@ test('500 名客户返回时旧服务缺少前缀：弃旧后按原筛选完整�
   await page.retryPlatform();
   assert.equal(page.data.customers.length,500);assert.equal(page.data.visibleCustomers.length,480);
   assert.deepEqual(calls.map(q=>q.pageNo),[1,2,3,4,5,6,7,8,9,10]);
-  assert.ok(calls.every(q=>q.keyword==='李'&&q.followFilter==='DUE'&&q.pageSize===50&&!q.previousPrefix));
+  assert.ok(calls.every(q=>q.keyword==='李'&&q.followFilter==='DUE'&&q.pageSize===50&&!q.stablePrefix&&!q.previousPrefix));
   assert.equal(page.data.selectedStage,stage);
   assert.equal(page.__pageNo,10);
   assert.ok(page.data.customers.some(row=>row.id==='5001'));
