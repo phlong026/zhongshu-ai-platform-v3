@@ -1002,7 +1002,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   String period=java.time.YearMonth.from(today).toString();
   jdbc.execute("ALTER TABLE fr_customer ADD last_follow_at timestamptz, ADD next_visit_date date");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
-  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,revision bigserial)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,step_code text,status text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
   jdbc.update("""
@@ -1059,11 +1060,17 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   long org=boss.orgId(), member=boss.userId();
   jdbc.execute("CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,owner_user_id bigint,name text,summary text,last_follow_at timestamptz,next_visit_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
-  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,revision bigserial)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,step_code text,status text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
   jdbc.update("INSERT INTO fr_customer VALUES(11,?,?,'两处都有','',NULL,NULL),(12,?,?,'只有旧记录','',NULL,NULL),(13,?,?,'只有八步记录','',NULL,NULL),(14,?,?,'非本月','',NULL,NULL),(21,?,?,'其他门店','',NULL,NULL)",org,member,org,member,org,member,org,member,org+1,member);
   jdbc.update("INSERT INTO fr_customer_workflow VALUES(51,?,11,'ACTIVE'),(53,?,13,'ACTIVE'),(54,?,14,'ACTIVE'),(61,?,21,'ACTIVE')",org,org,org,org+1);
+  jdbc.update("""
+    INSERT INTO fr_customer_workflow_step VALUES
+    (51,?,'INTRODUCTION','COMPLETED','2026-11-05'),(53,?,'INTRODUCTION','COMPLETED','2026-11-30'),
+    (54,?,'INTRODUCTION','DRAFT','2026-11-12'),(61,?,'INTRODUCTION','COMPLETED','2026-11-06')
+    """,org,org,org,org+1);
   jdbc.update("""
     INSERT INTO fr_customer_workflow_event VALUES
     (51,?,?,'INTRODUCTION','SAVE','2026-11-03'),(51,?,?,'INTRODUCTION','COMPLETE','2026-11-05'),
@@ -1081,6 +1088,13 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(row).containsEntry("visits",3L);
   var records=(List<Map<String,Object>>)team.records(boss,"business","2026-11",member,"visitCustomers",1).get("rows");
   assertThat(records).extracting(m->m.get("id")).containsExactly("11","12","13");
+  jdbc.update("UPDATE fr_customer_workflow_step SET occurred_on='2026-10-31' WHERE workflow_id=53");
+  jdbc.update("INSERT INTO fr_customer_workflow_event VALUES (53,?,?,'INTRODUCTION','COMPLETE','2026-10-31')",org,member+1);
+  var previous=(List<Map<String,Object>>)team.records(boss,"business","2026-10",member,"visitCustomers",1).get("rows");
+  assertThat(previous).extracting(m->m.get("id")).containsExactly("13","14");
+  var current=(List<Map<String,Object>>)team.records(boss,"business","2026-11",member,"visitCustomers",1).get("rows");
+  assertThat(current).extracting(m->m.get("id")).containsExactly("11","12");
+  assertThat(team.members(boss,"business","2026-10")).noneMatch(item->Long.toString(member+1).equals(item.get("id"))&&((Number)item.get("visits")).longValue()>0);
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
@@ -1180,7 +1194,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   createHomeCommissionTables();
   jdbc.execute("ALTER TABLE fr_customer ADD last_follow_at timestamptz, ADD next_visit_date date");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
-  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,note text,created_at timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,note text,created_at timestamptz,revision bigserial)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,step_code text,status text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date,note text,create_time timestamptz)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_step_supplement(customer_id bigint,note text,created_at timestamptz)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
@@ -1277,15 +1292,15 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       """,org,org,org,org,org,org+1);
   var home=new HomeMetricsService(jdbc);
   for(String role:List.of("owner","business")) {
-   assertHomeIds(home,boss,role,"2026-11","visits","2","3","4","5","6");
+   assertHomeIds(home,boss,role,"2026-11","visits","3","4","5","6");
    assertHomeIds(home,boss,role,"2026-10","visits","7");
    assertHomeIds(home,boss,role,"2026-12","visits");
   }
   jdbc.update("UPDATE fr_customer_workflow_step SET status='DRAFT' WHERE workflow_id=104");
-  assertHomeIds(home,boss,"owner","2026-11","visits","2","3","4","5","6");
-  jdbc.update("UPDATE fr_customer_workflow_step SET occurred_on='2026-10-15' WHERE workflow_id=104");
+  assertHomeIds(home,boss,"owner","2026-11","visits","3","5","6");
+  jdbc.update("UPDATE fr_customer_workflow_step SET status='COMPLETED', occurred_on='2026-10-15' WHERE workflow_id=104");
   for(String role:List.of("owner","business")) {
-   assertHomeIds(home,boss,role,"2026-11","visits","2","3","5","6");
+   assertHomeIds(home,boss,role,"2026-11","visits","3","5","6");
    assertHomeIds(home,boss,role,"2026-10","visits","4","7");
   }
   jdbc.update("UPDATE fr_customer_workflow_step SET occurred_on=NULL WHERE workflow_id=104");

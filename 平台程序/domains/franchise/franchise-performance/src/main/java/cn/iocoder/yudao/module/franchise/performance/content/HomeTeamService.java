@@ -26,12 +26,19 @@ public class HomeTeamService {
             WHERE (c.last_follow_at IS NULL OR c.next_visit_date<=cfg.today) AND %ACTIVE_FOLLOWUP%
           UNION ALL SELECT DISTINCT x.member,'visitCustomers',c.id::text,c.name,'本月登记接待',c.id::text,NULL,NULL
           FROM (
-            SELECT e.actor_user_id member,w.customer_id,w.company_id
-            FROM fr_customer_workflow_event e
-            JOIN fr_customer_workflow w ON w.id=e.workflow_id AND w.company_id=e.company_id
+            -- 月份取当前有效接待日期；最初确认接待的员工保留归属，代改人不获业绩。
+            SELECT original.actor_user_id member,w.customer_id,w.company_id
+            FROM fr_customer_workflow_step s
+            JOIN fr_customer_workflow w ON w.id=s.workflow_id AND w.company_id=s.company_id
+            JOIN LATERAL (
+              SELECT e.actor_user_id FROM fr_customer_workflow_event e
+              WHERE e.workflow_id=s.workflow_id AND e.company_id=s.company_id
+                AND e.step_code=s.step_code AND e.action='COMPLETE'
+              ORDER BY e.revision LIMIT 1
+            ) original ON true
             CROSS JOIN cfg
-            WHERE w.company_id=cfg.org AND e.step_code='INTRODUCTION' AND e.action IN ('SAVE','COMPLETE')
-              AND e.occurred_on>=cfg.begin_date AND e.occurred_on<cfg.end_date
+            WHERE w.company_id=cfg.org AND s.step_code='INTRODUCTION' AND s.status='COMPLETED'
+              AND s.occurred_on>=cfg.begin_date AND s.occurred_on<cfg.end_date
             UNION ALL
             SELECT f.author_user_id,f.customer_id,f.company_id FROM fr_customer_follow f CROSS JOIN cfg
             WHERE f.company_id=cfg.org AND f.contact_kind='VISIT'
