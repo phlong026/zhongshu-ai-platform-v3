@@ -1,3 +1,4 @@
+const receivables = require('./operating-receivables');
 const dash = '—';
 const Engineering = require('./platform-engineering');
 const CRM = require('./platform-crm');
@@ -34,19 +35,20 @@ function operatingBusiness(operating, period) {
   const trend = available && Array.isArray(operating.trend) ? operating.trend : [];
   const current = trend.find(row => row.period === period) || null;
   const totals = available && operating.totals || {};
+  const due = receivables(operating);
   const summary = [
     { key: 'income', label: '本月实收', value: current ? moneyText(current.incomeCents) : dash, note: '已登记回款' },
     { key: 'paid', label: '本月实付', value: current ? moneyText(current.paidCents) : dash, note: '已核实付款及退款净额' },
     { key: 'net', label: '本月净流入', value: current ? moneyText(current.netCents) : dash, note: '实收减实付' },
-    { key: 'receivable', label: '待收余额', value: available ? moneyText(totals.receivableCents) : dash, note: '工程收款约定未收' },
+    { key: 'receivable', label: due.note ? '已核待收' : '待收余额', value: moneyText(due.amount), note: due.note || '合同及工程约定未收' },
     { key: 'payable', label: '待付余额', value: available ? moneyText(totals.payableOutstandingCents) : dash, note: totals?.payableHistoryUnverifiedCount ? '已核余额 · ' + totals.payableHistoryUnverifiedCount + ' 笔历史口径待核' : '应付扣除有效付款' },
-    { key: 'collection-rate', label: '累计回款率', value: available ? ratioText(totals.collectionRate) : dash, note: '实收占收款约定' },
+    { key: 'collection-rate', label: '累计回款率', value: ratioText(due.rate), note: due.note ? '有待核期次，暂不计算' : '实收占收款约定' },
     { key: 'coverage', label: '资金覆盖', value: available && totals.coverage != null ? Number(totals.coverage).toLocaleString('en-US', { maximumFractionDigits: 2 }) + '倍' : dash, note: '近 6 月净流入 / 待付' }
   ];
   const composition = key => (available && Array.isArray(operating[key]) ? operating[key] : []).map((row, index) => ({
     key: String(row.kind || index), label: compositionLabels[row.kind] || String(row.kind || '其他'), value: moneyText(row.cents)
   }));
-  const receivableAging = available && operating.receivableAging || {};
+  const receivableAging = due.aging || {};
   const payableAging = available && operating.payableAging || {};
   return {
     available,
@@ -58,8 +60,10 @@ function operatingBusiness(operating, period) {
     })),
     incomeComposition: composition('incomeComposition'),
     paidComposition: composition('paidComposition'),
+    cutoff: operating?.asOf ? '截至 ' + operating.asOf : '所选月末',
+    agingNote: due.note ? '应收账龄仅含已核期次。' + due.note : '',
     aging: Object.keys(agingLabels).map(key => ({
-      key, label: agingLabels[key], receivable: moneyText(receivableAging[key] || 0), payable: moneyText(payableAging[key] || 0)
+      key, label: agingLabels[key], receivable: moneyText(receivableAging[key]), payable: moneyText(payableAging[key])
     }))
   };
 }

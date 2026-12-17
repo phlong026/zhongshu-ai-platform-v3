@@ -68,18 +68,23 @@ function view(row, projectId) {
   // 工程约定只读原账给出的余额。没有正式合同不等于已经结清，也不能用项目净收倒算。
   const contractUnlinked = !id(row.contractId) && row.contractRevenueCents == null;
   const needsReview = contractUnlinked && row.engineeringAgreementNeedsReview === true;
-  const engineeringAgreedText = contractUnlinked && !needsReview ? money(row.engineeringAgreedReceivableCents) : '—';
-  const contractNotice = needsReview ? '未关联正式合同，收据归属或状态待核，请财务核对工程登记和原收据。'
+  const count = Number(row.agreementReviewCount);
+  const partial = needsReview && Number.isSafeInteger(count) && count > 0;
+  const amount = needsReview ? (partial ? row.verifiedEngineeringAgreedReceivableCents : null) : row.engineeringAgreedReceivableCents;
+  const engineeringAgreedText = contractUnlinked ? money(amount) : '—';
+  const engineeringAgreedLabel = partial && amount != null ? '工程约定待收（已核）' : '工程约定待收';
+  const contractNotice = partial ? '未关联正式合同，' + (amount != null ? '仅列已核小计' : '暂无已核金额') + '，待核 ' + count + ' 期，请财务核对原收据。'
+    : needsReview ? '未关联正式合同，收据归属或状态待核，请财务核对工程登记和原收据。'
     : engineeringAgreedText === '—' ? '未关联正式合同，工程约定待收暂无法核定。' : '未关联正式合同，工程约定单独列示。';
   if (contractUnlinked) {
-    if (!needsReview && row.engineeringAgreedReceivableCents != null && (engineeringAgreedText === '—' || engineeringAgreedText.startsWith('-')))
+    if (amount != null && (engineeringAgreedText === '—' || engineeringAgreedText.startsWith('-')))
       throw Error('工程约定待收金额无效，请重新加载');
     current.metrics = current.metrics.map(item => item.key === 'receivableCents'
-      ? { key: 'engineeringAgreedReceivableCents', label: '工程约定待收', value: engineeringAgreedText } : item);
+      ? { key: 'engineeringAgreedReceivableCents', label: engineeringAgreedLabel, value: engineeringAgreedText } : item);
   }
   return { projectId, projectName: String(row.projectName || '项目核算'), sourceHash: row.sourceHash, version: version(row.version),
     state: row.state, stateText: { UNCONFIRMED: '尚未确认', CURRENT: '已确认', STALE: '账目有变化，待复核' }[row.state],
-    ready: row.ready, canConfirm: row.canConfirm, latest, ...current, contractUnlinked, engineeringAgreedText, contractNotice: contractUnlinked ? contractNotice : '',
+    ready: row.ready, canConfirm: row.canConfirm, latest, ...current, contractUnlinked, engineeringAgreedText, engineeringAgreedLabel, contractNotice: contractUnlinked ? contractNotice : '',
     ownerNotice: !id(row.contractId) ? contractNotice + '暂无法计算毛利。'
       : !row.engineeringSettled ? '工程未结算，当前为过程核算。'
       : row.state === 'STALE' ? '原账已变化，请复核。历史金额不变。'

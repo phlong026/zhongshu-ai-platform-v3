@@ -83,7 +83,7 @@
        <block wx:for="{{bookSummary}}" wx:key="key">
         <view wx:if="{{item.key==='receivable'||item.key==='payable'}}" class="ledger-metric">
          <block wx:if="{{item.key==='receivable'&&bookAccounting.contractUnlinked}}">
-          <text>工程约定待收</text>
+          <text>{{bookAccounting.engineeringAgreedLabel||'工程约定待收'}}</text>
           <text>{{bookAccounting.engineeringAgreedText==='—'?'—':'¥'+bookAccounting.engineeringAgreedText}}</text>
          </block>
          <block wx:else>
