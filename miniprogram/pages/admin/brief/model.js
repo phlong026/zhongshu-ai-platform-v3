@@ -59,19 +59,24 @@ function centsText(cents) {
   return (n < 0 ? '-' : '') + '¥' + Math.floor(abs / 100).toLocaleString('en-US') + '.' + String(abs % 100).padStart(2,'0');
 }
 
+// Number(' ')、Number(false)、Number([]) 都会变成 0，但不是实际经营值。
+function finiteRatio(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value))) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** 0~1 比率 → 百分比文本（一位小数） */
 function percentText(rate) {
-  if (rate === null || rate === undefined) return DASH;
-  const n = Number(rate);
-  if (!Number.isFinite(n)) return DASH;
+  const n = finiteRatio(rate);
+  if (n === null || !Number.isFinite(n * 100)) return DASH;
   return (n * 100).toFixed(1) + '%';
 }
 
 /** 倍数文本（资金覆盖） */
 function ratioText(value) {
-  if (value === null || value === undefined) return DASH;
-  const n = Number(value);
-  if (!Number.isFinite(n)) return DASH;
+  const n = finiteRatio(value);
+  if (n === null) return DASH;
   return n.toFixed(2) + '×';
 }
 
@@ -160,7 +165,7 @@ function compositionBlock(rows, labels, withPercent) {
   };
 }
 
-function agingBlock(receivableAging, payableAging, note) {
+function agingBlock(receivableAging, payableAging, note, receivableTotal, payableTotal) {
   const receivable = receivableAging || {};
   const payable = payableAging || {};
   const rows = AGING_ORDER.map(key => ({
@@ -173,12 +178,20 @@ function agingBlock(receivableAging, payableAging, note) {
     const keys = AGING_ORDER.filter(key => Object.prototype.hasOwnProperty.call(buckets,key));
     return keys.length ? sumCents(keys.map(key => buckets[key])) : null;
   };
-  return {
-    rows,
-    note: note ? '应收账龄仅含已核期次。' + note : '',
-    receivableTotalText: receivableAging ? centsText(sum(receivable)) : DASH,
-    payableTotalText: payableAging ? centsText(sum(payable)) : DASH
+  const notes = note ? ['应收账龄仅含已核期次。' + note] : [];
+  // 同源余额已留存时，只核对相同口径（包括已核小计）。旧版未留余额不凭空补桶。
+  const totalText = (buckets, expected, label) => {
+    const total = sum(buckets);
+    const balance = exactCents(expected);
+    if (total !== null && balance !== null && total !== balance) {
+      notes.push(label + '账龄合计与余额不一致，待核。');
+      return DASH;
+    }
+    return centsText(total);
   };
+  const receivableTotalText = totalText(receivable, receivableTotal, '应收');
+  const payableTotalText = totalText(payable, payableTotal, '应付');
+  return { rows, note: notes.join(' '), receivableTotalText, payableTotalText };
 }
 
 /** 快照列表：版本倒序、supersedes 雪花 id 解析为版本号、asOf/备注/截止说明 */
@@ -272,8 +285,27 @@ function briefView(input) {
   view.income = compositionBlock(operating.incomeComposition, INCOME_KIND_LABEL, true);
   view.paid = compositionBlock(operating.paidComposition, PAID_KIND_LABEL, false);
   const due = receivables(operating);
-  view.aging = agingBlock(due.aging, operating.payableAging, due.note);
+  view.aging = agingBlock(due.aging, operating.payableAging, due.note, due.amount, operating.totals?.payableOutstandingCents);
   return view;
+}
+
+function monthEnd(period) {
+  return new Date(Date.UTC(Number(period.slice(0,4)), Number(period.slice(5)), 0)).toISOString().slice(0,10);
+}
+
+// 历史接口未必有顶层月份。趋势可乱序、缺月，但其中最大月份必须是所选月，不能仅按“包含”认领总额。
+function matchesPeriod(report, period) {
+  if (!validPeriod(period) || !Array.isArray(report?.trend)) return false;
+  if (report.period != null && report.period !== period) return false;
+  if (report.asOf != null && (typeof report.asOf !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(report.asOf)
+      || report.asOf < period + '-01' || report.asOf > monthEnd(period))) return false;
+  const months = new Set();
+  for (const row of report.trend) {
+    const month = row?.period;
+    if (typeof month !== 'string' || !validPeriod(month) || month > period || months.has(month)) return false;
+    months.add(month);
+  }
+  return months.has(period);
 }
 
 // Omitted fields in old snapshots stay unknown. A supplied, malformed amount corrupts this version only.
@@ -281,8 +313,7 @@ function readableAmounts(report) {
   const object = row => row && typeof row === 'object' && !Array.isArray(row);
   const supplied = (row, keys) => keys.every(key => !Object.prototype.hasOwnProperty.call(row,key) || exactCents(row[key]) !== null);
   if (!object(report.totals) || !supplied(report.totals, Object.keys(report.totals).filter(key => key.endsWith('Cents')))) return false;
-  if (!report.trend.every(r => object(r) && validPeriod(r.period) && supplied(r,['incomeCents','paidCents','netCents']))
-    || new Set(report.trend.map(r=>r.period)).size !== report.trend.length) return false;
+  if (!report.trend.every(r => object(r) && supplied(r,['incomeCents','paidCents','netCents']))) return false;
   for (const key of ['incomeComposition','paidComposition']) {
     const rows = report[key];
     if (rows != null && (!Array.isArray(rows) || !rows.every(object) || sumCents(rows.map(row=>row.cents)) === null)) return false;
@@ -301,11 +332,9 @@ function archivedBrief(input,row) {
     try { report = JSON.parse(report); } catch (_) { report = null; }
   }
   const period = input.period;
-  const end = new Date(Date.UTC(Number(period.slice(0,4)), Number(period.slice(5)), 0)).toISOString().slice(0,10);
-  const valid = String(row.asOf) === end && Number.isSafeInteger(Number(row.version)) && Number(row.version)>0
-    && report && (!report.period || report.period === period) && (!report.asOf || report.asOf === end)
-    && Array.isArray(report.trend) && readableAmounts(report)
-    && report.trend.some(r=>r.period===period);
+  const end = monthEnd(period);
+  const valid = row.asOf === end && (row.period == null || row.period === period) && exactCents(row.version) > 0
+    && matchesPeriod(report, period) && (report.asOf == null || report.asOf === end) && readableAmounts(report);
   const result = briefView({...input, operating:valid ? {...report,asOf:undefined} : null});
   result.mode = 'frozen';
   result.modeText = '已归档 · v' + row.version;
@@ -316,6 +345,7 @@ function archivedBrief(input,row) {
   return result;
 }
 module.exports = {
+  matchesPeriod,
   archivedBrief,
   DASH,
   AGING_ORDER,

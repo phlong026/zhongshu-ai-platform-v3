@@ -79,3 +79,18 @@ test('a pending delay command survives returning to its page, retries the same p
  const before=toasts.length;writes[1].success({statusCode:200,data:{code:0,data:{}}});await retry;await ticks();
  assert.equal(toasts.slice(before).includes('已在线保存'),false);assert.equal(page.data.actions.some(a=>a.action==='delay'),false);
 });
+
+test('B03 已完成延期节点可补归因，保留历史完成日，不向服务端补预计日',async()=>{
+ const {P,calls}=harness(),b=bundle();
+ Object.assign(b.detail.nodes[1],{status:'DONE',completedAt:'2026-11-18'});
+ const v=P.recordView(b,{view:'delay',nodeId:'102',writeRole:true,userId:'148'});
+ await P.perform('delay','100',{...v.form,recoveryDate:null},v.node,'reason-only');
+ assert.equal(calls[0][2].recoveryDate,null);
+ assert.equal(calls[0][2].reason,'连续降雨');
+});
+test('B03 结算日只能选交付日至上海今天，含首尾',()=>{
+ const {validate}=require('../miniprogram/pages/build/record/closeout');
+ const check=date=>validate('settle',{date,note:'已核对'},{delivery:{date:'2026-12-14'}},'2026-12-16');
+ assert.match(check('2026-12-13'),/交付/);assert.match(check('2026-12-17'),/今天/);
+ assert.equal(check('2026-12-14'),'');assert.equal(check('2026-12-16'),'');
+});

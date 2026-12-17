@@ -461,3 +461,167 @@ test('简报归档：旧版未留金额显示占位，原始零值和负退回�
   assert.equal(v.aging.receivableTotalText,'¥0.00');assert.equal(v.aging.payableTotalText,'—');
   assert.equal(v.metrics.find(row=>row.key==='payable').value,'¥0.00');
 });
+
+// C07：同月重叠、数值类型和账龄完整性必须同时覆盖实时和历史。
+test('简报 C07：跨月趋势碰巧含目标月时，实时与冻结均不得拼接后一月总额',async()=>{
+  const period='2026-11',valid={period,netCents:12300},later={period:'2026-12',netCents:777700};
+  for (const trend of [[valid,later],[later,valid],[valid,valid],[],[valid,{period:'2026-13'}]]) {
+    const h=briefHarness();
+    const report={trend,totals:{payableOutstandingCents:999900,net6MonthsCents:999900}};
+    h.api.analytics=async()=>report;
+    h.rows[0].report=JSON.stringify(report);
+    const before=JSON.stringify(h.rows);
+    await h.page.onShow();
+    assert.equal(h.page.data.lastSuccess,'');
+    assert.equal(h.page.data.brief.degraded,true);
+    assert.equal(h.page.data.brief.metrics.length,0);
+    h.page.archive();assert.equal(h.modal,undefined);
+    h.select(0);
+    assert.equal(h.page.data.brief.degraded,true);
+    assert.equal(h.page.data.brief.metrics.length,0);
+    h.select(1);assert.equal(h.net(),'¥456.00');
+    await h.page.showLive();assert.equal(h.page.data.brief.degraded,true);
+    assert.equal(JSON.stringify(h.rows),before);assert.equal(h.writes,0);
+  }
+});
+test('简报 C07：旧归档无顶层月份可读，行月份、截止日和版本如提供则须与所选一致',async()=>{
+  const h=briefHarness();
+  const report={trend:[{period:'2026-11',netCents:700},{period:'2026-06',netCents:500}],totals:{}};
+  h.api.analytics=async()=>({...report,asOf:'2026-12-01'});
+  h.rows[0].report=report;
+  await h.page.onShow();assert.equal(h.page.data.brief.degraded,true);
+  h.select(0);assert.equal(h.net(),'¥7.00');
+  for(const changed of [{period:'2026-12'},{version:true},{asOf:['2026-11-30']}]) {
+    const other=briefHarness();Object.assign(other.rows[0],changed);
+    await other.page.onShow();other.select(0);
+    assert.equal(other.page.data.brief.degraded,true);
+    assert.equal(other.writes,0);
+  }
+});
+test('简报 C07：归档本身不可靠，即使实时可读也不能回落到实时或套用下月总额',async()=>{
+  const h=briefHarness();
+  h.rows[0].report={trend:[{period:'2026-11',netCents:100},{period:'2026-12',netCents:999900}],
+    totals:{payableOutstandingCents:999900}};
+  await h.page.onShow();assert.equal(h.net(),'¥799.00');h.select(0);
+  assert.equal(h.page.data.brief.degraded,true);
+  assert.equal(h.page.data.brief.metrics.length,0);
+  assert.match(h.page.data.brief.degradedText,/待核/);
+  assert.equal(h.writes,0);
+});
+test('简报 C07：比率拒绝空白、布尔、数组和溢出，保留原始零、合法小数和负覆盖',async()=>{
+  for(const [rate,coverage,rateText,coverageText] of [
+    [' ',false,'—','—'], [[],[0],'—','—'], [true,'','—','—'],['0x1',{},'—','—'],
+    ['1e307','1e309','—','—'],[0,'0','0.0%','0.00×'],['0.375',-2.5,'37.5%','-2.50×']
+  ]) {
+    const h=briefHarness(),report={trend:[{period:'2026-11',netCents:0}],totals:{collectionRate:rate,coverage}};
+    h.api.analytics=async()=>report;
+    h.rows[0].report=JSON.stringify(report);
+    await h.page.onShow();
+    for (const archived of [false,true]) {
+      if (archived) h.select(0);
+      const value=key=>h.page.data.brief.metrics.find(m=>m.key===key).value;
+      assert.equal(value('collection'),rateText);assert.equal(value('coverage'),coverageText);
+      assert.equal(h.net(),'¥0.00');
+    }
+    assert.equal(h.writes,0);
+  }
+});
+test('简报 C07：仅按同口径余额校验账龄总计，不改已核小计、真零及历史稀疏桶',async()=>{
+  for(const [totals,aging,ar,ap,hasGap] of [
+    [{payableOutstandingCents:17200,receivableCents:9300},
+      {payableAging:{undated:0},receivableAging:{notDue:9300}},'¥93.00','—',true],
+    [{payableOutstandingCents:0,receivableCents:9300},
+      {payableAging:{undated:0},receivableAging:{notDue:300}},'—','¥0.00',true],
+    [{payableOutstandingCents:17200,payableHistoryUnverifiedCount:1,agreementReviewCount:2,hasVerifiedTerms:true,verifiedReceivableCents:500},
+      {payableAging:{undated:200,notDue:17000},verifiedReceivableAging:{undated:500},receivableAging:{undated:700}},'¥5.00','¥172.00',false],
+    [{},{payableAging:{d1_30:0},receivableAging:{undated:0}},'¥0.00','¥0.00',false]
+  ]) {
+    const h=briefHarness(),report={trend:[{period:'2026-11',netCents:0}],totals,...aging};
+    h.api.analytics=async()=>report;h.rows[0].report=report;
+    const before=JSON.stringify(report);
+    await h.page.onShow();
+    for(const archived of [false,true]) {
+      if(archived)h.select(0);
+      const v=h.page.data.brief;
+      assert.equal(v.degraded,false);
+      assert.equal(v.aging.receivableTotalText,ar);assert.equal(v.aging.payableTotalText,ap);
+      assert.equal(/账龄合计/.test(v.aging.note),hasGap);
+      if(totals.agreementReviewCount)assert.match(v.aging.note,/已核小计/);
+      if(totals.payableOutstandingCents===17200)assert.equal(v.metrics.find(m=>m.key==='payable').value,'¥172.00');
+    }
+    assert.equal(JSON.stringify(report),before);assert.equal(h.writes,0);
+  }
+});
+
+test('简报 C07 冻结续看：切后台和重试只按原编号和版本重读，显式返回再取实时',async()=>{
+  const h=briefHarness();let live=0,reads=0;
+  h.api.analytics=async()=>({trend:[{period:'2026-11',netCents:++live*1000}],totals:{}});
+  h.api.snapshots=async()=>{reads++;return {period:'2026-11',snapshots:[...h.rows].reverse()}};
+  await h.page.onShow();assert.equal(h.net(),'¥10.00');
+  h.select(0);assert.equal(h.net(),'¥123.00');
+  h.page.onHide();assert.equal(h.page.data.brief,null);
+  await h.page.onShow();await h.page.retry();
+  assert.equal(h.net(),'¥123.00');assert.equal(h.page.data.brief.mode,'frozen');
+  assert.deepEqual([reads,live,h.writes],[3,1,0]);
+  await h.page.showLive();assert.equal(h.net(),'¥20.00');
+  await h.page.retry();assert.equal(h.net(),'¥30.00');assert.deepEqual([reads,live,h.writes],[5,3,0]);
+});
+test('简报 C07 冻结续看：断网、同编号换版本、同版本换编号、重复编号不借用另一版',async()=>{
+  const h=briefHarness();await h.page.onShow();h.select(0);
+  const source=h.api.snapshots;let live=0;
+  h.api.analytics=async()=>{live++;throw Error('禁止回退')};
+  const other={...h.rows[1],id:h.rows[0].id};
+  for(const rows of [null,[],[other],[{...h.rows[1],version:1}],[h.rows[0],other]]) {
+    h.api.snapshots=async()=>{if(!rows)throw Error('断网');return {period:'2026-11',snapshots:rows}};
+    await h.page.retry();
+    const v=h.page.data.brief;
+    assert.equal(v.mode,'frozen');assert.equal(v.degraded,true);assert.match(v.modeText,/v1/);
+    assert.match(v.degradedText,/重试|待核/);
+    assert.equal(v.metrics.length,0);assert.equal(h.page.data.lastSuccess,'');
+    h.page.archive();assert.equal(h.modal,undefined);
+    h.api.snapshots=source;await h.page.retry();assert.equal(h.net(),'¥123.00');
+  }
+  assert.equal(live,0);assert.equal(h.writes,0);
+});
+test('简报 C07 冻结续看：同档迟到回复不覆盖新选择，原身份权限变化即清屏',async()=>{
+  const h=briefHarness();await h.page.onShow();h.select(0);
+  const source=h.api.snapshots;let resolve;
+  h.api.snapshots=()=>new Promise(r=>{resolve=r});
+  const old=h.page.retry();h.page.onHide();h.api.snapshots=source;
+  await h.page.onShow();h.select(1);assert.equal(h.net(),'¥456.00');
+  resolve({period:'2026-11',snapshots:[h.rows[0]]});await old;
+  assert.equal(h.net(),'¥456.00');
+  h.api.snapshots=async()=>{throw {statusCode:403}};
+  await h.page.retry();assert.equal(h.page.data.brief,null);assert.match(h.page.data.error,/身份/);
+  assert.equal(h.writes,0);
+});
+test('简报 C07 冻结续看：换公司即使有相同编号也不沿用上一主体，不在迟到时还原',async()=>{
+  for(const during of [false,true]){
+    const h=briefHarness();await h.page.onShow();h.select(0);
+    let live=0,reads=0,resolve;
+    h.api.analytics=async()=>{live++;throw Error('不能用实时替换原档')};
+    h.api.snapshots=()=>{reads++;return new Promise(r=>{resolve=r})};
+    if(during){
+      const pending=h.page.retry();h.scope='org-2';
+      resolve({period:'2026-11',snapshots:h.rows});await pending;
+    } else {
+      h.page.onHide();h.scope='org-2';
+      const pending=h.page.onShow();
+      if(resolve)resolve({period:'2026-11',snapshots:h.rows});
+      await pending;
+    }
+    assert.equal(h.page.data.brief,null);assert.match(h.page.data.error,/身份/);
+    assert.deepEqual([reads,live,h.writes],[during?1:0,0,0]);
+  }
+});
+
+test('简报 C07 冻结续看：原归档写入失联，查看历史再返回不丢同月重试键',async()=>{
+  const h=briefHarness();const keys=[];
+  h.api.snapshot=async (period,note,key)=>{keys.push(key);throw Error('回执未到')};
+  await h.page.onShow();
+  const submit=async()=>{h.page.archive();h.modal.success({confirm:true,content:'查看总计'});await new Promise(resolve=>setImmediate(resolve))};
+  await submit();assert.equal(keys.length,1);assert.ok(keys[0]);
+  h.select(0);await h.page.retry();await h.page.showLive();
+  assert.equal(h.page._snapshotKey,keys[0]);
+  await submit();assert.deepEqual(keys,[keys[0],keys[0]]);
+});

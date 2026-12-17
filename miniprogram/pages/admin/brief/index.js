@@ -40,7 +40,15 @@ Page({
     if (!this._archivePending && this.data.archiveBusy) this.setData({ archiveBusy: false });
     return this.load();
   },
-  onHide() { this._hidden = true; this._load = null; },
+  onHide() {
+    this._hidden = true;
+    this._load = null;
+    if (this._frozen) {
+      // 仅保留这一页的选择键，不在后台保留可回显的归档金额。
+      this._source = null;
+      this.setData({ ready:false, brief:null, lastSuccess:'' });
+    }
+  },
   onUnload() { this.onHide(); },
 
   /** P2-1：异步回调上下文校验（月份 + 岗位 + 会话代次三者同时一致才允许写 UI） */
@@ -52,6 +60,7 @@ Page({
   },
 
   clearSource() {
+    this._frozen = null;
     this._source = null;
     this._snapshotKey = null;
     this._snapshotPeriod = '';
@@ -71,11 +80,14 @@ Page({
     const id = String(e.currentTarget.dataset.id);
     const rows = source.snapshots.filter(row=>String(row.id)===id);
     if (rows.length!==1) return;
-    this.setData({brief:Brief.archivedBrief(source,rows[0]),archiveNotice:'',archiveError:''});
+    this._frozen = { context:source.context, id, version:rows[0].version };
+    this.setData({brief:Brief.archivedBrief(source,rows[0]),lastSuccess:'',archiveNotice:'',archiveError:''});
   },
   showLive() {
-    // 回到「实时」时重新读，不把归档前的旧查询结果当成最新经营数字。
-    if (this.data.brief?.mode === 'frozen' && this.currentSource()) return this.load();
+    if (this.data.brief?.mode !== 'frozen' || !this.currentSource()) return;
+    // 当前身份和月份未变，保留失联归档的幂等键；只退出回看。
+    this._frozen = null;
+    return this.load();
   },
   retry() {
     return this.load();
@@ -90,6 +102,12 @@ Page({
       this.setData({ ready: false, refreshing: false, lastSuccess: '', error: '请先登录后端账号', brief: null });
       return;
     }
+    const frozen = this._frozen;
+    if (frozen && !this.stillHere(frozen.context)) {
+      this.clearSource();
+      this.setData({ refreshing:false, error:'身份已变化，已退出原归档，请重新加载当前岗位数据' });
+      return;
+    }
     const period = this.data.period, scope = apiScope(), request = this._load = {};
     const context = {scope, period, session:http.sessionGeneration(), postKey:String((PP.apiPost()||{}).postId||'')};
     const identity = JSON.stringify(context);
@@ -99,29 +117,40 @@ Page({
       this.setData({ ready: false, brief: null, lastSuccess: '' });
     }
     this.setData({ error: '', refreshing: true });
-    const [analytics, snapshots] = await Promise.allSettled([PP.api.operating.analytics(period), PP.api.operating.snapshots(period)]);
+    const [analytics, snapshots] = await Promise.allSettled([
+      frozen ? null : PP.api.operating.analytics(period), PP.api.operating.snapshots(period)
+    ]);
     if (this._hidden || this._load !== request || period !== this.data.period) return;
     if (!this.stillHere(context) || [analytics, snapshots].some(result => denied(result.reason))) {
       this.clearSource();
       this.setData({ ready: false, refreshing: false, brief: null, lastSuccess: '', error: '当前身份无法查看经营简报' });
       return;
     }
-    const updated = analytics.status === 'fulfilled' && Array.isArray(analytics.value?.trend)
-      && (!analytics.value.period || analytics.value.period === period)
-      && analytics.value.trend.every(row=>row && typeof row === 'object')
-      && (!analytics.value.trend.length || analytics.value.trend.some(row=>row.period===period));
+    const updated = !frozen && analytics.status === 'fulfilled' && Brief.matchesPeriod(analytics.value, period);
     const snapshotsReady = snapshots.status === 'fulfilled' && snapshots.value?.period===period
       && Array.isArray(snapshots.value.snapshots) && snapshots.value.snapshots.every(row=>row&&row.id!=null);
     this._source = {context,period,currentPeriod:PP.currentPeriod(),operating:updated ? analytics.value : null,
       snapshots:snapshotsReady ? snapshots.value.snapshots : [],snapshotsStatus:snapshotsReady?'ready':'error'};
+    let brief;
+    if (frozen) {
+      const rows = this._source.snapshots.filter(row=>String(row.id)===frozen.id);
+      const exact = rows.length===1 && String(rows[0].version)===String(frozen.version);
+      brief = Brief.archivedBrief(this._source, exact ? rows[0] : { version:frozen.version });
+      if (!exact) brief.degradedText = snapshotsReady
+        ? '原归档编号或版本不一致，待核。未使用实时金额。'
+        : '原归档加载失败，请重试。未使用实时金额。';
+    } else {
+      brief = Brief.briefView(this._source);
+    }
     this.setData({ ready:true, refreshing:false, error:'',
       lastSuccess:updated ? new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '',
-      brief:Brief.briefView(this._source) });
+      brief });
   },
 
   month(e) {
     const period = String((e && e.detail && e.detail.value) || '');
     if (!Brief.validPeriod(period)) return;
+    if (period !== this.data.period) this._frozen = null;
     this.setData({
       period,
       periodLabel: Brief.periodLabel(period),

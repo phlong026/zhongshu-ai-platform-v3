@@ -16,14 +16,31 @@ const projects = {
   supportsContractFiling: () => http.get('/franchise/engineering/projects/contract-filing'),
   create: (data, key) => http.post('/franchise/engineering/projects/contract-filing', data, idem(key, 'create')),
   /** 列表（?status=；工程岗仅本人，财务线全量） */
-  pageChunk(status,keyword,page,pageSize) {
-    return http.get('/franchise/engineering/projects',{page,pageSize,...(status ? {status} : {}),...(keyword ? {keyword} : {})});
+  pageChunk(status,keyword,page,pageSize,projection,probe=false) {
+    return http.get('/franchise/engineering/projects',{page,pageSize,...(status ? {status} : {}),...(keyword ? {keyword} : {}),
+      ...(projection?{projection}:{}),...(probe?{probe:true}:{})});
   },
-  async page(status) {
+  // 老服务忽略 projection 并返回第一批数组，继续原分页，不重复请求第一页。
+  async overview() {
+    const result=await projects.page(undefined,true);
+    if(Array.isArray(result)){
+      const count=status=>result.filter(row=>row.status===status).length;
+      return {total:result.length,active:count('IN_PROGRESS'),pending:count('PENDING_START'),
+        delivery:count('READY_DELIVER'),recent:result[0]||null};
+    }
+    const {total,active,pending,delivery,recent}=result||{};
+    const valid=n=>Number.isSafeInteger(n)&&n>=0;
+    if(![total,active,pending,delivery].every(valid)||active+pending+delivery>total
+      ||(total? !recent?.id||!recent.status : recent!=null))throw Error('项目摘要不完整，请刷新重试');
+    return result;
+  },
+  async page(status,overview=false) {
     const alive=http.sessionGuard(), rows=[], seen=new Set(), pageSize=100;
     for(let page=1; ; page++) {
-      const batch=await projects.pageChunk(status,'',page,pageSize);
+      const summary=overview&&page===1;
+      const batch=await projects.pageChunk(status,'',page,pageSize,summary?'home':'');
       if(!alive()) throw new Error('工作身份已切换');
+      if(summary&&!Array.isArray(batch))return batch;
       const fresh=batch.filter(row=>!seen.has(String(row.id)));
       for(const row of fresh){seen.add(String(row.id));rows.push(row);}
       if(batch.length!==pageSize || !fresh.length)return rows;
