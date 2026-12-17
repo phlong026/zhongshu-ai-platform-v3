@@ -248,10 +248,29 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         var projectApi = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngProjectController();
         org.springframework.test.util.ReflectionTestUtils.setField(projectApi, "currentPost", currentPost);
         org.springframework.test.util.ReflectionTestUtils.setField(projectApi, "projects", engProjects);
-        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(commissionApi, projectApi).build();
-        var json = new com.fasterxml.jackson.databind.ObjectMapper();
-        var process = new ProcessBuilder("node",client,Long.toString(commission),Long.toString(project),
-                Long.toString(engineer.userId()),key).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        var builder = org.springframework.http.converter.json.Jackson2ObjectMapperBuilder.json()
+                .featuresToDisable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        new cn.iocoder.yudao.framework.jackson.config.YudaoJacksonAutoConfiguration().ldtEpochMillisCustomizer().customize(builder);
+        var json = builder.build();
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(commissionApi, projectApi)
+                .setMessageConverters(new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter(json)).build();
+        // Use the real GET and production serializers, including long IDs above JS safe precision.
+        String detail;
+        currentPost.use(engineer);
+        try {
+            var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .get("/franchise/commissions/{id}", commission)).andReturn().getResponse();
+            assertThat(response.getStatus()).isEqualTo(200);
+            var result = json.readTree(response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(result.path("code").asInt(-1)).isZero();
+            detail = result.required("data").toString();
+        } finally {
+            currentPost.clear();
+        }
+        var command = new ProcessBuilder("node",client,Long.toString(commission),Long.toString(project),
+                Long.toString(engineer.userId()),key).redirectError(ProcessBuilder.Redirect.INHERIT);
+        command.environment().put("FRANCHISE_COMMISSION_DETAIL", detail);
+        var process = command.start();
         try (var requests = process.inputReader(java.nio.charset.StandardCharsets.UTF_8);
              var replies = process.outputWriter(java.nio.charset.StandardCharsets.UTF_8)) {
             for (String actor : List.of("receiver","owner","receiver")) {
@@ -283,6 +302,33 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
         } finally {
             process.destroyForcibly();
         }
+    }
+
+    @Test
+    void b01OnlyAssignedManagerReadsCurrentHistoricalWitnessWithoutRewritingPacket() {
+        long customer = customerWithDispatchedDesign("P1/B1/F1");
+        long contract = insertSignedContract(customer), id = commissionIdOf(customer);
+        as(salesA1, () -> handovers.submit(salesA1, id, packet(1, "P1/B1/F1", engineer.userId()), idem()));
+        String rows = "SELECT * FROM fr_commission_handover WHERE commission_id=?";
+        var original = jdbc.queryForMap(rows, id);
+        var api = new cn.iocoder.yudao.module.franchise.commission.controller.admin.CommissionController(commissions, handovers, currentPost);
+        var sales = as(salesA1, () -> api.get(id).getData()).handovers().get(0);
+        assertThat(sales.decisionToken()).isNull();
+        assertThat(sales.decisionHint()).isNull();
+        var first = as(engineer, () -> api.get(id).getData()).handovers().get(0);
+        assertThat(first.decisionToken()).isNotBlank();
+        assertThat(first.decisionReview()).isTrue();
+        assertThat(first.decisionReturnOnly()).isFalse();
+        assertThat(first.decisionHint()).contains("复核一次");
+        assertThat(as(engineer, () -> api.get(id).getData()).handovers().get(0).decisionToken()).isEqualTo(first.decisionToken());
+        jdbc.update("UPDATE fr_sale_contract SET payment_plan_version=2 WHERE id=?", contract);
+        var revised = as(engineer, () -> api.get(id).getData()).handovers().get(0);
+        assertThat(revised.decisionToken()).isNotBlank().isNotEqualTo(first.decisionToken());
+        jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?", contract);
+        var missing = as(engineer, () -> api.get(id).getData()).handovers().get(0);
+        assertThat(missing.decisionToken()).isNotBlank().isNotEqualTo(revised.decisionToken());
+        assertThat(missing.decisionReturnOnly()).isTrue();
+        assertThat(jdbc.queryForMap(rows, id)).isEqualTo(original);
     }
 
     @Test

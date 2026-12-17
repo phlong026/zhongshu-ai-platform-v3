@@ -70,13 +70,15 @@ public interface CommissionRespVos {
                     String frozenSchemeVersion,
                     LocalDate confirmationDate, String note, long managerUserId, String status,
                     String decisionNote, Long decidedByUserId, OffsetDateTime decidedAt,
-                    long submittedByUserId, OffsetDateTime createTime) {
+                    long submittedByUserId, OffsetDateTime createTime, String decisionToken,
+                    boolean decisionReview, boolean decisionReturnOnly, String decisionHint) {
         public static Handover of(CommissionHandoverDO h) {
             return new Handover(h.getId(), h.getCommissionId(), h.getVersion(), h.getDispatchSeq(),
                     h.getResultFile(), h.getDrawingFile(), h.getReviewFile(), h.getConfirmationFile(),
                     h.getDrawingVersion(), h.getFrozenSchemeVersion(), h.getConfirmationDate(), h.getNote(),
                     h.getManagerUserId(), h.getStatus(), h.getDecisionNote(), h.getDecidedByUserId(),
-                    h.getDecidedAt(), h.getSubmittedByUserId(), h.getCreateTime());
+                    h.getDecidedAt(), h.getSubmittedByUserId(), h.getCreateTime(), h.getDecisionToken(),
+                    h.isDecisionReview(), h.isDecisionReturnOnly(), h.getDecisionHint());
         }
     }
 
