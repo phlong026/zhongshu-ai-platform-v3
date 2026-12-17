@@ -37,14 +37,15 @@ function verifySplit(value) {
     bookScope:value.scope,bookAccounting:owner,bookFlowTab:'cost',bookSummary:rows,bookResult:value,
     bookEntries:Book.filteredRows(Book.bookRows(value.entries),'cost'),bookEmployeeRows:[],
     ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],stats:[]}).replace(/\s+/g,' ');
-  assert.match(finance,/已挂未付.*90\.00.*取消待核.*2 笔.*70\.00.*可办理.*20\.00.*待挂账.*7\.00/);
+  assert.match(finance,/已挂未付.*90\.00.*取消待核.*2 笔.*70\.00.*扣除材料待核后的余额.*20\.00.*待挂账.*7\.00/);
   assert.match(finance,/材料取消待核/);
   const ledger=HQ.ledger(value,value.scope);
   const hq=screen('headquarters/detail',{kind:'ledger',ready:true,ledger});
   assert.match(hq,/已确认成本\s*¥\s*167\.00/);
   assert.match(hq,/已挂未付\s*¥\s*90\.00/);
   assert.match(hq,/取消待核.*2 笔.*70\.00/);
-  assert.match(hq,/可办理.*20\.00/);
+  assert.match(hq,/扣除材料待核后的余额.*20\.00/);
+  assert.match(hq,/不代表可直接付款/);
   assert.match(hq,/待挂账.*7\.00/);
   assert.doesNotMatch(hq,/应付总额|CONFIRMED_ENGINEERING_COST/);
   assert.match(ledger.entries.find(row=>row.kind==='payables'&&row.status.includes('取消待核')).status,/取消待核/);
@@ -52,7 +53,8 @@ function verifySplit(value) {
     const body=screen('admin/accounting/index',{ready:true,ownerView,row:owner,history:[]});
     assert.match(body,/已挂未付.*90\.00/);
     assert.match(body,/取消待核.*2 笔.*70\.00/);
-    assert.match(body,/可办理.*20\.00/);
+    assert.match(body,/扣除材料待核后的余额.*20\.00/);
+    assert.match(body,/不代表可直接付款/);
     assert.match(body,/待挂账.*7\.00/);
   }
 }
@@ -104,4 +106,56 @@ test('材料取消全付后零余额仍保留待核笔数，已核实旧取消�
   const reviewed=Eng.fundsSummary([{lines:[resolved],arrival:'已取消'}],[],'4');
   assert.equal(reviewed.remainingAmountCents,17000);
   assert.equal(reviewed.materialReviewCount,0);
+});
+
+test('工资、提成原单可能另需复核，不能把扣除材料待核后的余额当付款许可',()=>{
+  const account={...fixture.accounting,contractId:null,contractRevenueCents:null,engineeringAgreementNeedsReview:true,
+    agreementReviewCount:1,verifiedEngineeringAgreedReceivableCents:'1300'};
+  const source={...fixture.summary,contract_linked:false};
+  const payroll={id:'881',type:'PAYABLE',name:'工资待复核',source_type:'payroll',amount_cents:2000,status:'进行中'};
+  const summary=Book.summary(source,account,fixture.scope);
+  // 单发 A06 时模拟配对服务；合入 A03 时使用真实核算适配结果。
+  const raw=Accounting.view(account,'123');
+  const accounting=raw.engineeringAgreedLabel?raw:{...raw,engineeringAgreedLabel:'工程约定待收（已核）',
+    engineeringAgreedText:'13.00',contractNotice:'未关联正式合同，仅列已核小计，待核 1 期。'};
+  const page=screen('admin/finance-desk/index',{ready:true,view:'book',platformApiMode:true,journeyEnabled:true,
+    journeyDeclaration:null,designReceiptForm:null,wbForm:null,registerType:'',bookAccountingUrl:'',bookStatus:'',
+    bookScope:fixture.scope,bookAccounting:accounting,bookFlowTab:'cost',bookSummary:summary,bookResult:fixture,
+    bookEntries:Book.filteredRows(Book.bookRows([payroll]),'cost'),bookEmployeeRows:[],
+    ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],stats:[]}).replace(/\s+/g,' ');
+  assert.match(page,/工资待复核/);
+  assert.match(page,/扣除材料待核后的余额.*20\.00/);
+  assert.match(page,/不代表可直接付款.*工资.*提成.*原单/);
+  assert.match(page,/工程约定待收.*13\.00.*未关联正式合同.*待核\s*1\s*期/);
+  assert.doesNotMatch(page,/可办理小计|合同待收\s*¥0/);
+});
+
+test('重核价、退料与取消待核不可抹掉材料实付：同一应付原单按项目去重',()=>{
+  const due={nodeId:'3',name:'材料',materialId:'10',payableId:'30',quantity:1,totalCents:10000,paidCents:3000,remainingCents:7000};
+  for(const flags of [{termsReviewPending:true},{movements:[{kind:'RETURN',settlementStatus:'PENDING_SETTLE'}]},
+    {cancelled:true,materialReviewPending:true}]) {
+    const line={...due,...flags};
+    const bundle={detail:{id:'4',nodes:[{id:'3',name:'基础',status:'IN_PROGRESS'}]},
+      materials:{plans:[{materialPlanId:'20',nodeId:'3',lines:[line,{...line,materialId:'11'}]}]},
+      collections:{stages:[],records:[]},settle:{},followups:[]};
+    const view=Eng.recordView(bundle,{view:'funding',nodeId:'3',termsRole:true});
+    const html=screen('build/record/index',{...view,view:'funding',materialFinanceVisible:true}).replace(/\s+/g,' ');
+    assert.match(html,/已付\s*¥?\s*30(?:\.00)?/);
+    assert.equal(view.nodeMoney.paidCents,3000);
+    assert.equal(view.materialSummary.paidCents,3000);
+    assert.equal(view.materialSummary.remainingAmountCents,0);
+    assert.equal(view.nodeMoney.termsReviewCount + view.nodeMoney.materialReviewCount,1);
+    assert.match(html,/待核.*1 笔/);
+    assert.doesNotMatch(html,/可办理小计/);
+  }
+});
+
+test('公司历史月收支页不能把当前已挂未付误读成所选月末待付',()=>{
+  const page=screen('admin/finance-desk/index',{ready:true,view:'book',platformApiMode:true,journeyEnabled:true,
+    journeyDeclaration:null,designReceiptForm:null,wbForm:null,registerType:'',bookAccountingUrl:'',bookStatus:'',
+    bookScope:'company',bookMonth:'2026-10',bookFlowTab:'cash',companyLedger:{metrics:[],entries:[]},
+    bookSummary:Book.summary(fixture.summary,null,'company'),bookResult:fixture,bookEntries:[],bookEmployeeRows:[],
+    ledgerFundRows:[],ledgerFundHistory:[],ledgerFundPending:[],stats:[]}).replace(/\s+/g,' ');
+  assert.match(page,/当前已挂未付\s*¥90\.00/);
+  assert.match(page,/不代表可直接付款/);
 });

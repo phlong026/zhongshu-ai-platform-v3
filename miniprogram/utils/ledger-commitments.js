@@ -9,13 +9,15 @@ function payableRows(source, accounting = false) {
   const value = key => source[accounting ? key : key.replace(/[A-Z]/g,c=>'_'+c.toLowerCase())];
   if (value('postedOutstandingCents') === undefined) return [];
   const pending = count(value('materialReviewCount')), other = count(value('otherHoldCount'));
-  const rows = [{key:'payable',label:'已挂未付',value:exact(value('postedOutstandingCents'))}];
+  const rows = [{key:'payable',label:'已挂未付',value:exact(value('postedOutstandingCents')),
+    notice:'余额不代表可直接付款，工资、提成等仍须核对原单。'}];
   const add = (key,label,cents) => rows.push({key,label,value:exact(value(cents))});
   if (pending !== 0 || exact(value('materialReviewCents')) !== '0.00')
     add('materialReview','其中取消待核 '+(pending ?? '—')+' 笔','materialReviewCents');
   if (other !== 0 || exact(value('otherHoldCents')) !== '0.00')
     add('otherHold','其中核价或退料待核 '+(other ?? '—')+' 笔','otherHoldCents');
-  add('actionable','可办理小计','actionableOutstandingCents');
+  // 保留配对接口字段名。这里只扣了材料类待核，不替代工资、提成等原单办理条件。
+  add('actionable','扣除材料待核后的余额','actionableOutstandingCents');
   add('unlinked','待挂账成本（另列）','unlinkedExpenseCents');
   return rows;
 }

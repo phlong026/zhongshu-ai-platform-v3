@@ -223,21 +223,20 @@ function nodeFunds(rows,projectId) {
 function fundsSummary(plans, installments, projectId, includeLegacy = false) {
   const inProject = row => !projectId || row.projectId == null && row.project_id == null
     || String(row.projectId ?? row.project_id ?? '') === String(projectId);
-  // 取消状态不是财务核销。只有后端明确已核的原应付可重新计入；旧服务缺标志时不推断。
+  // 已付与原应付是原单事实。取消、重核价和待退料只影响扣除待核后的余额，不抹去历史付款。
   const payableAmounts = new Map(), pending = new Map(), holds = new Set(), unknown = new Set();
   for (const plan of plans.filter(inProject)) for (const line of plan.lines.filter(inProject)) {
     const payableId = String(line.payableId || (includeLegacy && !line.cancelled && line.totalCents ? 'legacy:'+plan.id+':'+line.id : ''));
+    const identity = payableId || 'line:'+line.id;
     if (line.materialReviewPending === true) {
-      pending.set(payableId || 'line:'+line.id,line);
-      continue;
-    }
-    if ((line.cancelled || cancelledMaterialPlan(plan)) && line.materialReviewPending !== false) {
+      pending.set(identity,line);
+      holds.delete(identity);
+    } else if ((line.cancelled || cancelledMaterialPlan(plan)) && line.materialReviewPending !== false) {
+      // 旧端没有核对标志时，不把撤销的历史计划推断成有效应付。
       if (line.payableId) unknown.add(payableId);
       continue;
-    }
-    if (line.termsReviewPending || line.returnReviewPending) {
-      holds.add(payableId || 'line:'+line.id);
-      continue;
+    } else if ((line.termsReviewPending || line.returnReviewPending) && !pending.has(identity)) {
+      holds.add(identity);
     }
     const totalCents = Number(line.totalCents ?? 0), paidCents = Number(line.paidCents ?? 0);
     if (!payableId) continue;
@@ -248,8 +247,8 @@ function fundsSummary(plans, installments, projectId, includeLegacy = false) {
     const amounts=payableAmounts.get(payableId);
     if (!amounts.has(signature)) amounts.set(signature,{totalCents,paidCents,remainingCents});
   }
-  const projectedPayables=[...payableAmounts].filter(([id])=>!pending.has(id)&&!holds.has(id))
-    .flatMap(([,amounts])=>[...amounts.values()]);
+  const projectedPayables=[...payableAmounts].flatMap(([id,amounts])=>
+    [...amounts.values()].map(row=>({...row,held:pending.has(id)||holds.has(id)})));
   const reviewText = fn => {
     const values=[...pending.values()].map(fn).map(Number);
     const total=values.reduce((n,amount)=>n+amount,0);
@@ -263,7 +262,7 @@ function fundsSummary(plans, installments, projectId, includeLegacy = false) {
   const confirmedCents=sum('confirmedCents'), pendingCents=sum('pendingCents'), remainingCents=sum('remainingCents');
   const payableCents = projectedPayables.reduce((total, payable) => total + payable.totalCents, 0);
   const paidCents = projectedPayables.reduce((total, payable) => total + payable.paidCents, 0);
-  const remainingAmountCents = projectedPayables.reduce((total, payable) => total + Math.max(0, payable.remainingCents), 0);
+  const remainingAmountCents = projectedPayables.reduce((total, payable) => total + (payable.held ? 0 : Math.max(0, payable.remainingCents)), 0);
   return {
     payableCents, paidCents,
     materialReviewCount:pending.size, termsReviewCount:holds.size, unknownReviewCount:unknown.size,

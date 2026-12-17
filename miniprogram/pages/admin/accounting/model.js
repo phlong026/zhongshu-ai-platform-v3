@@ -69,6 +69,7 @@ function view(row, projectId) {
   const split = Commitments.payableRows(row,true);
   if (split.length) {
     current.hasPayableSplit=true;
+    current.balanceNotice=split[0].notice;
     current.holdRows=holdRows(row);
     current.outstandingText=split[0].value;
     current.metrics=current.metrics.filter(item=>item.key!=='payableOutstandingCents').concat(split);

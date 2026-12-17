@@ -35,6 +35,7 @@
     </view>
     <view class="accounting-note"><text>{{row.notice}}</text><text class="accounting-muted">{{row.basis}}</text></view>
     </block>
+    <view wx:if="{{row.balanceNotice}}" class="accounting-note">{{row.balanceNotice}}</view>
     <view wx:if="{{row.costRows.length}}" class="accounting-card">
       <text class="accounting-title">成本构成</text>
       <view wx:for="{{row.costRows}}" wx:key="key" class="accounting-cash"><text>{{item.label}}</text><text>¥ {{item.value}}</text></view>

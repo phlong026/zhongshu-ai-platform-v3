@@ -92,6 +92,7 @@
         </view>
        </block>
       </view>
+      <text wx:if="{{bookSummary[3].notice}}" class="fin-muted ledger-contract-note">{{bookSummary[3].notice}}</text>
       <text wx:if="{{bookAccounting.contractUnlinked}}" class="fin-muted ledger-contract-note">{{bookAccounting.contractNotice}}</text>
      </view>
     </block>
@@ -127,7 +128,8 @@
     <view class="ledger-line"><text>已确认成本</text><text>{{bookAccounting.costText&&bookAccounting.costText!=='—'?'¥'+bookAccounting.costText:'—'}}</text></view>
    </button>
    <view wx:if="{{journeyEnabled&&bookScope==='company'}}" class="fin-card ledger-queue">
-    <button class="ledger-line" data-tab="employee" bindtap="changeBookFlowTab"><text>待付款</text><view class="ledger-queue-value"><text>¥{{bookSummary[3].value}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
+    <button class="ledger-line" data-tab="employee" bindtap="changeBookFlowTab"><text>{{bookSummary[3].notice?'当前已挂未付':'当前待付款'}}</text><view class="ledger-queue-value"><text>{{bookSummary[3].value==='—'?'—':'¥'+bookSummary[3].value}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
+    <text wx:if="{{bookSummary[3].notice}}" class="fin-muted">{{bookSummary[3].notice}}</text>
     <button wx:if="{{ledgerFundReceivable}}" class="ledger-line" data-tab="employee" bindtap="changeBookFlowTab"><text>押金及借支待收回</text><view class="ledger-queue-value"><text>¥{{ledgerFundReceivable}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
     <button class="ledger-line" bindtap="openSplitPreview"><text>费用分摊</text><view class="ledger-queue-value"><text>{{bookResult.allocationSourcesPaged?'办理':'试算'}}</text><image class="book-chevron" src="/assets/creation-chevron-muted.png" mode="aspectFit"/></view></button>
    </view>
@@ -188,6 +190,7 @@
     </button>
    </view>
    <block wx:for="{{projectLedgerSummary}}" wx:key="key">
+    <text wx:if="{{item.holdRows.length}}" class="fin-muted">{{item.holdRows[0].notice}}</text>
     <view wx:for="{{item.holdRows}}" wx:for-item="part" wx:key="key" class="ledger-line"><text>{{part.label}}</text><text>{{part.value==='—'?'—':'¥'+part.value}}</text></view>
    </block>
   </view>
@@ -234,6 +237,7 @@
    </button>
   </view>
   <text wx:if="{{projectOwnerAccounting}}" class="fin-muted">{{projectOwnerAccounting.stateText}}</text>
+  <text wx:if="{{projectOwnerAccounting.holdRows.length}}" class="fin-muted">{{projectOwnerAccounting.balanceNotice}}</text>
   <view wx:for="{{projectOwnerAccounting.holdRows}}" wx:key="key" class="ledger-line"><text>{{item.label}}</text><text>{{item.value==='—'?'—':'¥'+item.value}}</text></view>
  </view>
  <view wx:elif="{{!ledgerProjectError&&projectLedgerSummary.length}}" class="fin-card book-overview"><block wx:if="{{!projectLedgerManager}}"><text class="book-balance-label">当前累计项目净现金</text><view class="book-balance"><text class="book-currency">¥</text><text>{{projectBookNet}}</text></view><button wx:if="{{projectAccountingUrl&&!ledgerProjectError}}" class="fin-text" data-action="accounting" bindtap="openProjectLedgerSource">项目成本与核算 ›</button></block><view class="book-metrics"><view wx:for="{{projectLedgerSummary}}" wx:key="key" class="book-metric"><text class="book-metric-label">{{item.label}}</text><text class="book-metric-value"><text class="book-currency">¥</text>{{item.value}}</text></view></view></view>

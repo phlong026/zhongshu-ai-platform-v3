@@ -378,7 +378,7 @@
       <view><text>未付余额</text><text>{{plan.remainingText}}</text></view>
      </view>
      <text wx:if="{{materialFinanceVisible&&plan.payableSplit.materialReviewCount}}" class="eng-muted">其中取消待核 {{plan.payableSplit.materialReviewCount}} 笔 · 未付 {{plan.payableSplit.materialReviewText}} · 已付 {{plan.payableSplit.reviewPaidText}}</text>
-     <text wx:if="{{materialFinanceVisible&&(plan.payableSplit.materialReviewCount||plan.payableSplit.termsReviewCount)}}" class="eng-muted">可办理小计 {{plan.payableSplit.remainingText}}，不含取消、重核价或退料待核。</text>
+     <text wx:if="{{materialFinanceVisible&&(plan.payableSplit.materialReviewCount||plan.payableSplit.termsReviewCount)}}" class="eng-muted">扣除材料待核后的余额 {{plan.payableSplit.remainingText}}，不含取消、重核价或退料待核。</text>
      <view wx:for="{{plan.lines}}" wx:key="id" class="material-detail-line">
       <text class="eng-name">{{item.name}} {{item.spec}}</text>
       <text class="eng-muted">{{item.receiptText}}{{item.dueText?' · '+item.dueText:''}}</text>
@@ -426,9 +426,9 @@
     </view>
    </block>
    <view wx:if="{{view==='funding'&&node}}" class="eng-section"><text class="eng-name">{{node.name}} · {{node.status}}</text><text class="eng-muted">计划 {{node.start}} 至 {{node.end}}</text><button wx:if="{{view==='funding'}}" class="eng-link" data-url="{{nodeRecordUrl}}" bindtap="go">查看施工节点</button></view>
-   <view wx:if="{{view==='funding'&&materialFinanceVisible&&nodeMoney}}" class="eng-section"><view class="eng-heading"><text>{{nodeMoney.materialReviewCount||nodeMoney.termsReviewCount||nodeMoney.unknownReviewCount?'节点资金 · 可办理小计':'节点资金'}}</text></view><view class="record-money-grid"><view><text>材料应付</text><text>{{nodeMoney.committedText}}</text></view><view><text>已付</text><text>{{nodeMoney.paidText}}</text></view><view><text>可办理小计</text><text>{{nodeMoney.remainingText}}</text></view></view>
-    <text wx:if="{{nodeMoney.materialReviewCount}}" class="eng-muted">另有取消待核 {{nodeMoney.materialReviewCount}} 笔 · 未付 {{nodeMoney.materialReviewText}} · 已付 {{nodeMoney.reviewPaidText}}</text>
-    <text wx:if="{{nodeMoney.termsReviewCount}}" class="eng-muted">另有重核价或退料待核 {{nodeMoney.termsReviewCount}} 笔</text>
+   <view wx:if="{{view==='funding'&&materialFinanceVisible&&nodeMoney}}" class="eng-section"><view class="eng-heading"><text>节点资金</text></view><view class="record-money-grid"><view><text>材料应付</text><text>{{nodeMoney.committedText}}</text></view><view><text>已付</text><text>{{nodeMoney.paidText}}</text></view><view><text>扣除待核后余额</text><text>{{nodeMoney.remainingText}}</text></view></view>
+    <text wx:if="{{nodeMoney.materialReviewCount}}" class="eng-muted">其中取消待核 {{nodeMoney.materialReviewCount}} 笔 · 未付 {{nodeMoney.materialReviewText}} · 已付 {{nodeMoney.reviewPaidText}}</text>
+    <text wx:if="{{nodeMoney.termsReviewCount}}" class="eng-muted">其中重核价或退料待核 {{nodeMoney.termsReviewCount}} 笔</text>
     <text wx:if="{{nodeMoney.unknownReviewCount}}" class="eng-muted">旧材料取消记录请财务核对，未计入小计。</text>
     <text wx:if="{{!nodeMoney.known}}" class="eng-muted">含未定价材料，金额待补全</text><text wx:if="{{nodeMoney.funding}}" class="eng-muted">计划用款 {{nodeMoney.funding.due}} · {{nodeMoney.funding.note}}</text><block wx:if="{{view==='funding'}}"><button wx:for="{{nodePlans}}" wx:key="id" class="eng-row" data-url="{{item.url}}" bindtap="go"><view class="eng-grow"><text>材料计划 · {{item.due}}</text><text class="eng-muted">{{item.payment}} · 应付 {{item.totalText}}</text></view><text>查看</text></button><view wx:for="{{nodeMoney.expenses}}" wx:key="id" class="record-field"><text>{{item.name}} · {{item.amountText}}</text><text class="eng-muted">{{item.status==='approved'?'已批准':item.status==='pending'?'待确认':'原事项待补充'}}</text></view></block></view>
    <view wx:if="{{view==='funding'&&projectLedgerUrl}}" class="eng-section"><button class="eng-outline eng-submit" bindtap="openProjectLedger">项目账本</button></view>

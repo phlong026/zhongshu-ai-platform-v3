@@ -65,7 +65,7 @@
    </button>
    <button wx:if="{{materialFinanceVisible}}" class="eng-row" data-url="{{nodeFundingUrl}}" bindtap="go">
     <image class="node-icon" src="/pages/engineering/assets/tasks.png" mode="aspectFit"/>
-    <view class="eng-grow"><text>资金计划</text><text class="eng-muted">材料可办理 {{nodeMoney.remainingText}}{{nodeMoney.materialReviewCount?' · 取消待核 '+nodeMoney.materialReviewCount+' 笔':''}}{{nodeMoney.termsReviewCount?' · 核价或退料待核 '+nodeMoney.termsReviewCount+' 笔':''}}{{!nodeMoney.known?' · 含未定价材料':''}}</text></view>
+    <view class="eng-grow"><text>资金计划</text><text class="eng-muted">扣除待核后余额 {{nodeMoney.remainingText}}{{nodeMoney.materialReviewCount?' · 取消待核 '+nodeMoney.materialReviewCount+' 笔':''}}{{nodeMoney.termsReviewCount?' · 核价或退料待核 '+nodeMoney.termsReviewCount+' 笔':''}}{{!nodeMoney.known?' · 含未定价材料':''}}</text></view>
     <image class="eng-arrow" src="/assets/creation-chevron-muted.png" mode="aspectFit"/>
    </button>
    <button wx:elif="{{projectLedgerUrl}}" class="eng-row" bindtap="openProjectLedger">

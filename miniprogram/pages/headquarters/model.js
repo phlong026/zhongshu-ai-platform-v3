@@ -184,7 +184,7 @@ function ledger(value,scope) {
   if (!split.length) summary.push({label:'待付（旧口径）',value:money(value.summary.outstanding_cents,{na:'—'})});
   const types = { ALLOCATED_COST:'分入费用', CONFIRMED_ENGINEERING_COST:'已确认工程费用 · 待挂账', RECEIPT: '收款', PAYABLE: '应付', PAYMENT: '付款', ADVANCE: '垫付', REFUND: '客户退款', EXPENSE_REFUND: '支出退回' };
   const kinds = { RECEIPT: 'receipts', PAYABLE: 'payables', PAYMENT: 'payments', ADVANCE: 'payments', REFUND: 'refunds', EXPENSE_REFUND: 'refunds' };
-  return { accounting:accounting(value.accounting,scope), summary, truncated: value.truncated === true,
+  return { accounting:accounting(value.accounting,scope), summary, balanceNotice:split[0]?.notice, truncated: value.truncated === true,
     entries: value.entries.map((row, index) => ({ id: api.id(row.id), key: row.type + ':' + row.id + ':' + index, kind: kinds[row.type] || '', type: types[row.type] || text(row.type),
       name: text(row.name), date: date(row.date), amount: money(row.amount_cents), status: Commitments.holdLabel(row.payable_hold) || status(row.status), note: row.note || '', counterparty: row.counterparty || '' })) };
 }
