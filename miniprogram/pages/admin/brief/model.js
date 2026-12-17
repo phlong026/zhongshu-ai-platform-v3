@@ -10,6 +10,7 @@
  * 账龄六桶固定顺序与 Web AGING_ORDER 对齐（未知桶忽略），付费构成负值原样保留（支出退回=冲减）。
  */
 const DASH = '—';
+const receivables = require('../../../utils/operating-receivables');
 
 const AGING_ORDER = ['notDue', 'd1_30', 'd31_60', 'd61_90', 'd90Plus', 'undated'];
 const AGING_LABEL = {
@@ -146,20 +147,21 @@ function compositionBlock(rows, labels, withPercent) {
   };
 }
 
-function agingBlock(receivableAging, payableAging) {
+function agingBlock(receivableAging, payableAging, note) {
   const receivable = receivableAging || {};
   const payable = payableAging || {};
   const rows = AGING_ORDER.map(key => ({
     key,
     label: AGING_LABEL[key],
-    receivableText: centsText(Number(receivable[key]) || 0),
-    payableText: centsText(Number(payable[key]) || 0)
+    receivableText: centsText(receivable[key]),
+    payableText: centsText(payable[key])
   }));
   const sum = buckets => AGING_ORDER.reduce((total, key) => total + (Number(buckets[key]) || 0), 0);
   return {
     rows,
-    receivableTotalText: centsText(sum(receivable)),
-    payableTotalText: centsText(sum(payable))
+    note: note ? '应收账龄仅含已核期次。' + note : '',
+    receivableTotalText: receivableAging ? centsText(sum(receivable)) : DASH,
+    payableTotalText: payableAging ? centsText(sum(payable)) : DASH
   };
 }
 
@@ -200,11 +202,13 @@ function metricCards(operating, period) {
   const trend = Array.isArray(operating.trend) ? operating.trend : [];
   const current = trend.find(row => String(row.period) === String(period)) || {};
   const totals = operating.totals || {};
+  const due = receivables(operating);
+  const prefix = operating.asOf ? '当前' : '期末';
   return [
     { key: 'net', label: '所选月公司净现金', value: centsText(current.netCents), sub: '实际收付和退款' },
-    { key: 'receivable', label: '期末待收余额', value: centsText(totals.receivableCents), sub: '合同及旧工程约定未收' },
-    { key: 'payable', label: '期末应付余额', value: centsText(totals.payableOutstandingCents), sub: totals.payableHistoryUnverifiedCount ? '已核余额 · ' + totals.payableHistoryUnverifiedCount + ' 笔历史口径待核' : '未付应付' },
-    { key: 'collection', label: '期末合同回款率', value: percentText(totals.collectionRate), sub: '期次净实收 ÷ 期次约定总额' },
+    { key: 'receivable', label: due.note ? '已核待收' : prefix + '待收余额', value: centsText(due.amount), sub: due.note || '合同及旧工程约定未收' },
+    { key: 'payable', label: prefix + '应付余额', value: centsText(totals.payableOutstandingCents), sub: totals.payableHistoryUnverifiedCount ? '已核余额 · ' + totals.payableHistoryUnverifiedCount + ' 笔历史口径待核' : '未付应付' },
+    { key: 'collection', label: prefix + '回款率', value: percentText(due.rate), sub: due.note ? '有待核期次，暂不计算' : '期次净实收 ÷ 期次约定总额' },
     { key: 'coverage', label: '资金覆盖', value: ratioText(totals.coverage), sub: '近6月净流入 ÷ 未付应付' },
     { key: 'net6', label: '近 6 月净流入', value: centsText(totals.net6MonthsCents), sub: '趋势合计' }
   ];
@@ -226,6 +230,7 @@ function briefView(input) {
     period,
     periodLabel: periodLabel(period),
     mode,
+    cutoffText: operating?.asOf ? '截至 ' + operating.asOf : mode === 'live' ? '当月实时' : '截至所选月末',
     modeText: mode === 'live' ? '当月 · 实时简报' : (mode === 'archive' ? '历史月 · 可归档' : '未开始月份'),
     modeNote: mode === 'live'
       ? '当月为实时口径：直读经营分析，不生成快照。'
@@ -250,7 +255,8 @@ function briefView(input) {
   view.trend = trend.map(row => trendRowText(row, maxCents));
   view.income = compositionBlock(operating.incomeComposition, INCOME_KIND_LABEL, true);
   view.paid = compositionBlock(operating.paidComposition, PAID_KIND_LABEL, false);
-  view.aging = agingBlock(operating.receivableAging, operating.payableAging);
+  const due = receivables(operating);
+  view.aging = agingBlock(due.aging, operating.payableAging, due.note);
   return view;
 }
 

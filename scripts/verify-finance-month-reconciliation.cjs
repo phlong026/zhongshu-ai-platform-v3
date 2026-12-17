@@ -9,11 +9,11 @@ const text=nodes=>nodes.map(n=>(n.text||'')+text(n.children)).join('');
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};};
 function facts(overrides={}){return{grossReceiptsCents:100000,grossReceiptsCount:1,clientRefundsCents:0,clientRefundsCount:0,netReceivedCents:100000,companyPaidCents:20000,companyPaidCount:1,companyReturnedCents:0,companyReturnedCount:0,netCompanyPaidCents:20000,netCents:80000,employeeAdvanceCents:30000,employeeAdvanceCount:1,employeeReturnedCents:0,employeeReturnedCount:0,sourceSignature:'v1',...overrides};}
-function harness({strictDate=false}={}){
- let page,session=1,post={roleCode:'finance',orgType:'store',orgName:'测试门店',postId:'post-1'},sequence=0;
+function harness({strictDate=false,orgId='81549321'}={}){
+ let page,session=1,post={roleCode:'finance',orgType:'store',orgName:'测试门店',orgId,postId:'post-1'},sequence=0;
  const calls={reads:[],writes:[],toasts:[],files:[],shared:[],saved:[],cleared:[]};
  const state={read:async period=>({period,current:facts(),confirmed:null,needsReview:false}),write:async(period,key,signature)=>({...facts(),period,sourceSignature:signature,byName:'财务甲',updateTime:'2026-11-23T03:00:00Z'})};
- const http={token:()=>true,currentUserId:()=> 'user-1',tenantId:()=> 'tenant-1',currentPostId:()=>post.postId,sessionGeneration:()=>session,requestGuard:()=>{const old=session;return()=>old===session;}};
+ const http={token:()=>true,currentUserId:()=> 'user-1',tenantId:()=> '68015551',currentPostId:()=>post.postId,sessionGeneration:()=>session,requestGuard:()=>{const old=session;return()=>old===session;}};
  const scopeModule={exports:{}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram/utils/api-scope.js'),'utf8'),{module:scopeModule,require:n=>n.endsWith('/http')?http:{currentApiPost:()=>post}});
  const scope=scopeModule.exports;
  const files=new Map();
@@ -254,6 +254,37 @@ test('month closing never treats an unread or mismatched pending-funds count as 
 });
 
 
+test('同月同名两家授权门店的导出标识可核对，手机和桌面文件可区分、不暴露内部标识',async()=>{
+ const names=[];
+ for(const orgId of ['81549321','81549322']){
+  const h=harness({orgId});
+  h.state.read=async period=>({period,current:facts({
+    grossReceiptsCents:3200,companyPaidCents:12000,netReceivedCents:3200,netCompanyPaidCents:12000,netCents:-8800,
+    internalTransferCents:1000000,sourceSignature:'secret-proof'
+  })});
+  await h.page.loadMonthClosing();await tap(h.page,'导出表格');
+  const file=h.calls.shared[0];names.push(file.fileName);
+  const label=file.fileName.match(/2026-11-([0-9A-F]{12})\.csv$/)?.[1];
+  assert.ok(label,'同月缺少门店导出标识');
+  assert(text(render(reconcileTemplate,h.page.data)).includes(label));
+  const csv=file.bytes.toString('utf8');
+  assert(csv.includes(label));assert(csv.includes('"收支结余",-88.00,'));
+  for(const forbidden of ['10000.00','测试门店',orgId,'68015551','post-1','user-1','secret-proof'])assert(!(csv+file.fileName).includes(forbidden));
+  h.wx.getDeviceInfo=()=>({platform:'windows'});
+  await tap(h.page,'导出表格');assert(h.calls.saved[0].filePath.includes(label));
+  assert.deepEqual(h.calls.saved[0].bytes,file.bytes);assert.equal(h.calls.writes.length,0);
+ }
+ assert.notEqual(names[0],names[1]);
+});
+
+test('无法核实当前门店时只拦导出，不向表格补猜测的门店名或编号',async()=>{
+ const h=harness({orgId:null});
+ await h.page.loadMonthClosing();assert.equal(h.page.data.monthClosing.status,'ready');
+ await h.page.exportMonthClosing();
+ assert.equal(h.calls.shared.length,0);assert.equal(h.calls.files.length,0);assert.equal(h.calls.writes.length,0);
+ assert(h.calls.toasts.some(t=>t.includes('门店')));
+});
+
 test('store month close keeps its confirmation button and exports only the freshly read summary with all original rows',async()=>{
  const h=harness(),current=facts({grossReceiptsCents:125050,grossReceiptsCount:2,employeeRecoveryCents:25000,employeeRecoveryCount:1,clientRefundsCents:35020,
     clientRefundsCount:2,employeeRecoveryRefundCents:5000,employeeRecoveryRefundCount:1,employeeNetRecoveryCents:20000,netReceivedCents:90030,
@@ -267,7 +298,7 @@ test('store month close keeps its confirmation button and exports only the fresh
  assert.deepEqual(h.calls.reads,['2026-11','2026-11'],'only reread the requested month');
  assert.equal(h.calls.writes.length,0,'export must not send a reconciliation command');
  const {bytes,fileName,parameters}=h.calls.shared[0];
- assert.equal(fileName,'月末对账-2026-11.csv');
+ assert.match(fileName,/^月末对账-2026-11-[0-9A-F]{12}\.csv$/);
  assert.deepEqual(parameters.sort(),['fail','fileName','filePath','success'],'native selector does not contain recipients');
  assert.deepEqual([...bytes.subarray(0,3)],[239,187,191],'Excel-compatible UTF-8 BOM');
  const csv=bytes.toString('utf8');

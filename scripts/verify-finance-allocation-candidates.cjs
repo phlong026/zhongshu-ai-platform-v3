@@ -173,6 +173,7 @@ test('opening the real workbench form loads only current-contract candidates and
   const http = { sessionGuard: () => () => true, requestGuard: () => () => true };
   const auth = { currentApiPost: () => ({ roleCode: 'finance' }) };
   const modules = {
+    '../../../utils/contract-stage-money': require('../miniprogram/utils/contract-stage-money'),
     '../../../utils/finance-workbench-view': BookView,
     '../../../utils/finance-date': FinanceDate,
     '../../../api/http': http,

@@ -20,7 +20,8 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  const call=(kind,args)=>{const value=kind==='reconciliation'?{month:args[0],grossReceiptsCents:state.receipts.length*10000,netReceivedCents:state.receipts.length*10000}:kind==='receipts'?structuredClone(args[0]?state.pendingReceipts||[]:state.receipts):kind==='bankFlows'?structuredClone(state.bankFlows||[]):[];
   const request={kind,args,value};requests.push(request);return state.hold?new Promise((resolve,reject)=>Object.assign(request,{resolve,reject})):Promise.resolve(value);};
  const api=Object.fromEntries(['receipts','payments','refunds','bankFlows','payables','reconciliation'].map(kind=>[kind,(...args)=>call(kind,args)]));
- const req=n=>n.endsWith('/api/franchise/performance')?{operating:{reconciliation:month=>state.closing(month)}}:
+ const req=n=>n==='./month-reconciliation-export'?require('../miniprogram/pages/admin/finance-desk/month-reconciliation-export'):
+  n.endsWith('/api/franchise/performance')?{operating:{reconciliation:month=>state.closing(month)}}:
   n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?todoModule.exports:n.endsWith('/profile/profile-page')?()=>state.profileController||({onShow(){},onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
  vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:req,Date,Promise,console,...timers,wx:{pageScrollTo({complete}={}){complete?.();},showToast(){},...wxOverrides}});
  const page={...spec,__designFinance:true,__platformActions:true,__workbench:true,__journey:true,data:structuredClone(spec.data),
@@ -77,7 +78,7 @@ test('V3 03 真实项目账本直达时发布建账权限，权限撤回后旧�
 
 const receivableId='9007199254740992',receivableContract='9007199254740987',receivableVersion='3';
 const receivablePath='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+receivableId+'&homeStageVersion='+receivableVersion;
-function receivableHarness(){
+function receivableHarness(workbenchOverrides={}){
  const h=refreshHarness(0),{page,state,http,api,req}=h,opens=[],reads=[];
  state.post={...state.post,orgType:'store',permissions:['franchise:fin:register']};
  const stage={id:receivableId,contract_id:receivableContract,label:'第二期',customer_name:'甲',stage:'BASE_DONE',
@@ -109,7 +110,7 @@ function receivableHarness(){
    if(fail==='bank')return Promise.reject({statusCode:503,message:'银行账本暂不可用'});
    return originalBank(...args);
  };
- loadModule('pages/admin/finance-desk/workbench.js')(page,api);page.installWorkbenchActions();
+ loadModule('pages/admin/finance-desk/workbench.js',workbenchOverrides)(page,api);page.installWorkbenchActions();
  loadModule('pages/admin/finance-desk/journey.js')(page,api);
  const collect=page.collectJourneyStage;
  page.collectJourneyStage=function(e){opens.push(e.currentTarget.dataset.id);return collect.call(this,e);};
@@ -1066,4 +1067,195 @@ test('batch2: 详情期间改成非财务岗位，仍把正在核验的我的交
  assert.equal(p.onShow(),'recovery-delegated');
  assert.equal(p.data.loggedIn,null);
  assert.equal(h.requests.length,0,'撤岗核验不发旧财务读取');
+});
+
+// A04: use the store finance page, real month picker / tab handlers and WXML, with deferred reads only.
+function companyMonth(month) {
+ const id = month.replace('-', '');
+ return { summary: { ...reviewBookResult.summary, received_cents: 0, paid_cents: 12345 }, reimbursementIds: [], entries: [
+  {id:id+'1',type:'PAYMENT',name:month+' 办公付款',date:month+'-08',amount_cents:12345,status:'已核实',voucher_file_id:'123'},
+  {id:id+'2',type:'PAYABLE',name:month+' 办公应付',date:month+'-01',amount_cents:12345,status:'待付款'}
+ ] };
+}
+
+async function companyMonthPage(t,overrides) {
+ t.mock.method(require('../miniprogram/utils/account'),'localDate',()=> '2026-11-27');
+ const h=receivableHarness(overrides), {page,http,state}=h, originalGet=http.get, pending=[];
+ state.stageBooks=[{scope:'company',name:'公司日常账'},{scope:'book:11',name:'前期账'}];
+ http.get=(url,p)=>url.endsWith('/ledger') ? Promise.resolve(companyMonth(p.month)) : originalGet(url,p);
+ h.navigate('/pages/admin/finance-desk/index?view=book&bookScope=company');
+ page.onShow();t.after(()=>page.onUnload());await tick();
+ assert.equal(page.data.bookMonth,'2026-11');
+ assert.equal(page.data.bookEntries[0].amount,'123.45');
+ assert.equal(h.reads.filter(path=>path.endsWith('/workbench/books')).length,1);
+ const picker=h.buttons().find(n=>n.attrs?.bindchange==='changeLedgerMonth');
+ assert.ok(picker);
+ http.get=(url,p)=>{
+  if(!url.endsWith('/ledger'))return originalGet(url,p);
+  const request=Promise.withResolvers();
+  pending.push({...request,...p});return request.promise;
+ };
+ const change=value=>page[picker.attrs.bindchange]({detail:{value}});
+ const tab=tab=>page.changeBookFlowTab({currentTarget:{dataset:{tab}}});
+ const open=key=>page.openBookEntry({currentTarget:{dataset:{key}}});
+ const text=()=>h.buttons().map(n=>n.text||'').join('');
+ return {...h,pending,change,tab,open,text};
+}
+
+test('A04 公司账切月加载中点费用明细不复活上月应付，断网后按新账期重试',async t=>{
+ const {page,change,tab,pending,text,buttons}=await companyMonthPage(t);
+ const loading=change('2026-10');
+ tab('cost');
+ assert.equal(page.data.bookEntries.length,0,'新月份不得显示上月应付');
+ assert.doesNotMatch(text(),/2026-11 办公/);
+ pending[0].reject(new Error('暂时离线'));await loading;
+ tab('cash');assert.equal(page.data.bookEntries.length,0);
+ assert.match(text(),/更新失败/);
+ const retry=buttons().find(n=>n.attrs?.bindtap==='loadBookLedger');
+ const reading=page[retry.attrs.bindtap]({type:'tap'});
+ assert.equal(pending[1].month,'2026-10');
+ pending[1].resolve(companyMonth('2026-10'));await reading;
+ assert.match(text(),/2026-10 办公付款/);
+ assert.doesNotMatch(text(),/2026-11 办公/);
+});
+
+test('A04 公司账切月时清除已打开的明细，离线时旧点击不能复活列表或详情',async t=>{
+ const {page,open,change,tab,pending}=await companyMonthPage(t);
+ const key=page.data.bookEntries[0].key;
+ open(key);assert.equal(page.data.bookEntryDetail.amount,'123.45');
+ const loading=change('2026-10');
+ assert.equal(page.data.bookEntryDetail,null);
+ pending[0].reject(new Error('断网'));await loading;
+ tab('cash');open(key);
+ assert.equal(page.data.bookEntryDetail,null);assert.equal(page.data.bookEntries.length,0);
+ assert.equal(page.data.bookEntryRows.length,0);
+ assert.equal(page.data.bookResult,null);
+});
+
+test('A04 公司账连切三次，迟到成功和失败都不串月，混月明细只能点开当前月',async t=>{
+ const {page,open,change,tab,pending,text}=await companyMonthPage(t);
+ const staleKey=page.data.bookEntries[0].key;
+ const first=change('2026-10'),second=change('2026-09'),last=change('2026-10');
+ assert.deepEqual(pending.map(p=>p.month),['2026-10','2026-09','2026-10']);
+ const current=companyMonth('2026-10');current.entries.push(...companyMonth('2026-11').entries);
+ pending[2].resolve(current);await last;
+ pending[0].resolve(companyMonth('2026-08'));await first;
+ pending[1].reject(new Error('旧请求失败'));await second;
+ assert.equal(page.data.bookMonth,'2026-10');assert.equal(page.data.bookError,'');
+ for(const selected of ['cost','cash']){
+  tab(selected);assert.equal(page.data.bookEntries.length,1);assert.match(text(),/2026-10 办公/);
+  open(staleKey);assert.equal(page.data.bookEntryDetail,null,'其他月份的原单不可打开');
+  open(page.data.bookEntries[0].key);assert.match(page.data.bookEntryDetail.date,/^2026-10-/);
+  page.closeBookEntry();
+ }
+});
+
+test('A04 同页公司账切前期账再回公司账，未返回前不借用上一账本明细',async t=>{
+ const {page,tab,pending}=await companyMonthPage(t);
+ page.options.bookScope='book:11';const pre=page.loadBookLedger();
+ assert.equal(page.data.companyLedger,null);
+ page.options.bookScope='company';const company=page.loadBookLedger();
+ tab('cash');assert.equal(page.data.bookEntries.length,0);
+ pending[0].resolve(reviewBookResult);await pre;
+ assert.equal(page.data.bookEntries.length,0);
+ pending[1].resolve(companyMonth(pending[1].month));await company;
+ assert.equal(page.data.bookEntries[0].name,pending[1].month+' 办公付款');
+});
+
+test('A04 换门店同时清除公司账月汇总，原门店的在途刷新和详情点击均失效',async t=>{
+ const {page,state,open,pending,tab}=await companyMonthPage(t);
+ const key=page.data.bookEntries[0].key;
+ const quiet=page.loadBookLedger(true);
+ state.post={...state.post,orgId:'org-2'};page.onShow();
+ assert.equal(page.data.companyLedger,null);
+ tab('cash');open(key);assert.equal(page.data.bookEntryDetail,null);
+ pending[0].resolve(companyMonth('2026-11'));await quiet;
+ assert.equal(page.data.bookEntries.length,0);
+ pending[1].reject(new Error('新门店断网'));await tick();
+ tab('cash');assert.equal(page.data.bookEntries.length,0);
+});
+
+test('A04 新月离线也不允许从收支流水、详情或资金往来再取旧月值',async t=>{
+ const {page,change,open,pending,tab,text}=await companyMonthPage(t);
+ const oldKey=page.data.bookEntries[0].key;
+ page.setData({ledgerFundReceivable:'123.45',ledgerFundRows:[{id:'1'}],ledgerFundHistory:[{id:'1'}]});
+ const read=change('2026-10');pending[0].reject(new Error('断网'));await read;
+ tab('cash');open(oldKey);
+ assert.doesNotMatch(text(),/2026-11 办公|123\.45/);
+ assert.equal(page.data.bookEntryDetail,null);assert.equal(page.data.ledgerFundRows.length,0);
+ assert.equal(page.data.ledgerFundReceivable,'');assert.equal(page.data.ledgerFundHistory.length,0);
+});
+
+test('A04 月份与门店相同的普通刷新不卸载已核实的当前列表，写后重读不用旧请求',async t=>{
+ const {page,pending,text}=await companyMonthPage(t);
+ const stale=page.loadBookLedger(true),refresh=page.loadBookLedger();
+ assert.match(text(),/2026-11 办公付款/);
+ const latest=companyMonth('2026-11');latest.entries[0].amount_cents=999;
+ pending[1].resolve(latest);await refresh;
+ pending[0].resolve(companyMonth('2026-11'));await stale;
+ assert.equal(page.data.bookEntries[0].amount,'9.99');
+});
+
+test('A04 切换门店到 onShow 之间旧页点击不显示原门店公司账',async t=>{
+ const {page,state,open,tab}=await companyMonthPage(t);
+ const key=page.data.bookEntries[0].key;
+ state.post={...state.post,orgId:'org-2'};
+ open(key);assert.equal(page.data.bookEntryDetail,null);
+ tab('cash');assert.equal(page.data.bookEntries.length,0);
+});
+
+test('A04 当前月明细不被同号但账期或归属不同的工作台流水覆盖',async t=>{
+ const {page,open}=await companyMonthPage(t);
+ const row=page.data.bookEntries[0];
+ for(const change of [{date:'2026-10-08'},{scope:'book:11'}]){
+  page.__journeyCash=[{...row,scope:'company',...change,amount:'999.00',name:'旧流水'}];
+  open(row.key);
+  assert.equal(page.data.bookEntryDetail.date,row.date);
+  assert.equal(page.data.bookEntryDetail.amount,row.amount);
+  page.closeBookEntry();
+ }
+});
+
+test('A04 旧月明细的凭据票据迟到不再触发下载',async t=>{
+ const downloads=[];
+ const {page,http,open,change,pending}=await companyMonthPage(t,{
+  '../../../utils/b-asset-download':{downloadTicketFile:async args=>{downloads.push(args.downloadUrl);throw Error('不应该下载');}}
+ });
+ const ticket=Promise.withResolvers();
+ http.post=()=>ticket.promise;
+ open(page.data.bookEntries[0].key);const opening=page.openBookVoucher();
+ const read=change('2026-10');
+ ticket.resolve({downloadUrl:'fixture-old'});await opening;
+ pending[0].resolve(companyMonth('2026-10'));await read;
+ assert.deepEqual(downloads,[]);
+});
+
+test('A04 同月快速重复确认只读一次，切回应按新请求更新',async t=>{
+ const {change,pending}=await companyMonthPage(t);
+ const original=change('2026-10');change('2026-10');
+ assert.equal(pending.length,1);
+ pending[0].resolve(companyMonth('2026-10'));await original;
+});
+
+test('A04 当前请求如带回另一账本的同月原单，保持可重试而不显示',async t=>{
+ const {page,change,pending,text}=await companyMonthPage(t);
+ const read=change('2026-10');
+ pending[0].resolve({...companyMonth('2026-10'),scope:'book:11'});await read;
+ assert.equal(page.data.bookEntries.length,0);assert.equal(page.data.bookResult,null);
+ assert.match(text(),/更新失败/);
+});
+
+test('A04 切月后又回原月，前一轮的资金往来不能趁新账本未返回写入',async t=>{
+ const {page,change,pending}=await companyMonthPage(t);
+ const funds=Promise.withResolvers();
+ t.mock.method(require('../miniprogram/api/http'),'get',()=>funds.promise);
+ page.setData({'bookResult.ledgerBusinessVersion':1});
+ const previous=page.loadLedgerFunds();
+ const away=change('2026-10'),back=change('2026-11');
+ funds.resolve({openItems:[],entries:[{id:'11',kind:'TRANSFER',amountCents:12345,businessDate:'2026-11-08'}]});
+ await previous;
+ assert.equal(page.data.ledgerFundHistory.length,0);
+ pending[0].resolve(companyMonth('2026-10'));pending[1].resolve(companyMonth('2026-11'));
+ await Promise.all([away,back]);
+ assert.equal(page.data.ledgerFundHistory.length,0);
 });
