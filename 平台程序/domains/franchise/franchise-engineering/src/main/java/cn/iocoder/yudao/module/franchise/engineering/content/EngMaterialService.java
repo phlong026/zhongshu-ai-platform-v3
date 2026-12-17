@@ -382,12 +382,31 @@ public class EngMaterialService {
 
     // ===================== 采购金额 terms（terms 码；经 PayablePort 生成 finance 应付） =====================
 
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> terms(PostSnapshot post, long supplyId, TermsCommand cmd, String idempotencyKey) {
+    private String lockTermsKey(PostSnapshot post,String idempotencyKey) {
         idempotencyKey=commands.requireIdempotencyKey(idempotencyKey);
         long lockKey=cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.lockKey(
                 new cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),idempotencyKey);
         jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) s",Integer.class,lockKey);
+        return idempotencyKey;
+    }
+
+    /** Wait for an in-flight original; a miss must never perform the purchase or register another payable. */
+    @Transactional(readOnly = true)
+    public Map<String,Object> termsReceipt(PostSnapshot post,long supplyId,TermsCommand cmd,String key) {
+        String original=lockTermsKey(post,key);
+        var supply=supplies.selectById(supplyId);
+        if(supply==null || supply.getCompanyId()!=post.orgId())
+            throw exception(ENGINEERING_INPUT_INVALID,"供应事项不存在");
+        var seen=commands.replayed(post,original,termsPayload(supplyId,cmd));
+        if(seen.isPresent() && (!"eng-material-terms".equals(seen.get().getCommand())
+                || !java.util.Objects.equals(seen.get().getAggregateId(),supply.getProjectId())))
+            throw exception(IDEMPOTENCY_KEY_REUSED);
+        return Map.of("supplyId",Long.toString(supplyId),"recorded",seen.isPresent());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> terms(PostSnapshot post, long supplyId, TermsCommand cmd, String idempotencyKey) {
+        idempotencyKey=lockTermsKey(post,idempotencyKey);
         // 与 adjust() 统一采用“项目行 → 供应事项行”的锁顺序，避免条款更新与数量调整互相等待。
         FrEngSupplyDO candidate = supplies.selectById(supplyId);
         if (candidate == null || candidate.getCompanyId() != post.orgId()) {
@@ -982,7 +1001,13 @@ public class EngMaterialService {
         change.put("date", EngGuard.actualDate(null).toString());
         change.put("actorUserId", post.userId());
         if (balance != null) {
-            change.put("batchExpected", balance.verifiedTarget().toPlainString());
+            BigDecimal target=balance.verifiedTarget();
+            // 旧超批只允许往回纠正；不能把其他批次仍在路上的数量借给本批。
+            if (q.compareTo(receipt.getActualQuantity())>0
+                    && balance.delivered().subtract(receipt.getActualQuantity()).add(q).compareTo(target)>0) {
+                throw exception(ENGINEERING_INPUT_INVALID,"更正后超过原批应到数量，请核对原批到货单");
+            }
+            change.put("batchExpected", target.toPlainString());
             BigDecimal due = balance.target().subtract(balance.delivered()).add(receipt.getActualQuantity()).subtract(q)
                     .max(BigDecimal.ZERO);
             int pending = jdbcTemplate.update("""

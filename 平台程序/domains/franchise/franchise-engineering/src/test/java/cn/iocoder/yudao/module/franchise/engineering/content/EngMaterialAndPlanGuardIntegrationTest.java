@@ -3506,6 +3506,37 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void b05ReadOnlyReceiptLookupAfterLostResponseKeepsTheOriginalPriceAndVersion() throws Exception {
+        var controller=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngMaterialController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"materials",materialsService);
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var source=summaryLine(ledgerFinance);
+        var body=Map.<String,Object>of("supplier","供货方","basis","票据","unitPrice","2.00",
+                "termsVersion",source.get("termsVersion"),"expectedQuantity",source.get("quantity").toString());
+        String original=idem();
+        currentPost.use(ledgerFinance);
+        try {
+            for(boolean sent:List.of(false,true)) {
+                if(sent) controller.terms(supplyId,body,original);
+                var response=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                        "/franchise/engineering/supplies/{supplyId}/terms/receipt",supplyId)
+                        .header("Idempotency-Key",original).contentType("application/json")
+                        .content(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(body)))
+                        .andReturn().getResponse();
+                assertThat(response.getStatus()).isEqualTo(200);
+                var envelope=cn.iocoder.yudao.framework.common.util.json.JsonUtils.parseObject(
+                        response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8),Map.class);
+                assertThat(((Map<?,?>)envelope.get("data")).get("recorded")).isEqualTo(sent);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable WHERE project_id=?",
+                        Long.class,projectId)).isEqualTo(sent?1L:0L);
+                if(sent) assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE project_id=?",
+                        Long.class,projectId)).isEqualTo(2000L);
+            }
+        } finally { currentPost.clear(); }
+    }
+
+    @Test
     void b05PricingRejectsChangedQuantityAndAbaAndReplaysExactOriginal() {
         var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngMaterialController();
         org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
@@ -3563,6 +3594,23 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         b06Record(parent, 0, 2, "OK", "back", proof);
         b06Record(null, 4, 4, "OK", "next", proof);
         b06AssertComplete(3);
+    }
+
+    @Test
+    void b06CorrectionCannotBorrowOutstandingQuantityFromASecondBatch() {
+        long proof = insertAsset("ENG_SITE_PHOTO",true,store.orgId());
+        b06Record(null,6,4,"OK","a",proof);
+        long first=jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP'",Long.class,supplyId);
+        b06Record(first,0,2,"OK","a-back",proof);
+        b06Record(null,4,2,"OK","b",proof);
+        long second=jdbc.queryForObject("SELECT id FROM fr_eng_supply_receipt WHERE supply_id=? AND kind='RESHIP' AND actual_quantity IS NULL",Long.class,supplyId);
+        assertThatThrownBy(()->as(engineer,()->materialsService.arrivalCorrection(engineer,first,
+                new EngMaterialService.ArrivalCorrectionCommand(BigDecimal.valueOf(4),"误把另批计入"),idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原批");
+        assertThat((BigDecimal)onlyMaterialSummaryLine().get("received")).isEqualByComparingTo("8");
+        assertThat(as(engineer,()->planService.materialBlockers(engineer,projectId,nodeId))).isNotEmpty();
+        b06Record(second,0,2,"OK","b-back",proof);
+        b06AssertComplete(4);
     }
 
     @Test
