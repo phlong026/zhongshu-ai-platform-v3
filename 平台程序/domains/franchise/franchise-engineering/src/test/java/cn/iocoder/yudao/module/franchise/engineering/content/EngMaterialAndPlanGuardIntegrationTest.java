@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.engineering.content;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.franchise.finance.FinCostAllocationService;
+import cn.iocoder.yudao.module.franchise.finance.MaterialReturnResolutionService;
 import cn.iocoder.yudao.module.franchise.finance.PurchaseCheckService;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.finance.FinProjectLedgerService;
@@ -41,7 +42,8 @@ import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertE
  * 2. 同键改输入拒绝；仅一条变更记录；
  * 3. 工程凭据资产域侧校验：假 ID/跨组织/未 ACCEPTED 拒绝（validateReference），类型不符拒绝（assetTypeOf）。
  */
-@Import({EngProjectService.class, EngMaterialService.class, EngPlanService.class, EngCollectionService.class,
+@Import({EngProjectService.class, EngMaterialService.class, EngMaterialBudgetService.class, MaterialReturnResolutionService.class,
+        cn.iocoder.yudao.module.franchise.finance.MaterialBudgetCostReader.class, EngPlanService.class, EngCollectionService.class,
         FinCostAllocationService.class,PurchaseCheckService.class,
         EngClosureService.class, EngSiteRecordService.class,
         EngExpenseService.class, EngFollowupService.class,
@@ -3453,6 +3455,113 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         jdbc.update("UPDATE fr_eng_project SET manager_user_id=?,assigned_engineer_user_id=? WHERE id=?",replacement.userId(),engineer.userId(),projectId);
         var after=as(engineer,()->projectService.detail(engineer,projectId));
         assertThat(after.get("timelineActors")).isEqualTo(before);
+    }
+
+    @Resource private EngMaterialBudgetService budgets;
+    @Resource private MaterialReturnResolutionService returns;
+
+    @Test
+    void budgetDraftDoesNotAuthorizeFirstOrderAndReplayCannotReplaceConfirmedBaseline() {
+        projectId=insertProject("预算与首单");
+        nodeId=insertNode();
+        var lines=List.of(new EngMaterialBudgetService.Line("水泥","P.O 42.5","袋","1000","25"));
+        var one=new EngMaterialService.PlanCommand(nodeId,LocalDate.now(),
+                List.of(new EngMaterialService.PlanLine("水泥","P.O 42.5","袋",BigDecimal.TEN)),null);
+        String submitKey=idem();
+        assertThatThrownBy(()->as(engineer,()->materialsService.submitPlan(engineer,projectId,one,submitKey)))
+                .hasMessageContaining("确认材料预算").hasMessageContaining("更新小程序");
+        var partial=List.of(new EngMaterialBudgetService.Line("水泥","P.O 42.5","袋","1000",""));
+        var draft=new EngMaterialBudgetService.Command(0L,"SAVE",partial,"");
+        String key=idem();
+        assertThat(as(engineer,()->budgets.save(engineer,projectId,draft,key))).isEqualTo(1L);
+        assertThat(as(engineer,()->budgets.detail(engineer,projectId))).containsEntry("state","DRAFT").containsEntry("draft",partial);
+        assertThatThrownBy(()->as(engineer,()->materialsService.submitPlan(engineer,projectId,one,submitKey)))
+                .hasMessageContaining("确认材料预算").hasMessageContaining("更新小程序");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_material WHERE project_id=?",Integer.class,projectId)).isZero();
+        assertThatThrownBy(()->as(engineer,()->budgets.save(engineer,projectId,
+                new EngMaterialBudgetService.Command(1L,"CONFIRM",partial,""),idem()))).isInstanceOf(ServiceException.class);
+        var confirmed=new EngMaterialBudgetService.Command(1L,"CONFIRM",lines,"");
+        String confirmKey=idem();
+        assertThat(as(engineer,()->budgets.save(engineer,projectId,confirmed,confirmKey))).isEqualTo(2L);
+        assertThat(as(engineer,()->budgets.save(engineer,projectId,confirmed,confirmKey))).isEqualTo(2L);
+        assertThat(as(engineer,()->budgets.save(engineer,projectId,draft,key))).isEqualTo(1L);
+        assertThatThrownBy(()->as(engineer,()->budgets.save(engineer,projectId,confirmed,idem()))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(engineer,()->budgets.save(engineer,projectId,
+                new EngMaterialBudgetService.Command(2L,"SAVE",lines,""),idem()))).isInstanceOf(ServiceException.class);
+        var first=as(engineer,()->materialsService.submitPlan(engineer,projectId,one,submitKey));
+        assertThat(as(engineer,()->materialsService.submitPlan(engineer,projectId,one,submitKey))).isEqualTo(first);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_material WHERE project_id=?",Integer.class,projectId)).isOne();
+        var revised=List.of(new EngMaterialBudgetService.Line("水泥","P.O 42.5","袋","1200","25"));
+        var request=new EngMaterialBudgetService.Command(2L,"REQUEST",revised,"增加二层");
+        as(engineer,()->budgets.save(engineer,projectId,request,idem()));
+        var pending=as(engineer,()->budgets.detail(engineer,projectId));
+        assertThat(pending).containsEntry("state","PENDING").containsEntry("canSeeCosts",false).doesNotContainKey("costs");
+        assertThat((List<?>)pending.get("versions")).hasSize(1);
+        var other=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
+        var alien=fixture.post(fixture.store().orgId(),"finance",null);
+        assertThatThrownBy(()->as(other,()->budgets.detail(other,projectId))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(alien,()->budgets.detail(alien,projectId))).isInstanceOf(ServiceException.class);
+        jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=? WHERE id=?",other.userId(),projectId);
+        var approval=new EngMaterialBudgetService.Command(3L,"APPROVE",List.of(),"");
+        assertThatThrownBy(()->as(other,()->budgets.save(other,projectId,approval,idem()))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(ledgerFinance,()->budgets.save(ledgerFinance,projectId,approval,idem()))).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->as(engineer,()->budgets.save(engineer,projectId,
+                new EngMaterialBudgetService.Command(3L,"APPROVE",lines,""),idem()))).isInstanceOf(ServiceException.class);
+        as(engineer,()->budgets.save(engineer,projectId,approval,idem()));
+        var result=as(ledgerFinance,()->budgets.detail(ledgerFinance,projectId));
+        assertThat(result).containsEntry("state","CONFIRMED").containsEntry("canEdit",false).containsEntry("costs",List.of());
+        @SuppressWarnings("unchecked")
+        var versions=(List<EngMaterialBudgetService.Version>)result.get("versions");
+        assertThat(versions).extracting(EngMaterialBudgetService.Version::totalCents).containsExactly(2500000L,3000000L);
+    }
+
+    @Test
+    void historicalOrdersCannotBeBackfilledAndQualifiedCostRequiresCurrentLedgerGrant() {
+        var command=new EngMaterialBudgetService.Command(0L,"CONFIRM",
+                List.of(new EngMaterialBudgetService.Line("螺纹钢","","吨","10","3800")),"");
+        assertThat(as(engineer,()->budgets.detail(engineer,projectId))).containsEntry("state","LEGACY");
+        assertThatThrownBy(()->as(engineer,()->budgets.save(engineer,projectId,command,idem()))).isInstanceOf(ServiceException.class);
+        var costs=new cn.iocoder.yudao.module.franchise.finance.MaterialBudgetCostReader(jdbc);
+        assertThat(costs.read(ledgerFinance,projectId)).isEmpty();
+        long proof=insertAsset("ENG_SITE_PHOTO",true,store.orgId());
+        as(engineer,()->materialsService.arrival(engineer,supplyId,new EngMaterialService.ArrivalCommand(
+                null,BigDecimal.TEN,BigDecimal.valueOf(6),"OK",idem(),proof,LocalDate.now(),null,null),idem()));
+        assertThat(costs.read(ledgerFinance,projectId).get(0).actualCents()).isNull();
+        assertThatThrownBy(()->costs.read(engineer,projectId)).isInstanceOf(ServiceException.class);
+        as(ledgerFinance,()->materialsService.terms(ledgerFinance,supplyId,new EngMaterialService.TermsCommand(
+                "建材供应商",BigDecimal.valueOf(25),BigDecimal.valueOf(10),null,null,"采购依据"),idem()));
+        jdbc.update("UPDATE fr_eng_project SET ledger_visibility=4,ledger_viewer_user_id=manager_user_id WHERE id=?",projectId);
+        assertThat(costs.read(engineer,projectId).get(0).actualCents()).isEqualTo("15000");
+        as(engineer,()->materialsService.movement(engineer,projectId,
+                new EngMaterialService.MovementCommand(materialId,"RETURN",BigDecimal.ONE,"退回一吨",null),idem()));
+        assertThat(costs.read(engineer,projectId).get(0).pendingReturn()).isTrue();
+        assertThat(costs.read(engineer,projectId).get(0).actualCents()).isEqualTo("15000");
+        long movement=jdbc.queryForObject("SELECT id FROM fr_eng_material_movement WHERE material_id=? AND kind='RETURN'",Long.class,materialId);
+        long payable=jdbc.queryForObject("SELECT payable_id FROM fr_eng_supply WHERE id=?",Long.class,supplyId);
+        try {
+            financeActor(ledgerFinance);
+            financeWorkbench.adjustPayable(ledgerFinance,payable,idem(),new FinWorkbenchService.PayableAdjustment(
+                    23500L,"原单退回一吨",null,FinWorkbenchService.PayableChange.ADJUST,
+                    LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,0L));
+            assertThat(costs.read(ledgerFinance,projectId).get(0).actualCents()).isNull();
+            var open=returns.detail(ledgerFinance,movement);
+            assertThat(open.canConfirmAdjustment()).isTrue();
+            returns.confirm(ledgerFinance,movement,idem(),new MaterialReturnResolutionService.Confirmation(
+                    open.snapshot(),open.version(),"ADJUSTMENT",null,true,"供应商确认全额冲减一吨"));
+            var settled=costs.read(ledgerFinance,projectId).get(0);
+            assertThat(settled.actualCents()).isEqualTo("12500");
+            assertThat(settled.reductionCents()).isEqualTo("2500");
+            assertThat(settled.returns()).isEqualTo(Long.toString(movement));
+            var reviewed=returns.detail(ledgerFinance,movement);
+            returns.reopen(ledgerFinance,movement,idem(),new MaterialReturnResolutionService.Reopen(
+                    reviewed.snapshot(),reviewed.version(),"需重新核对供应商冲减依据"));
+            assertThat(costs.read(ledgerFinance,projectId).get(0).actualCents()).isNull();
+        } finally {
+            currentPost.clear(); TenantContextHolder.clear();
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+        jdbc.update("UPDATE fr_eng_project SET ledger_visibility=0 WHERE id=?",projectId);
+        assertThatThrownBy(()->costs.read(engineer,projectId)).isInstanceOf(ServiceException.class);
     }
 
     private long insertProject() {
