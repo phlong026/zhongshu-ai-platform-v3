@@ -175,6 +175,7 @@ function plansView(summary, projectId = summary?.projectId ?? summary?.project_i
     lines: (planRow.lines || []).map(l => ({
       id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
       remainingQty: l.remaining,
+      ordinaryArrivalLimit:l.ordinaryArrivalLimit ?? l.remaining,
       quantity: l.quantity, received: l.received, remaining: l.remaining,
       totalCents:Number(l.totalCents ?? (l===fallback ? planRow.totalCents : null) ?? 0),
       paidCents:Number(l.paidCents ?? (l===fallback ? planRow.paidCents : null) ?? 0),
@@ -682,7 +683,8 @@ async function perform(action, id, form, node, key, batchExpected, journal) {
       if (!/^\d+(\.\d{1,3})?$/.test(raw) || !Number.isFinite(actual) || actual <= 0)
         throw { code: 0, msg: '请填写大于0、最多三位小数的本次实际到货数量' };
       const selected = f.supplyOptions?.find(row => row.id === f.supplyId);
-      if (selected && actual > Number(selected.remaining)) {
+      if (batchExpected != null && batchExpected < actual) throw { code:0,msg:'本批应到数量不能小于实到数量，请核对原批' };
+      if (selected && Math.max(actual, batchExpected ?? actual) > Number(selected.remaining)) {
         throw { code: 0, msg: selected.limitText + '，请核对实际到货数量' };
       }
       if (!String(f.transaction || '').trim() || !f.file?.path)
@@ -987,11 +989,11 @@ function recordView(bundle, ctx) {
     const old = form.supplyOptions?.find(o => o.id === form.supplyId);
     if (!opts.initialized) Object.assign(form, emptyArrival(today));
     const receivable = own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled;
-    form.supplyOptions = !receivable ? [] : plan.lines.filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0
+    form.supplyOptions = !receivable ? [] : plan.lines.filter(l => !l.cancelled && l.supplyId && Number(l.ordinaryArrivalLimit) > 0
       && (!opts.arrivalSupplyId || String(l.supplyId) === String(opts.arrivalSupplyId)))
       .map(l => ({ id:String(l.supplyId), target:JSON.stringify([String(d.id),plan.id,l.id,String(l.supplyId)]),
-        label:l.name + ' · 余 ' + l.remainingQty + (l.unit || ''), remaining:l.remainingQty,
-        limitText:('本次最多可收 ' + l.remainingQty + ' ' + (l.unit || '')).trim() }));
+        label:l.name + ' · 余 ' + l.ordinaryArrivalLimit + (l.unit || ''), remaining:l.ordinaryArrivalLimit,
+        limitText:('本次最多可收 ' + l.ordinaryArrivalLimit + ' ' + (l.unit || '')).trim() }));
     const current = old && form.supplyOptions.find(o => o.target === old.target);
     if (form.supplyId && !current) {
       Object.assign(form, emptyArrival(today), {supplyReview:'原供货项已收齐或变更，请核对后重新选择，原凭据不会转记。'});

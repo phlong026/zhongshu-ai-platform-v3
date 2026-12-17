@@ -222,3 +222,11 @@ test('补发拍照返回先于 onShow 或原单重读：只在同供货、同批
   assert.equal(p.data.selectedReship,'');assert.equal(p.data.photo,'');
   assert.equal(p.data.arrivalQuantity,'');assert.equal(s.calls.length,0);
 });
+
+test('B06 超过原批缺口时不上传、不写第二条收货记录',async t=>{
+ const s=await open(),p=s.page;
+ p.pickReship({currentTarget:{dataset:{id:batch}}});
+ p.setData({arrivalQuantity:'0.501',transaction:'测试过量',photo:'demo.jpg'});
+ let uploads=0;t.mock.method(eng,'uploadVoucher',async()=>{uploads++;return '91';});
+ await p.submitReship();assert.equal(uploads,0);assert.equal(s.calls.length,0);assert.match(p.data.error,/原批/);
+});

@@ -182,6 +182,10 @@ Page({
         || !day(arrivalDate) || arrivalDate > day(Date.now())) {
       return this.setData({ error: '请选择待补原单，填写实际数量、收货流水并上传现场照片' });
     }
+    const original = this.data.reships.find(r => id(r.id) === selectedReship);
+    if (thousandths(arrivalQuantity) > thousandths(original.expectedQuantity)) {
+      return this.setData({error:'本次实到超过原批待补数量，请核对原单'});
+    }
     const valid = http.sessionGuard(), supply = this.draftSupply;
     this.setData({ saving: true, error: '' });
     try {

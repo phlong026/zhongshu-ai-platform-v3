@@ -392,7 +392,7 @@
       <text wx:if="{{item.cancelled}}" class="eng-muted">{{item.materialReviewPending?'用料已取消 · 原应付取消待核':item.materialReviewPending===false?'用料已取消 · 以当前原应付为准':item.payableId?'用料已取消，原应付请财务核对':'用料已取消'}}</text>
       <view class="material-detail-links">
        <button wx:if="{{!plan.singleLine&&!item.cancelled&&item.supplyDetailUrl}}" class="eng-link" data-url="{{item.supplyDetailUrl}}" bindtap="go">供货详情 ›</button>
-       <button wx:if="{{!item.cancelled&&item.flowUrl}}" class="eng-link" data-url="{{item.flowUrl}}" bindtap="go">{{item.qualityPending?'处理到货质检':'材料流转与补发'}} ›</button>
+       <button wx:if="{{!item.cancelled&&item.flowUrl}}" class="eng-link" data-url="{{item.flowUrl}}" bindtap="go">{{item.qualityPending?'原批换货复验':item.pendingReshipCount?'登记原批补发':'材料流转与补发'}} ›</button>
        <button wx:if="{{item.financeRoleVisible&&item.financeUrl}}" class="eng-link" data-url="{{item.financeUrl}}" bindtap="go">财务原账 ›</button>
        <button wx:if="{{!item.termsReviewPending&&(canPay||item.canSupplement)&&item.payUrl}}" class="eng-outline" data-url="{{item.payUrl}}" bindtap="go">{{item.canSupplement?'补充原事项':'登记付款'}}</button>
       </view>

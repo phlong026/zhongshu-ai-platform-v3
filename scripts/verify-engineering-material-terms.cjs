@@ -245,3 +245,18 @@ test('B05 核价使用编辑时的数量和版本，刷新遇到数量变化只�
  await assert.rejects(P.perform('material-terms','91',fresh,null,'t2'),e=>/复核/.test(e.msg||e.message));
  assert.equal(calls.length,2);
 });
+
+test('B06 已为原批保留的到货不能再次按新批登记，补发和换货都可回到原单处理',()=>{
+ const {P}=harness(),data=bundle(),ctx={view:'material',planId:'92',writeRole:true,userId:'71'};
+ data.detail.managerUserId='71';
+ const line=data.materials.plans[0].lines[0];
+ Object.assign(line,{availableQuantity:7,consumedQuantity:0,remaining:3,ordinaryArrivalLimit:0,movements:[],
+   pendingReships:[{id:'001',expectedQuantity:3,parentReceiptId:'99'}]});
+ for(const qualityPending of [false,true]){
+   if(qualityPending)Object.assign(line,{remaining:10,qualityPending,pendingReships:[],receipts:[{id:'98',quality:'REJECTED',qualified:false,actualQuantity:10}]});
+   const view=P.recordView(data,ctx);MaterialFlow.apply(view,data);
+   assert.ok(view.plan.lines[0].flowUrl);assert.equal(view.actions.some(a=>a.action==='arrival'),false);
+ }
+ Object.assign(line,{remaining:10,ordinaryArrivalLimit:3});
+ assert.equal(Number(P.recordView(data,ctx).form.supplyOptions[0].remaining),3);
+});
