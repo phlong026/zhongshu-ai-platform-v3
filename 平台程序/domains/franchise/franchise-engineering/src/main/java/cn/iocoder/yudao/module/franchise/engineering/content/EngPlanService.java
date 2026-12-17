@@ -97,7 +97,11 @@ public class EngPlanService {
      */
     public record PrepareCommand(BigDecimal total, BigDecimal signAfter, BigDecimal baseDone, BigDecimal capDone,
                                  Long contractAssetId, String note, String workers, List<NodeInput> nodes,
-                                 Integer paymentPlanVersion) {
+                                 Integer paymentPlanVersion, boolean clearWorkers) {
+        public PrepareCommand(BigDecimal total,BigDecimal signAfter,BigDecimal baseDone,BigDecimal capDone,
+                              Long asset,String note,String workers,List<NodeInput> nodes,Integer version) {
+            this(total,signAfter,baseDone,capDone,asset,note,workers,nodes,version,false);
+        }
         public PrepareCommand(BigDecimal total,BigDecimal signAfter,BigDecimal baseDone,BigDecimal capDone,
                               Long asset,String note,String workers,List<NodeInput> nodes) {
             this(total,signAfter,baseDone,capDone,asset,note,workers,nodes,null);
@@ -222,9 +226,12 @@ public class EngPlanService {
                 .setPreparedNote(cmd.note())
                 .setPreparedAt(java.time.OffsetDateTime.now()));
         // prepared_workers JSONB 走 JdbcTemplate CAST（红线：jsonb 列禁 MyBatis-Plus 直写）
-        if (cmd.workers() != null && !cmd.workers().isBlank()) {
+        // null = 原样保留，显式清空映射为空数组。旧客户端默认发空字符串，由入口转换为不改。
+        if (cmd.clearWorkers() && StrUtil.isNotBlank(cmd.workers()))
+            throw exception(ENGINEERING_INPUT_INVALID, "请确认要清空还是更新施工班组");
+        if (cmd.clearWorkers() || StrUtil.isNotBlank(cmd.workers())) {
             String workersJson = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(
-                    java.util.Arrays.stream(cmd.workers().split("[,，、\\s]+"))
+                    java.util.Arrays.stream(StrUtil.nullToEmpty(cmd.workers()).split("[,，、\\s]+"))
                             .map(String::trim).filter(w -> !w.isEmpty()).toList());
             jdbcTemplate.update("UPDATE fr_eng_project SET prepared_workers = CAST(? AS jsonb) "
                     + "WHERE id = ? AND company_id = ?", workersJson, projectId, post.orgId());
@@ -262,6 +269,7 @@ public class EngPlanService {
         m.put("note", cmd.note());
         if(cmd.paymentPlanVersion()!=null) m.put("paymentPlanVersion",cmd.paymentPlanVersion());
         if(cmd.workers()!=null) m.put("workers",cmd.workers());
+        if(cmd.clearWorkers()) m.put("clearWorkers",true);
         if(cmd.nodes()!=null) m.put("nodes",cmd.nodes());
         return m;
     }
