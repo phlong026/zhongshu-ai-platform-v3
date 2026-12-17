@@ -3,7 +3,9 @@ package cn.iocoder.yudao.module.platform.authz.service;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.module.platform.org.FranchiseAccountNaming;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,8 +55,14 @@ public class FranchiseDirectoryService {
                             String recordType,String originalRegionText,String provinceCode,String cityCode,List<String> regionCodes,
                             String matchStatus,String status,String message,String recordId) { }
     public record ImportResult(boolean dryRun,int total,int created,int updated,int skipped,int failed,int unresolved,List<ImportRow> rows) { }
+    private record StoreName(String brand,String name) { }
     private record Prepared(FranchiseDirectoryWorkbook.Row row,FranchiseRegionCatalog.Resolution resolution,
-                            List<FranchiseRegionCatalog.Region> catalog) { }
+                            List<FranchiseRegionCatalog.Region> catalog) {
+        StoreName storeName(){
+            return "FRANCHISE".equals(row.recordType())
+                    ? new StoreName(text(row.brand()),FranchiseAccountNaming.cleanDisplayName(row.name())) : null;
+        }
+    }
     private final JdbcTemplate jdbc;
     private final FranchiseRegionCatalog regions;
     private final FranchiseOnboardService onboard;
@@ -142,7 +150,7 @@ public class FranchiseDirectoryService {
     }
     ImportResult importRows(List<FranchiseDirectoryWorkbook.Row> rows,boolean dryRun,long actor) {
         if(rows==null||rows.isEmpty()||rows.size()>2000)throw invalid("每次导入须为1至2000条来源记录");
-        var catalog=regions.all();Set<String> seen=new HashSet<>();List<ImportRow> results=new ArrayList<>();
+        var catalog=regions.all();Set<String> seen=new HashSet<>();
         // Conflicting rows with one ID cannot be resolved by their file order. Keep all other rows usable.
         Map<String,FranchiseDirectoryWorkbook.Row> first=new HashMap<>();
         Set<String> conflicts=new HashSet<>();
@@ -151,19 +159,51 @@ public class FranchiseDirectoryService {
             var previous=first.putIfAbsent(text(row.sourceKey()),row);
             if(previous!=null && !fingerprint(previous).equals(fingerprint(row))) conflicts.add(text(row.sourceKey()));
         }
-        for(var row:rows) {
+        // Validate the whole file before any write. A shared title is not a store ID;
+        // never pick a winner by row order, even across two different counties.
+        List<ImportRow> results=new ArrayList<>(Collections.nCopies(rows.size(),null));
+        Map<Integer,Prepared> ready=new LinkedHashMap<>();
+        Map<StoreName,String> names=new HashMap<>();
+        Set<StoreName> ambiguous=new HashSet<>();
+        for(int index=0;index<rows.size();index++) {
+            var row=rows.get(index);
             try {
                 if(row==null)throw invalid("来源记录为空");
                 if(conflicts.contains(text(row.sourceKey())))throw invalid("同一来源编号指向不同资料，请核对后重导");
                 if(!text(row.sourceKey()).isEmpty() && !seen.add(text(row.sourceKey())))throw invalid("同一文件中来源编号重复");
                 Prepared prepared=prepare(row,catalog);
-                ImportRow result=dryRun?persist(prepared,actor,false):transactions.execute(tx->{
+                StoreName name=prepared.storeName();
+                if(name!=null && names.putIfAbsent(name,row.sourceKey())!=null)ambiguous.add(name);
+                ready.put(index,prepared);
+            } catch(ServiceException|IllegalArgumentException e) { results.set(index,failure(row,e.getMessage())); }
+        }
+        // If A is renamed, B may not take A's old title in the same file. Freeze just
+        // this batch's active source owners; persist still checks live ownership under lock.
+        if(names.size()>1) {
+            new NamedParameterJdbcTemplate(jdbc).query("""
+                    SELECT b.name AS brand,d.name,d.source_key
+                    FROM pf_franchise_directory d
+                    JOIN pf_map_brand b ON b.tenant_id=d.tenant_id AND b.id=d.brand_id
+                    WHERE d.tenant_id=:tenant AND d.active AND d.record_type='FRANCHISE'
+                      AND d.source_key IN (:sources)
+                    """,Map.of("tenant",tenant(),"sources",names.values()),rs->{
+                var key=new StoreName(rs.getString("brand"),FranchiseAccountNaming.cleanDisplayName(rs.getString("name")));
+                var candidate=names.get(key);
+                if(candidate!=null&&!candidate.equals(rs.getString("source_key")))ambiguous.add(key);
+            });
+        }
+        for(var entry:ready.entrySet()) {
+            int index=entry.getKey();
+            var prepared=entry.getValue();var row=prepared.row();
+            boolean conflict=ambiguous.contains(prepared.storeName());
+            try {
+                ImportRow result=dryRun?persist(prepared,actor,false,conflict):transactions.execute(tx->{
                     jdbc.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))",tenant()+":franchise-import:"+row.sourceKey());
-                    return persist(prepared,actor,true);
+                    return persist(prepared,actor,true,conflict);
                 });
-                results.add(result);
-            } catch(ServiceException|IllegalArgumentException e) { results.add(failure(row,e.getMessage())); }
-            catch(org.springframework.dao.DataAccessException e) { results.add(failure(row,"该行保存失败，请重试；来源编号可防止重复导入")); }
+                results.set(index,result);
+            } catch(ServiceException|IllegalArgumentException e) { results.set(index,failure(row,e.getMessage())); }
+            catch(org.springframework.dao.DataAccessException e) { results.set(index,failure(row,"该行保存失败，请重试；来源编号可防止重复导入")); }
         }
         return new ImportResult(dryRun,results.size(),count(results,"CREATED"),count(results,"UPDATED"),count(results,"SKIPPED"),count(results,"FAILED"),
                 (int)results.stream().filter(r->!r.status().equals("FAILED")&&!r.matchStatus().equals("RESOLVED")).count(),List.copyOf(results));
@@ -171,6 +211,7 @@ public class FranchiseDirectoryService {
     private Prepared prepare(FranchiseDirectoryWorkbook.Row row,List<FranchiseRegionCatalog.Region> catalog) {
         if(!text(row.issue()).isEmpty())throw invalid(row.issue());
         required(row.sourceKey(),180,"来源编号");required(row.brand(),40,"品牌");required(row.name(),128,"名称");
+        if(FranchiseAccountNaming.cleanDisplayName(row.name()).isEmpty())throw invalid("名称不可仅含空白");
         if(text(row.originalRegionText()).length()>500||(text(row.originalRegionText()).isEmpty()&&(row.regionCodes()==null||row.regionCodes().isEmpty())))throw invalid("请填写地区原文或标准地区代码，原文最多500字");
         if(!List.of("FRANCHISE","COVERAGE").contains(row.recordType()))throw invalid("记录类型须为FRANCHISE或COVERAGE");
         if(text(row.sourceSheet()).length()>80||text(row.sourceCell()).length()>20)throw invalid("来源位置过长");
@@ -178,7 +219,7 @@ public class FranchiseDirectoryService {
         var resolution=FranchiseRegionCatalog.resolve(catalog,row.province(),row.city(),row.originalRegionText(),row.regionCodes());
         return new Prepared(row,resolution,catalog);
     }
-    private ImportRow persist(Prepared prepared,long actor,boolean write) {
+    private ImportRow persist(Prepared prepared,long actor,boolean write,boolean ambiguousName) {
         var row=prepared.row();var resolution=prepared.resolution();
         if(write)jdbc.queryForList("SELECT id FROM pf_franchise_directory WHERE tenant_id=? AND source_key=? FOR UPDATE",tenant(),row.sourceKey());
         Item before=bySource(row.sourceKey(),prepared.catalog());
@@ -190,6 +231,7 @@ public class FranchiseDirectoryService {
         if (!status.equals("SKIPPED")) {
             if (before!=null && !before.recordType().equals(row.recordType()))
                 throw invalid("导入不能改动记录类型，请从名录核实后人工修改");
+            if(ambiguousName)throw invalid("同品牌同名门店有多个来源编号，请核对门店全称；更名后请另批预检");
             checkDistinctStore(row,id,write);
         }
         if(write&&!status.equals("SKIPPED")) {
@@ -258,7 +300,7 @@ public class FranchiseDirectoryService {
         var row=requestRow(input,"manual:"+UUID.randomUUID());
         Prepared prepared=prepare(row,regions.all());
         boolean wholeArea=wholeAreaCoverage(input,prepared,null);
-        ImportRow result=persist(prepared,actor,true);
+        ImportRow result=persist(prepared,actor,true,false);
         if(wholeArea)jdbc.update("UPDATE pf_franchise_directory SET whole_area_coverage=true WHERE tenant_id=? AND id=?",tenant(),result.recordId());
         return get(result.recordId());
     }

@@ -426,6 +426,13 @@ public class PerfOperatingService {
                 -- Voiding only soft-deletes pending stages. Prior months use the stage before that deletion.
                 WHERE NOT COALESCE(h.deleted, CASE WHEN c.void_date IS NOT NULL THEN false ELSE s.deleted END)
             ),
+            -- Compute formal links once, even when a small tenant has no signed receipts.
+            linked_projects AS MATERIALIZED (
+                SELECT DISTINCT x.company_id,x.project_id
+                FROM cutoff d JOIN fr_eng_collection x ON x.company_id=d.org AND x.occurred_at<=d.day
+                JOIN fr_sale_stage_receipt a ON a.receipt_id=x.receipt_id AND a.company_id=x.company_id
+                JOIN sale_terms s ON s.id=a.stage_id AND s.company_id=a.company_id
+            ),
             agreement_projects AS (
                 SELECT p.id,p.company_id
                 FROM cutoff d JOIN fr_eng_project p ON p.company_id=d.org
@@ -438,11 +445,8 @@ public class PerfOperatingService {
                       SELECT 1 FROM signed_history c WHERE c.company_id=p.company_id AND c.customer_id=p.customer_id
                   ))
                   AND NOT EXISTS (
-                      SELECT 1 FROM fr_eng_collection x
-                      JOIN fr_sale_stage_receipt a ON a.receipt_id=x.receipt_id AND a.company_id=x.company_id
-                      JOIN sale_terms s ON s.id=a.stage_id AND s.company_id=a.company_id
+                      SELECT 1 FROM linked_projects x
                       WHERE x.project_id=p.id AND x.company_id=p.company_id
-                        AND x.occurred_at<=d.day
                   )
             ),
             """ + ContractCashSql.AT_CUTOFF + """
@@ -457,28 +461,42 @@ public class PerfOperatingService {
             """, org, asOf);
     }
     private List<Map<String,Object>> paymentBalances(long org,String asOf){return jdbc.queryForList("""
-        WITH cutoff AS (SELECT ?::bigint AS org, ?::date AS day)
+        WITH cutoff AS (SELECT ?::bigint AS org, ?::date AS day),
+        payment_refunds AS (
+            SELECT f.company_id,f.payment_id,sum(f.amount_cents) AS refunded,
+                   sum(f.amount_cents) FILTER (WHERE f.funding_type='EMPLOYEE') AS employee_refunded
+            FROM fr_fin_refund f JOIN cutoff d ON d.org=f.company_id
+            WHERE f.payment_id IS NOT NULL AND f.status='已核实' AND NOT f.deleted
+              AND f.replaced_by_id IS NULL AND f.date<=d.day
+            GROUP BY f.company_id,f.payment_id
+        ), payments AS (
+            SELECT p.company_id,p.payable_id,
+                   sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),
+                             p.amount_cents-COALESCE(r.refunded,0))) AS paid
+            FROM fr_fin_payment p JOIN cutoff d ON d.org=p.company_id
+            JOIN fr_fin_payable source ON source.company_id=p.company_id AND source.id=p.payable_id
+            LEFT JOIN payment_refunds r ON r.company_id=p.company_id AND r.payment_id=p.id
+            WHERE NOT p.deleted AND p.pay_date<=d.day
+              AND (p.status='已核实' OR (source.source_ref LIKE 'fund-movement:%' AND p.status='已作废'
+                   AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))
+            GROUP BY p.company_id,p.payable_id
+        )
         SELECT CASE WHEN terms.kind IS NULL THEN q.due_date ELSE terms.due_date END AS due_date,
          CASE WHEN terms.kind IS NULL AND EXISTS (SELECT 1 FROM fr_fin_payable_terms t
                WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.kind='LEGACY') THEN NULL
          ELSE CASE WHEN q.source_type='reimbursement' THEN
-           CASE WHEN m.id IS NULL THEN 0 ELSE COALESCE(m.amount_cents-COALESCE((
-               SELECT sum(f.amount_cents) FROM fr_fin_refund f
-               WHERE f.payment_id=m.id AND f.company_id=m.company_id AND f.status='已核实'
-                 AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.funding_type='EMPLOYEE' AND f.date<=d.day
-           ),0)
+           CASE WHEN m.id IS NULL THEN 0 ELSE COALESCE(m.amount_cents-COALESCE(advance.employee_refunded,0)
            +
         """ + EmployeeRecoverySql.AT_CUTOFF + """
            ,0) END ELSE CASE WHEN terms.kind IS NULL THEN q.total_cents ELSE terms.total_cents END END
-         -COALESCE((SELECT sum(LEAST(p.amount_cents-COALESCE(p.pending_link_cents,0),p.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.payment_id=p.id AND f.company_id=p.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND f.date<=d.day),0))) FROM fr_fin_payment p
-           WHERE p.payable_id=q.id AND p.company_id=q.company_id AND NOT p.deleted AND p.pay_date<=d.day
-             AND (p.status='已核实' OR (q.source_ref LIKE 'fund-movement:%' AND p.status='已作废'
-                  AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))),0) END AS due
+         -COALESCE(payments.paid,0) END AS due
          FROM cutoff d JOIN fr_fin_payable q ON q.company_id=d.org AND NOT q.deleted
+         LEFT JOIN payments ON payments.company_id=q.company_id AND payments.payable_id=q.id
          -- m.id is the payment primary key. Keep the exact legacy source_ref text match.
          LEFT JOIN fr_fin_payment m
            ON q.source_type='reimbursement' AND m.id::text=q.source_ref AND m.company_id=q.company_id
               AND m.status='已核实' AND NOT m.deleted AND m.funding_type='EMPLOYEE' AND m.pay_date<=d.day
+         LEFT JOIN payment_refunds advance ON advance.company_id=m.company_id AND advance.payment_id=m.id
          LEFT JOIN LATERAL (
            SELECT t.kind,t.total_cents,t.due_date FROM fr_fin_payable_terms t
            WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.effective_date<=d.day

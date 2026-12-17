@@ -281,6 +281,87 @@ class FranchiseDirectoryIntegrationTest extends PlatformPgIntegrationTest {
                 "黄陂区","FRANCHISE",List.of("420116"),"");
     }
 
+    @Test void sameBrandSameNameDifferentSourcesRequireReviewBeforeEitherIsCreated() {
+        var first=storeRow("new-shop:1","江北门店",2);
+        var second=new FranchiseDirectoryWorkbook.Row("new-shop:2",3,"Synthetic","C3","测试甲","江北门店　",
+                "湖北省","武汉市","新洲区","FRANCHISE",List.of("420117"),"");
+        var otherBrand=new FranchiseDirectoryWorkbook.Row("other:1",4,"Synthetic","C4","测试乙","江北门店",
+                "湖北省","武汉市","新洲区","FRANCHISE",List.of("420117"),"");
+        var valid=storeRow("new-shop:3","江北东店",5);
+        var original=List.of(first,second,otherBrand,valid);
+        var preview=directory.importRows(original,true,7);
+        var saved=directory.importRows(original,false,7);
+        assertThat(preview.rows()).extracting(FranchiseDirectoryService.ImportRow::status)
+                .containsExactly("FAILED","FAILED","CREATED","CREATED");
+        assertThat(saved.rows()).extracting(FranchiseDirectoryService.ImportRow::status)
+                .isEqualTo(preview.rows().stream().map(FranchiseDirectoryService.ImportRow::status).toList());
+        assertThat(saved.rows().subList(0,2)).allSatisfy(r->{
+            assertThat(r.message()).contains("同品牌同名");
+            assertThat(r.recordId()).isNull();
+        });
+        assertThat(directory.get(saved.rows().get(2).recordId()).brand()).isEqualTo("测试乙");
+        assertThat(directory.get(saved.rows().get(3).recordId()).sourceKey()).isEqualTo("new-shop:3");
+        var replay=directory.importRows(List.of(second,first,otherBrand,valid),false,7);
+        assertThat(replay.failed()).isEqualTo(2);
+        assertThat(replay.skipped()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_directory WHERE tenant_id=?",
+                Integer.class,tenant)).isEqualTo(2);
+    }
+
+    @Test void legacyNameEdgeWhitespaceIsComparedExactlyAsAnAccountTitleWithoutRewritingTheSource() {
+        var source=directory.importRows(List.of(storeRow("old-shop:1","江畔店",3)),false,7).rows().get(0);
+        var legacy="\u00a0\u3000江畔店\u202f\ufeff";
+        assertThat(jdbc.update("UPDATE pf_franchise_directory SET name=? WHERE id=? AND tenant_id=?",
+                legacy,source.recordId(),tenant)).isEqualTo(1);
+        var fresh=storeRow("old-shop:2","江畔店",4);
+        for(boolean dryRun:List.of(true,false)){
+            var result=directory.importRows(List.of(fresh),dryRun,7);
+            assertThat(result.failed()).isEqualTo(1);
+            assertThat(result.rows().get(0).message()).contains("同品牌同名");
+        }
+        assertThat(jdbc.queryForObject("SELECT name FROM pf_franchise_directory WHERE tenant_id=? AND id=?",
+                String.class,tenant,source.recordId())).isEqualTo(legacy);
+        assertThatThrownBy(()->onboard.requireDistinctDirectoryName("测试甲","江畔店",null,false,false))
+                .hasMessageContaining("同品牌同名");
+    }
+
+    @Test void sameTitleInFilePreservesReplayIdsAndDoesNotConfuseCoverageOrInvalidRows() {
+        var saved=storeRow("kept:1","城北门店",2);
+        var record=directory.importRows(List.of(saved),false,7).rows().get(0);
+        var covered=new FranchiseDirectoryWorkbook.Row("region:2",4,"Synthetic","C4","测试甲","城北门店",
+                "湖北省","武汉市","黄陂区","COVERAGE",List.of("420116"),"");
+        var invalid=new FranchiseDirectoryWorkbook.Row("bad:1",5,"Synthetic","C5","测试甲","可导入门店",
+                "湖北省","武汉市","黄陂区","FRANCHISE",List.of("420116"),"来源行无效");
+        var input=List.of(storeRow("new:2","\u00a0城北门店\u202f",3),saved,covered,invalid,
+                storeRow("ok:1","可导入门店",6),storeRow("bad:2","\u00a0\u3000",7));
+        for(boolean dryRun:List.of(true,false)){
+            var result=directory.importRows(input,dryRun,7);
+            assertThat(result.rows()).extracting(FranchiseDirectoryService.ImportRow::status)
+                    .containsExactly("FAILED","SKIPPED","CREATED","FAILED","CREATED","FAILED");
+            assertThat(result.rows().get(1).recordId()).isEqualTo(record.recordId());
+            assertThat(result.rows().get(2).recordType()).isEqualTo("COVERAGE");
+        }
+        assertThat(directory.get(record.recordId()).name()).isEqualTo("城北门店");
+    }
+
+    @Test void renamingAStoreDoesNotReleaseItsOriginalIdentityToAnotherSourceWithinTheSameFile() {
+        var source=directory.importRows(List.of(storeRow("before:1","原门店",2)),false,7).rows().get(0);
+        var rename=storeRow("before:1","新门店全称",3);
+        var second=storeRow("other:1","原门店",4);
+        assertThat(directory.importRows(List.of(second,rename),true,7).rows())
+                .extracting(FranchiseDirectoryService.ImportRow::status).containsExactly("FAILED","UPDATED");
+        for(boolean dryRun:List.of(true,false)){
+            var report=directory.importRows(List.of(rename,second),dryRun,7);
+            assertThat(report.rows()).extracting(FranchiseDirectoryService.ImportRow::status)
+                    .containsExactly("UPDATED","FAILED");
+            assertThat(report.rows().get(0).recordId()).isEqualTo(source.recordId());
+            assertThat(report.rows().get(1).message()).contains("另批预检");
+        }
+        assertThat(directory.get(source.recordId()).name()).isEqualTo("新门店全称");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_franchise_directory WHERE tenant_id=?",
+                Integer.class,tenant)).isEqualTo(1);
+    }
+
     @Test void reorderingSourceRowsKeepsIdentityAndNeverPromotesCoverageOrCreatesAnAliasForTheSameStore() {
         var source=row("supplier:1","测试甲","黄陂区",List.of("420116"));
         var created=directory.importRows(List.of(source,storeRow("store:1","东西湖分店",4),storeRow("store:2","光谷分店",5)),false,7);
