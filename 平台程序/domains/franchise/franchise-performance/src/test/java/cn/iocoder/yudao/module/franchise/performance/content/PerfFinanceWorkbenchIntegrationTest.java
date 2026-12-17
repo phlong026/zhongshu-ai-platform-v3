@@ -1002,7 +1002,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   String period=java.time.YearMonth.from(today).toString();
   jdbc.execute("ALTER TABLE fr_customer ADD last_follow_at timestamptz, ADD next_visit_date date");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
-  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,revision bigserial)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,step_code text,status text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
   jdbc.update("""
@@ -1059,11 +1060,17 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   long org=boss.orgId(), member=boss.userId();
   jdbc.execute("CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,owner_user_id bigint,name text,summary text,last_follow_at timestamptz,next_visit_date date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
-  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,revision bigserial)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,step_code text,status text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
   jdbc.update("INSERT INTO fr_customer VALUES(11,?,?,'两处都有','',NULL,NULL),(12,?,?,'只有旧记录','',NULL,NULL),(13,?,?,'只有八步记录','',NULL,NULL),(14,?,?,'非本月','',NULL,NULL),(21,?,?,'其他门店','',NULL,NULL)",org,member,org,member,org,member,org,member,org+1,member);
   jdbc.update("INSERT INTO fr_customer_workflow VALUES(51,?,11,'ACTIVE'),(53,?,13,'ACTIVE'),(54,?,14,'ACTIVE'),(61,?,21,'ACTIVE')",org,org,org,org+1);
+  jdbc.update("""
+    INSERT INTO fr_customer_workflow_step VALUES
+    (51,?,'INTRODUCTION','COMPLETED','2026-11-05'),(53,?,'INTRODUCTION','COMPLETED','2026-11-30'),
+    (54,?,'INTRODUCTION','DRAFT','2026-11-12'),(61,?,'INTRODUCTION','COMPLETED','2026-11-06')
+    """,org,org,org,org+1);
   jdbc.update("""
     INSERT INTO fr_customer_workflow_event VALUES
     (51,?,?,'INTRODUCTION','SAVE','2026-11-03'),(51,?,?,'INTRODUCTION','COMPLETE','2026-11-05'),
@@ -1081,6 +1088,13 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(row).containsEntry("visits",3L);
   var records=(List<Map<String,Object>>)team.records(boss,"business","2026-11",member,"visitCustomers",1).get("rows");
   assertThat(records).extracting(m->m.get("id")).containsExactly("11","12","13");
+  jdbc.update("UPDATE fr_customer_workflow_step SET occurred_on='2026-10-31' WHERE workflow_id=53");
+  jdbc.update("INSERT INTO fr_customer_workflow_event VALUES (53,?,?,'INTRODUCTION','COMPLETE','2026-10-31')",org,member+1);
+  var previous=(List<Map<String,Object>>)team.records(boss,"business","2026-10",member,"visitCustomers",1).get("rows");
+  assertThat(previous).extracting(m->m.get("id")).containsExactly("13","14");
+  var current=(List<Map<String,Object>>)team.records(boss,"business","2026-11",member,"visitCustomers",1).get("rows");
+  assertThat(current).extracting(m->m.get("id")).containsExactly("11","12");
+  assertThat(team.members(boss,"business","2026-10")).noneMatch(item->Long.toString(member+1).equals(item.get("id"))&&((Number)item.get("visits")).longValue()>0);
  }
 
  @Test @org.springframework.transaction.annotation.Transactional
@@ -1180,7 +1194,8 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   createHomeCommissionTables();
   jdbc.execute("ALTER TABLE fr_customer ADD last_follow_at timestamptz, ADD next_visit_date date");
   jdbc.execute("CREATE TEMP TABLE fr_customer_workflow(id bigint,company_id bigint,customer_id bigint,status text)");
-  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,note text,created_at timestamptz)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_event(workflow_id bigint,company_id bigint,actor_user_id bigint,step_code text,action text,occurred_on date,note text,created_at timestamptz,revision bigserial)");
+  jdbc.execute("CREATE TEMP TABLE fr_customer_workflow_step(workflow_id bigint,company_id bigint,step_code text,status text,occurred_on date)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_follow(customer_id bigint,company_id bigint,author_user_id bigint,contact_kind text,occurred_on date,note text,create_time timestamptz)");
   jdbc.execute("CREATE TEMP TABLE fr_customer_step_supplement(customer_id bigint,note text,created_at timestamptz)");
   jdbc.execute("CREATE TEMP TABLE system_users(id bigint,nickname text)");
@@ -1277,15 +1292,15 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       """,org,org,org,org,org,org+1);
   var home=new HomeMetricsService(jdbc);
   for(String role:List.of("owner","business")) {
-   assertHomeIds(home,boss,role,"2026-11","visits","2","3","4","5","6");
+   assertHomeIds(home,boss,role,"2026-11","visits","3","4","5","6");
    assertHomeIds(home,boss,role,"2026-10","visits","7");
    assertHomeIds(home,boss,role,"2026-12","visits");
   }
   jdbc.update("UPDATE fr_customer_workflow_step SET status='DRAFT' WHERE workflow_id=104");
-  assertHomeIds(home,boss,"owner","2026-11","visits","2","3","4","5","6");
-  jdbc.update("UPDATE fr_customer_workflow_step SET occurred_on='2026-10-15' WHERE workflow_id=104");
+  assertHomeIds(home,boss,"owner","2026-11","visits","3","5","6");
+  jdbc.update("UPDATE fr_customer_workflow_step SET status='COMPLETED', occurred_on='2026-10-15' WHERE workflow_id=104");
   for(String role:List.of("owner","business")) {
-   assertHomeIds(home,boss,role,"2026-11","visits","2","3","5","6");
+   assertHomeIds(home,boss,role,"2026-11","visits","3","5","6");
    assertHomeIds(home,boss,role,"2026-10","visits","4","7");
   }
   jdbc.update("UPDATE fr_customer_workflow_step SET occurred_on=NULL WHERE workflow_id=104");
@@ -1548,6 +1563,86 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       """,Long.class,org)).isEqualTo(80000L);
  }
 
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void datedAgreementsAvoidPerReceiptRescansAndKeepUnverifiableLinksOutOfVerifiedTotals() {
+  createTables();
+  var actor=fixture.post(fixture.store().orgId(),"finance",null);
+  long org=actor.orgId();
+  // No indexes on purpose. An extra receipt used only next month must not contaminate September.
+  jdbc.update("INSERT INTO fr_eng_project SELECT i,?,NULL,i,NULL FROM generate_series(1,121) i",org);
+  jdbc.update("INSERT INTO fr_eng_collection_term SELECT ?,i,'START',10000,'2026-08-01',i FROM generate_series(1,121) i",org);
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type,project_id)
+      SELECT i,?,7000,'已登记','2026-09-01','engineering',i FROM generate_series(1,120) i
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at)
+      SELECT ?,i,'START',6000,i,'2026-09-01' FROM generate_series(1,120) i
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at) VALUES
+        (?,2,'START',100,NULL,'2026-09-12'), (?,2,'TOPPING',300,3,'2026-10-01'), (?,2,'START',9000,3,'2026-09-03')
+      """,org,org,org+1);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,date,refund_direction) VALUES
+        (1,?,1,4000,'已核实','2026-09-02','client'), (2,?,1,2900,'已核实','2026-09-02','client'),
+        (3,?,2,1200,'已核实','2026-09-15','client'), (4,?,2,5000,'已核实','2026-11-01','client'),
+        (5,?,2,1000,'已核实','2026-09-15','client')
+      """,org,org,org,org,org+1);
+  jdbc.execute("ANALYZE pg_temp.fr_eng_collection");
+  String reads="SELECT seq_tup_read FROM pg_stat_xact_user_tables WHERE relid='pg_temp.fr_eng_collection'::regclass";
+  long before=jdbc.queryForObject(reads,Long.class);
+  var sep=operating.analytics(actor,"2026-09");
+  long scanned=jdbc.queryForObject(reads,Long.class)-before;
+  // 120 × 6,000 less two capped refunds (6,000 + 1,200), plus the 100 unlinked legacy collection.
+  assertThat((Map<String,Object>)sep.get("totals")).containsEntry("collectedCents",712900L)
+      .containsEntry("receivableCents",497100L);
+  var oct=operating.analytics(actor,"2026-10");
+  assertThat((Map<String,Object>)oct.get("totals")).containsEntry("agreementReviewCount",1L)
+      .containsEntry("verifiedCollectedCents",706900L).containsEntry("verifiedReceivableCents",493100L)
+      .doesNotContainKeys("collectedCents","receivableCents");
+  assertThat(JsonUtils.toJsonString(operating.analytics(actor,"2026-09"))).isEqualTo(JsonUtils.toJsonString(sep));
+  // PG's transaction-local rows read, not wall-clock time or a particular planner node name.
+  assertThat(scanned).as("engineering rows must not be scanned once per receipt").isLessThan(16L*123);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void datedPaymentGroupsKeepPendingLinksAdvanceRefundsAndMovementReversalSeparate() {
+  createTables();
+  var actor=fixture.post(fixture.store().orgId(),"finance",null);
+  long org=actor.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payable(id,company_id,total_cents,source_type,source_ref,business_date) VALUES
+        (201,?,12000,'manual','supplier','2026-09-01'), (202,?,8500,'reimbursement','501','2026-09-01'),
+        (203,?,4300,'manual','fund-movement:203','2026-09-03'), (204,?,8500,'reimbursement','0501','2026-09-01')
+      """,org,org,org,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,pending_link_cents,status,pay_date,funding_type,voided_at) VALUES
+        (501,?,201,8500,500,'已核实','2026-09-08','EMPLOYEE',NULL),
+        (502,?,201,2000,900,'已核实','2026-09-09','COMPANY',NULL),
+        (503,?,201,5000,0,'已核实','2026-11-30','COMPANY',NULL),
+        (504,?,201,1000,0,'已作废','2026-09-10','COMPANY','2026-10-02'),
+        (505,?,202,7500,0,'已核实','2026-09-10','COMPANY',NULL),
+        (506,?,203,2300,0,'已作废','2026-09-10','COMPANY','2026-10-02')
+      """,org,org,org,org,org,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type,source_ref)
+      VALUES (701,?,1200,'已登记','2026-09-10','manual','employee-recovery:202')
+      """,org);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(company_id,payment_id,receipt_id,amount_cents,status,date,refund_direction,funding_type) VALUES
+        (?,501,NULL,1500,'已核实','2026-09-17','expense','EMPLOYEE'),
+        (?,501,NULL,1400,'已核实','2026-11-17','expense','EMPLOYEE'),
+        (?,501,NULL,1300,'已核实','2026-09-17','expense','EMPLOYEE'),
+        (?,NULL,701,200,'已核实','2026-09-18','client','COMPANY')
+      """,org,org,org+1,org);
+  // Supplier 3,900 + advance (8,500 - 1,500 + 1,000 - 7,500) + movement 2,000; "0501" is not "501".
+  assertThat((Map<String,Object>)operating.analytics(actor,"2026-09").get("totals"))
+      .containsEntry("payableOutstandingCents",6400L);
+  assertThat((Map<String,Object>)operating.analytics(actor,"2026-10").get("totals"))
+      .containsEntry("payableOutstandingCents",8700L);
+ }
 
  @Test @org.springframework.transaction.annotation.Transactional
  void operatingReceivablesKeepEachTermAndRequireTheLinkedReceiptAtTheCutoff() {

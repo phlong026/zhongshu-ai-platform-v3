@@ -712,6 +712,14 @@ public class EngProjectService {
     public List<Map<String,Object>> list(PostSnapshot post,String status,Integer page,int size,String keyword) {
         if (page != null && (page < 1 || size < 1 || size > 100)) throw exception(ENGINEERING_INPUT_INVALID);
         var args = new ArrayList<Object>();
+        String where = projectScope(post,status,keyword,args);
+        String paging = "";
+        if (page != null) { paging = " LIMIT ? OFFSET ?"; args.add(size); args.add((page-1L)*size); }
+        return jdbcTemplate.queryForList(projectRows(where,paging,false),args.toArray());
+    }
+
+    // Legacy list, home and versioned card reads must use the very same access boundary.
+    private static String projectScope(PostSnapshot post,String status,String keyword,List<Object> args) {
         String where = "p.company_id=?";
         args.add(post.orgId());
         if (StrUtil.isNotBlank(status)) { where += " AND p.status=?"; args.add(status); }
@@ -724,23 +732,100 @@ public class EngProjectService {
             where += " AND (p.manager_user_id=? OR p.assigned_engineer_user_id=?)";
             args.add(post.userId()); args.add(post.userId());
         }
-        String paging = "";
-        if (page != null) { paging = " LIMIT ? OFFSET ?"; args.add(size); args.add((page-1L)*size); }
-        String sql = "WITH selected AS (SELECT p.* FROM fr_eng_project p WHERE " + where
-                + " ORDER BY p.update_time DESC,p.id DESC" + paging + """
+        return where;
+    }
+
+    private static String projectRows(String where,String paging,boolean numbered) {
+        String position = numbered ? "row_number() OVER (ORDER BY p.update_time DESC,p.id DESC) AS pos," : "";
+        return """
+                WITH selected AS (
+                    SELECT p.id,p.company_id,p.update_time,p.name,p.customer_name,p.city,p.area,p.floors,
+                           p.status,p.manager_user_id,p.actual_start_at,p.source_type,p.contract_total_cents,p.first_cents
+                    FROM fr_eng_project p WHERE
+                """ + where + " ORDER BY p.update_time DESC,p.id DESC" + paging + """
                 ), counts AS (
                     SELECT n.project_id,count(*) total,count(*) FILTER (WHERE n.status='DONE') completed
                     FROM fr_eng_plan_node n JOIN selected p ON p.company_id=n.company_id AND p.id=n.project_id
                     GROUP BY n.project_id
                 )
-                SELECT p.id,p.name,p.customer_name AS customer,p.city,p.area,p.floors,p.status,
+                SELECT
+                """ + position + """
+                       p.id,p.name,p.customer_name AS customer,p.city,p.area,p.floors,p.status,
                        p.manager_user_id AS "managerUserId",p.actual_start_at AS "actualStartAt",
                        p.source_type AS "sourceType",p.contract_total_cents AS "contractTotalCents",
                        p.first_cents AS "firstCents",COALESCE(c.total,0)::int AS "totalNodes",
                        COALESCE(c.completed,0)::int AS "completedNodes"
                 FROM selected p LEFT JOIN counts c ON c.project_id=p.id ORDER BY p.update_time DESC,p.id DESC
                 """;
-        return jdbcTemplate.queryForList(sql,args.toArray());
+    }
+
+    /** One statement: count all visible projects but fetch node progress only for the most recent one. */
+    public Map<String,Object> projectHome(PostSnapshot post) {
+        var args = new ArrayList<Object>();
+        String where = projectScope(post,null,null,args);
+        var row = jdbcTemplate.queryForMap("""
+                WITH visible AS (
+                    SELECT p.id,p.company_id,p.update_time,p.name,p.status,p.actual_start_at FROM fr_eng_project p WHERE
+                """ + where + """
+                ), stats AS (
+                    SELECT count(*)::int total, (count(*) FILTER (WHERE status='IN_PROGRESS'))::int active,
+                           (count(*) FILTER (WHERE status='PENDING_START'))::int pending,
+                           (count(*) FILTER (WHERE status='READY_DELIVER'))::int delivery
+                    FROM visible
+                ), recent AS (SELECT * FROM visible ORDER BY update_time DESC,id DESC LIMIT 1)
+                SELECT s.*, r.id,r.name,r.status,r.actual_start_at AS "actualStartAt",
+                       n.total AS "totalNodes", n.completed AS "completedNodes"
+                FROM stats s LEFT JOIN recent r ON true
+                LEFT JOIN LATERAL (
+                    SELECT count(*)::int total,(count(*) FILTER (WHERE status='DONE'))::int completed
+                    FROM fr_eng_plan_node WHERE company_id=r.company_id AND project_id=r.id
+                ) n ON true
+                """,args.toArray());
+        Map<String,Object> result = new LinkedHashMap<>();
+        for (String key : List.of("total","active","pending","delivery")) result.put(key,row.remove(key));
+        result.put("recent",row.get("id")==null ? null : row);
+        return result;
+    }
+
+    /**
+     * One snapshot, bounded to the requested prefix plus a lookahead. A probe returns no rows.
+     * Compare the complete ordered card projection (including node-only updates) rather than
+     * max(update_time). The previous prefix prevents mixing pages across a reorder or reassignment.
+     */
+    public Map<String,Object> projectCards(PostSnapshot post,String status,int page,int size,String keyword,boolean probe) {
+        if (page<1 || size<1 || size>100) throw exception(ENGINEERING_INPUT_INVALID);
+        long end = (long)page*size;
+        long start = end-size;
+        var args = new ArrayList<Object>();
+        String where = projectScope(post,status,keyword,args);
+        args.addAll(List.of(end+1,start,end,probe,start,end));
+        String sql = "WITH numbered AS (" + projectRows(where," LIMIT ?",true) + """
+                ), fingerprints AS (
+                    SELECT pos,encode(sha256(convert_to(r::text,'UTF8')),'hex') AS fingerprint FROM numbered r
+                ), meta AS (
+                    SELECT count(*) AS observed,
+                      encode(sha256(convert_to(coalesce(string_agg(fingerprint,'' ORDER BY pos)
+                           FILTER (WHERE pos<=?),''),'UTF8')),'hex') AS prior,
+                      encode(sha256(convert_to(coalesce(string_agg(fingerprint,'' ORDER BY pos)
+                           FILTER (WHERE pos<=?),''),'UTF8')),'hex') AS current_tag
+                    FROM fingerprints
+                )
+                SELECT m.*,r.* FROM meta m LEFT JOIN numbered r ON NOT ? AND r.pos>? AND r.pos<=? ORDER BY r.pos
+                """;
+        var result = jdbcTemplate.queryForList(sql,args.toArray());
+        var first = result.get(0);
+        long observed = ((Number)first.get("observed")).longValue();
+        String scope = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(
+                java.util.Arrays.asList(post.orgId(),post.postId(),post.userId(),post.roleCode(),status,keyword,size));
+        String previous = cn.hutool.crypto.digest.DigestUtil.sha256Hex(scope+first.get("prior")+(observed>start));
+        String revision = cn.hutool.crypto.digest.DigestUtil.sha256Hex(scope+first.get("current_tag")+(observed>end));
+        List<Map<String,Object>> items = new ArrayList<>();
+        for (var row : result) {
+            if (row.get("id")==null) continue;
+            for (String key : List.of("pos","observed","prior","current_tag")) row.remove(key);
+            items.add(row);
+        }
+        return Map.of("items",items,"hasMore",observed>end,"previous",previous,"revision",revision);
     }
 
     /** 详情聚合（档案+计划+材料汇总+收款汇总+尾段，按身份脱敏 D-13/F11） */
