@@ -276,7 +276,8 @@ function fieldsFor(c, view, can, canReturn = can) {
   }
   if (view === 'receive') {
     if (canReturn) add('note', '退回原因（退回时必填）', 'textarea');
-    if (can) add('checked', '本版图纸、客户确认、审核依据及交底已核对', 'check');
+    if (can || canReturn && c.handover?.decisionReview) add('checked', c.handover?.decisionReview
+      ? '我已复核本次施工合同、付款计划及原移交资料' : '本版图纸、客户确认、审核依据及交底已核对', 'check');
   }
   return fields;
 }
