@@ -65,7 +65,7 @@ public final class FranchiseDirectoryWorkbook {
                 if (empty(sheet, formatter)) continue;
                 StandardHeader standard = standardHeader(sheet, formatter);
                 if (standard != null) {
-                    parseStandard(sheet, sheetIndex, standard, digest, formatter, result);
+                    parseStandard(sheet, sheetIndex, standard, formatter, result);
                     continue;
                 }
                 List<BrandBlock> blocks = brandBlocks(sheet, formatter);
@@ -94,7 +94,7 @@ public final class FranchiseDirectoryWorkbook {
         }
     }
 
-    private static void parseStandard(Sheet sheet, int sheetIndex, StandardHeader header, String digest,
+    private static void parseStandard(Sheet sheet, int sheetIndex, StandardHeader header,
                                       DataFormatter formatter, List<Row> result) {
         Map<String, Integer> columns = header.columns();
         int sourceColumn = columns.getOrDefault("region", columns.getOrDefault("codes", columns.get("brand")));
@@ -103,7 +103,7 @@ public final class FranchiseDirectoryWorkbook {
             var fields = new HashMap<String, String>();
             columns.forEach((key, col) -> fields.put(key, value(sheet, source.getRowNum(), col, formatter)));
             if (fields.values().stream().allMatch(String::isBlank)) continue;
-            add(result, row(sheet, sheetIndex, source.getRowNum(), sourceColumn, digest,
+            add(result, row(sheet, sheetIndex, source.getRowNum(), sourceColumn, null,
                     fields.getOrDefault("sourceKey", ""), fields.getOrDefault("brand", ""),
                     fields.getOrDefault("name", ""), fields.getOrDefault("province", ""),
                     fields.getOrDefault("city", ""), fields.getOrDefault("region", ""),
@@ -115,12 +115,20 @@ public final class FranchiseDirectoryWorkbook {
                            String sourceKey, String brand, String name, String province, String city,
                            String region, String type, String codesText) {
         String sourceCell = new CellReference(rowIndex, column).formatAsString();
-        if (sourceKey.isBlank()) sourceKey = "xlsx:" + digest + ":s" + (sheetIndex + 1) + ":" + sourceCell;
+        var issues = new ArrayList<String>();
+        if (digest != null) {
+            // Legacy horizontal area blocks are always COVERAGE. A whole-file hash is not a store identity.
+            sourceKey = "xlsx:" + digest + ":s" + (sheetIndex + 1) + ":" + sourceCell;
+        } else if (sourceKey.isBlank()) {
+            issues.add("逐行登记须填写稳定的来源编号，重导时请保留原编号");
+        } else if (sourceKey.toLowerCase(Locale.ROOT).matches("(account|manual|xlsx):.*")) {
+            issues.add("来源编号使用了系统保留前缀");
+        }
+        if (type.isBlank() && !name.isBlank()) issues.add("有名称的资料须明确填写记录类型");
         if (type.isBlank()) type = "COVERAGE";
         type = type.toUpperCase(Locale.ROOT);
         var codes = new LinkedHashSet<String>();
         for (String code : codesText.split("[\\s,，、;；/|+＋]+")) if (!code.isBlank()) codes.add(code);
-        var issues = new ArrayList<String>();
         if (sourceKey.length() > 180) issues.add("来源编号最多180字");
         if (brand.isBlank()) issues.add("品牌不能为空");
         if (region.isBlank() && codes.isEmpty()) issues.add("地区原文或地区代码不能为空");

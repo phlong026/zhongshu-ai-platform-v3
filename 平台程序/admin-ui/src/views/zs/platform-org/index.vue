@@ -45,18 +45,20 @@
           :disabled="submitting"
         >
           <el-radio-group
-            v-if="!brand"
             v-model="onboardSource"
             :disabled="submitting"
             class="onboard-source"
             @change="clearCredentialResult"
           >
             <el-radio-button value="directory">先查加盟商名录</el-radio-button>
-            <el-radio-button value="manual">名录无记录，手动开户</el-radio-button>
+            <el-radio-button value="manual" :disabled="!directorySearched">名录无记录，手动开户</el-radio-button>
           </el-radio-group>
           <DirectoryAccountForm
             v-if="mode === 'franchise' && onboardSource === 'directory'"
+            :key="brand?.id || 'all'"
+            :brand-id="brand?.id"
             :initial-record="initialDirectoryRecord"
+            @searched="directorySearched = $event"
             @busy="submitting = $event"
           />
           <el-form
@@ -365,8 +367,9 @@ const directoryLabel = props.brand
   ? '旗下加盟商'
   : directoryType === 'headquarters' ? '总部组织' : directoryType === 'store' ? '已开通加盟商' : '已开通组织'
 const mode = ref('directory')
-const defaultOnboardSource = props.brand ? 'manual' : 'directory'
-const onboardSource = ref(defaultOnboardSource)
+const defaultOnboardSource = 'directory'
+const onboardSource = ref<'directory' | 'manual'>(defaultOnboardSource)
+const directorySearched = ref(false)
 const initialDirectoryRecord = ref<DirectoryItem | null>(null)
 const submitting = ref(false)
 const franchiseFormRef = ref<FormInstance>()
@@ -458,6 +461,8 @@ function clearCredentialResult() {
 
 function clearSensitiveState() {
   initialDirectoryRecord.value = null
+  directorySearched.value = false
+  onboardSource.value = defaultOnboardSource
   if (previewTimer) clearTimeout(previewTimer)
   previewTimer = undefined
   previewGuard.invalidate()
@@ -518,7 +523,7 @@ async function runPreview() {
 }
 
 async function submitFranchise() {
-  if (submitting.value) return
+  if (submitting.value || onboardSource.value !== 'manual' || !directorySearched.value) return
   submitting.value = true
   const valid = await franchiseFormRef.value?.validate().catch(() => false)
   if (!valid) {
@@ -585,6 +590,7 @@ async function submitLegacy() {
 function openOnboarding() {
   initialDirectoryRecord.value = null
   onboardSource.value = defaultOnboardSource
+  directorySearched.value = false
   mode.value = directoryType === 'headquarters' ? 'legacy' : 'franchise'
 }
 
@@ -592,6 +598,7 @@ function changeMode() {
   if (mode.value !== 'franchise') {
     initialDirectoryRecord.value = null
     onboardSource.value = defaultOnboardSource
+    directorySearched.value = false
   }
   clearCredentialResult()
   previewGuard.invalidate()

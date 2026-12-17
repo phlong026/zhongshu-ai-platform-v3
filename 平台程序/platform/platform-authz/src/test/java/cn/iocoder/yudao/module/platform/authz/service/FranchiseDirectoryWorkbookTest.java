@@ -112,6 +112,30 @@ class FranchiseDirectoryWorkbookTest {
     }
 
     @Test
+    void namedRowsRejectMissingOrReservedSourceNumbersAndAmbiguousRecordType() throws Exception {
+        try (var workbook = new XSSFWorkbook()) {
+            var sheet=workbook.createSheet("门店");
+            var titles=List.of("来源编号","品牌","名称","区县","记录类型");
+            var header=sheet.createRow(0);
+            for(int i=0;i<titles.size();i++) header.createCell(i).setCellValue(titles.get(i));
+            for(int i=1;i<=4;i++){
+                var line=sheet.createRow(i);
+                line.createCell(0).setCellValue(List.of("", "account:1","row-3","row-4").get(i-1));
+                line.createCell(1).setCellValue("测试甲");
+                line.createCell(2).setCellValue("示例门店");
+                line.createCell(3).setCellValue("黄陂区");
+                if(i!=3)line.createCell(4).setCellValue("FRANCHISE");
+            }
+            var rows=parser.parse(bytes(workbook));
+            assertThat(rows.get(0).issue()).contains("来源编号");
+            assertThat(rows.get(1).issue()).contains("保留");
+            assertThat(rows.get(2).issue()).contains("记录类型");
+            assertThat(rows.get(3).issue()).isEmpty();
+            assertThat(rows.get(3).sourceKey()).isEqualTo("row-4");
+        }
+    }
+
+    @Test
     void rejectFormulaWithoutReadingItsCachedResult() throws Exception {
         byte[] bytes;
         try (var workbook = standardWorkbook(1)) {

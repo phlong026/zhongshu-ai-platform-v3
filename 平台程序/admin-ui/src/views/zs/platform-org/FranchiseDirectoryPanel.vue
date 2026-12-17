@@ -155,9 +155,9 @@
       @closed="clearImport"
     >
       <p>支持逐行登记表，以及按品牌横向排列的原始地区表。地区资料会保留原文，不自动创建账号。</p>
-      <p class="muted">同一文件重复导入可去重；首次使用逐行表时请填写稳定、唯一的“来源编号”，后续更新持续保留。</p>
+      <p class="muted">逐行表必填稳定、唯一的来源编号，重导时沿用，禁止共用、改号或使用自动生成的内部编号。</p>
       <p class="muted"
-        >逐行表字段：品牌、加盟商名称、原始地区、省份、城市、区县代码；仅有地区资料时可不填加盟商名称。</p
+        >逐行表字段：来源编号、记录类型、品牌、加盟商名称、原始地区、省份、城市、区县代码。已核实门店填 FRANCHISE；区域资料填 COVERAGE，横向原表仅登记区域。供应商名单不能作为加盟商档案导入。</p
       >
       <label class="file-label"
         >选择 .xlsx 文件（不超过 5 MB）
@@ -188,7 +188,12 @@
           type="warning"
           :closable="false"
         />
-        <el-table :data="importResult.rows" max-height="360" row-key="sourceKey">
+        <el-table :data="importResult.rows" max-height="360">
+          <el-table-column prop="sourceKey" label="来源编号" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="name" label="原档名称" min-width="140" show-overflow-tooltip />
+          <el-table-column label="记录类型" width="140">
+            <template #default="{ row }">{{ row.recordType }}</template>
+          </el-table-column>
           <el-table-column label="来源" width="140"
             ><template #default="{ row }"
               >{{ row.sourceSheet }}!{{ row.sourceCell || row.sourceRow }}</template

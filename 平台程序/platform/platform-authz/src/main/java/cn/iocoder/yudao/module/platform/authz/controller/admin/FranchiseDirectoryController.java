@@ -31,8 +31,9 @@ public class FranchiseDirectoryController {
         return CommonResult.success(directory.page(keyword,brandId,matchStatus,pageNo,pageSize));
     }
     @GetMapping("/franchise-directory/candidates")
-    public CommonResult<List<FranchiseDirectoryService.Item>> candidates(@RequestParam(defaultValue="") String keyword) {
-        return CommonResult.success(directory.candidates(keyword));
+    public CommonResult<List<FranchiseDirectoryService.Item>> candidates(@RequestParam(defaultValue="") String keyword,
+                                                                         @RequestParam(required=false) String brandId) {
+        return CommonResult.success(directory.candidates(keyword,brandId));
     }
     @GetMapping("/franchise-directory/regions")
     public CommonResult<List<FranchiseRegionCatalog.Region>> regions(@RequestParam(required=false) String parentCode) {
