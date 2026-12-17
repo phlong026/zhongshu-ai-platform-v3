@@ -11,7 +11,11 @@ function harness(hooks={}){
  global.wx={getStorageSync:k=>storage[k]||'',setStorageSync:(k,v)=>{storage[k]=v;},removeStorageSync:k=>{delete storage[k];},getSystemInfoSync:()=>({})};
  const http=real('../api/http');http.saveSession({token:'TEST-ONLY-session',postId:'original-finance',tenantId:'1'});
  // Stub models the existing uploadVoucher contract: same session/file reuses completed asset.
- const api={materials:{arrival:async(id,body,key)=>{calls.push({arrival:true,id,body,key});return{id};},terms:async(id,body,key)=>{calls.push({id,body,key});if(hooks.terms)await hooks.terms({id,body,key,http});return{id};}},uploadVoucher:async(p,type)=>{calls.push({upload:p,type});if(hooks.upload)await hooks.upload(http);return'9007199254740999';}};
+ const api={materials:{adjust:async(id,quantity,reason,key)=>{
+  calls.push({id,quantity,reason,key});
+  if(hooks.adjust)await hooks.adjust({id,quantity,reason,key,http});
+  return {projectId:'91',plans:[{materialPlanId:'92',lines:[{materialId:id,quantity}]}]};
+ },arrival:async(id,body,key)=>{calls.push({arrival:true,id,body,key});return{id};},terms:async(id,body,key)=>{calls.push({id,body,key});if(hooks.terms)await hooks.terms({id,body,key,http});return{id};}},uploadVoucher:async(p,type)=>{calls.push({upload:p,type});if(hooks.upload)await hooks.upload(http);return'9007199254740999';}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module,require:n=>n==='../api/franchise/engineering'?api:real(n),wx:{getStorageSync:()=>'',getSystemInfoSync:()=>({})}});
  return{P:module.exports,calls,http,storage};
 }
@@ -186,4 +190,44 @@ test('单项供货的金额、状态与数量不混入同一计划的其他行�
  assert.equal(priced.remainingText,'¥ 202');assert.equal(priced.lines.length,1);assert.equal(priced.singleLine,true);
  const pending=view('1',{materialId:'1'});assert.equal(pending.unpriced,1);assert.equal(pending.hasPayables,false);
  assert.equal(pending.totalText,'—');assert.equal(view('2',{materialId:'1',totalCents:15300}).totalText,'—');
+});
+
+test('B04 采购半填先报具体行，预填供应方或预计日未编辑时不强迫整批定价',async()=>{
+ const {P,calls}=harness();
+ const ok={id:'93',supplyId:'94',supplier:'实际供应方',unitPrice:'2'};
+ for(const input of [{supplier:'未填单价'},{freight:'7'},{expectedArrivalDate:'2026-12-17'}]){
+  await assert.rejects(P.perform('material-terms','91',{lines:[ok,{id:'95',supplyId:'96',...input}],file:{path:'/real.pdf'}},null,'key'),
+   e=>/第2行/.test(e.msg||e.message));
+ }
+ assert.equal(calls.length,0);
+ const b=bundle(),rows=b.materials.plans[0].lines;
+ rows.push({...rows[0],materialId:'95',supplyId:'96',supplier:'原供应方',expectedArrivalDate:'2026-12-18'});
+ const form=P.recordView(b,{view:'material',planId:'92',financeRole:true}).form;
+ Object.assign(form.lines[0],ok);form.file={path:'/real.pdf'};
+ await P.perform('material-terms','91',form,null,'one');
+ assert.deepEqual(calls.filter(x=>x.id).map(x=>x.id),['94']);
+});
+test('B04 两行调整，A已办、B被退回：修正B仅补B；回执丢失只允许用原键补查',async()=>{
+ const {P,calls}=harness({adjust:({quantity})=>{
+  if(quantity===13)throw{code:1115000004,msg:'原单限制'};
+  if(quantity===12&&calls.filter(r=>r.quantity===12).length===1)throw Error('network');
+ }});
+ const form={planId:'92',adjustReason:'现场复核',lines:[{id:'93',adjust:'11'},{id:'95',adjust:'13'}]};
+ const journal=new Map();
+ const run=key=>P.perform('material-adjust','91',form,null,key,null,journal);
+ await assert.rejects(run('first'));
+ assert.equal(journal.get('93')?.receipt?.projectId,'91');
+ form.lines[1].adjust='12';await assert.rejects(run('second'));
+ form.lines[1].adjust='14';await assert.rejects(run('third'),e=>/原|回执/.test(e.msg||e.message));
+ form.lines[1].adjust='12';await run('fourth');
+ assert.deepEqual(calls.map(row=>[row.id,row.quantity]),[['93',11],['95',13],['95',12],['95',12]]);
+ assert.equal(calls[2].key,calls[3].key);assert.notEqual(calls[1].key,calls[2].key);
+});
+test('B04 数量整批校验、换岗终止旧批次',async()=>{
+ const {P,calls}=harness({adjust:({http})=>http.saveSession({postId:'other'})});
+ const form={adjustReason:'用量复核',lines:[{id:'93',adjust:'3'},{id:'95',adjust:'1.6666'}]};
+ await assert.rejects(P.perform('material-adjust','91',form,null,'bad'),e=>/第2行/.test(e.msg||e.message));
+ assert.equal(calls.length,0);form.lines[1].adjust='2';
+ await assert.rejects(P.perform('material-adjust','91',form,null,'good'),e=>/身份已切换/.test(e.msg||e.message));
+ assert.equal(calls.length,1);
 });
