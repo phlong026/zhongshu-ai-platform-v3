@@ -103,11 +103,14 @@ function archivePlan(input) {
       reason: '当月为实时简报，仅过去月份可归档'
     };
   }
+  if (source.snapshotsStatus !== 'ready') {
+    return { visible:true, disabled:true, label:'归档月度快照', reason:'归档列表未核实，重新加载后才能创建快照。' };
+  }
   return {
     visible: true,
     disabled: false,
     label: source.hasSnapshot ? '重新归档（生成新版本）' : '归档本月快照',
-    reason: ''
+    reason: source.hasSnapshot ? '已有归档，数据有修订时才生成新版本，旧版本保留。' : ''
   };
 }
 
@@ -273,7 +276,7 @@ function briefView(input) {
     income: compositionBlock([], INCOME_KIND_LABEL, true),
     paid: compositionBlock([], PAID_KIND_LABEL, false),
     aging: agingBlock({}, {}),
-    archive: archivePlan({ period, currentPeriod, hasSnapshot: snapshots.rows.length > 0 }),
+    archive: archivePlan({ period, currentPeriod, snapshotsStatus:source.archiveListVerified===false?'error':snapshots.status, hasSnapshot:snapshots.rows.length > 0 }),
     snapshots
   };
   if (!operating) return view;
@@ -337,6 +340,10 @@ function readableAmounts(report) {
   return true;
 }
 
+function snapshotMatchesMonth(row, period) {
+  return !!row && validPeriod(period) && row.asOf === monthEnd(period) && (row.period == null || row.period === period);
+}
+
 /** 已归档数据来自所选记录自身，绝不与实时数拼接。JSON 字符串为旧后端合同。 */
 function archivedBrief(input,row) {
   let report = row.report;
@@ -345,7 +352,7 @@ function archivedBrief(input,row) {
   }
   const period = input.period;
   const end = monthEnd(period);
-  const valid = row.asOf === end && (row.period == null || row.period === period) && exactCents(row.version) > 0
+  const valid = snapshotMatchesMonth(row, period) && exactCents(row.version) > 0
     && matchesPeriod(report, period) && (report.asOf == null || report.asOf === end) && readableAmounts(report);
   const result = briefView({...input, operating:valid ? {...report,asOf:undefined} : null});
   result.mode = 'frozen';
@@ -373,5 +380,6 @@ module.exports = {
   archivePlan,
   archiveErrorText,
   snapshotRows,
+  snapshotMatchesMonth,
   briefView
 };

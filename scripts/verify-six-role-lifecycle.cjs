@@ -25,13 +25,21 @@ function harness() {
   const page = { ...definition, data: structuredClone(definition.data), setData(patch) { for (const [key, value] of Object.entries(patch)) { const keys = key.split('.'); let target = this.data; for (const segment of keys.slice(0, -1)) target = target[segment] ||= {}; target[keys.at(-1)] = value; } } };
   return { page, api, calls, http, post, switchPost() { generation++; }, setContext(value) { context = value; } };
 }
-const originalPacket = id => ({commission:{id,customerId:'9007199254741001',customerName:'历史客户',status:'HANDOVER_SUBMITTED',workflowMode:'LEGACY'},submissions:[],handovers:[],progress:[],dispatches:[],allowedActions:['packet-receive']});
+const originalPacket = id => ({commission:{id,customerId:'9007199254741001',customerName:'历史客户',status:'HANDOVER_SUBMITTED',workflowMode:'LEGACY'},submissions:[],handovers:[{status:'SUBMITTED',version:1,decisionToken:'receive-v1'}],progress:[],dispatches:[],allowedActions:['packet-receive']});
+test('legacy packet with no version cannot receive even with an old checked draft',async()=>{
+  const h=harness(),id='9007199254741999';h.post.roleCode='engineer';
+  h.setContext({commission:{...originalPacket(id),handovers:[]}});
+  h.page.onLoad({view:'receive',commissionId:id});await h.page.onShow();
+  h.page.data.form.checked=true;await h.page.submit();
+  assert.match(h.page.data.error,/原移交版本/);
+  assert.equal(h.calls.some(row=>row[0]==='command'),false);
+});
 test('legacy packet commands retain the exact original commission ID',async()=>{
   const h=harness(),id='9007199254741999';h.post.roleCode='engineer';h.setContext({commission:originalPacket(id)});
   h.page.onLoad({view:'receive',commissionId:id});await h.page.onShow();
   assert.equal(h.page.action,'packet-receive');h.page.data.form.checked=true;
   await h.page.submit();const command=h.calls.find(row=>row[0]==='command');
-  assert.equal(command[1],id);assert.equal(command[2],'packet-receive');assert.deepEqual({...command[3]},{confirmed:true});
+  assert.equal(command[1],id);assert.equal(command[2],'packet-receive');assert.deepEqual({...command[3]},{confirmed:true,decisionToken:'receive-v1',reviewed:false});
   assert.equal(h.calls.some(row=>row[0]==='submit'),false);
 });
 test('old session packet response never changes the next identity state',async()=>{
@@ -51,7 +59,7 @@ test('unsettled legacy handover exposes only its authorized return with a usable
   const h=harness(),requests=[],module={exports:{}},id='912345678901234567';
   h.post.roleCode='engineer';
   const detail={commission:{id,customerId:'812345678901234567',customerName:'历史客户',status:'HANDOVER_SUBMITTED',workflowMode:'LEGACY'},
-    submissions:[],handovers:[],progress:[],dispatches:[],allowedActions:['packet-return']};
+    submissions:[],handovers:[{status:'SUBMITTED',version:1,decisionToken:'return-v1'}],progress:[],dispatches:[],allowedActions:['packet-return']};
   h.http.get=async()=>structuredClone(detail);
   h.http.post=async(url,body,headers)=>{requests.push(structuredClone({url,body,headers}));return {};};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram/api/franchise/commission.js'),'utf8'),{module,require:()=>h.http});
@@ -63,7 +71,7 @@ test('unsettled legacy handover exposes only its authorized return with a usable
   h.page.setData({'form.note':'  补充原交底资料  '});await h.page.returnPacket();
   assert.equal(requests.length,1);
   assert.equal(requests[0].url,'/franchise/commissions/'+id+'/commands/packet-return');
-  assert.deepEqual(requests[0].body,{reason:'补充原交底资料',confirmed:true});
+  assert.deepEqual(requests[0].body,{reason:'补充原交底资料',confirmed:true,decisionToken:'return-v1',reviewed:false});
   assert.ok(requests[0].headers['Idempotency-Key']);
   h.page.onLoad({view:'receive',commissionId:id,history:'1'});await h.page.onShow();
   assert.equal(h.page.data.canReturn,false);assert.equal(h.page.data.fields.length,0);

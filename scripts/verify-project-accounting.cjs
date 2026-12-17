@@ -405,6 +405,8 @@ test('经营简报回看历史 v1/v2 与当下重读互不覆盖',async()=>{
 test('错月、损坏快照、过期会话不回退到实时数字，不跨岗归档',async()=>{
   const h=briefHarness();h.rows[0].report='{}';h.rows[1].asOf='2026-10-31';await h.page.onShow();
   for(const i of [0,1]){h.select(i);assert.equal(h.page.data.brief.degraded,true);assert.deepEqual(Array.from(h.page.data.brief.metrics),[]);await h.page.showLive()}
+  h.page.archive();assert.equal(h.modal,undefined);
+  h.rows[1].asOf='2026-11-30';await h.page.retry();
   h.page.archive();assert.ok(h.modal);h.version++;h.modal.success({confirm:true,content:''});assert.equal(h.writes,0);
   h.select(0);assert.equal(h.page.data.brief,null);
 });
@@ -616,12 +618,103 @@ test('简报 C07 冻结续看：原归档写入失联，查看历史再返回不
   const h=briefHarness();const keys=[];
   h.api.snapshot=async (period,note,key)=>{keys.push(key);throw Error('回执未到')};
   await h.page.onShow();
-  const submit=async()=>{h.page.archive();h.modal.success({confirm:true,content:'查看总计'});await new Promise(resolve=>setImmediate(resolve))};
-  await submit();assert.equal(keys.length,1);assert.ok(keys[0]);
+  h.page.archive();h.modal.success({confirm:true,content:'查看总计'});await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(keys.length,1);assert.ok(keys[0]);
   h.select(0);await h.page.retry();await h.page.showLive();
-  assert.equal(h.page._snapshotKey,keys[0]);
-  await submit();assert.deepEqual(keys,[keys[0],keys[0]]);
+  assert.equal(h.page.data.archiveRetry,true);
+  h.page.retryArchive();h.modal.success({confirm:true});await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(keys,[keys[0],keys[0]]);
 });
+test('C07 归档门禁：实时成功不代表归档列表可用，空列表确认后才可首次归档',async()=>{
+  const h=briefHarness(),period='2026-11';
+  const row={id:'9981',version:1,asOf:'2026-11-30'};
+  for(const invalid of [null,{period:'2026-10',snapshots:[]},{period,snapshots:null},
+    {period,snapshots:[row,{...row,version:2}]},
+    {period,snapshots:[{...row,asOf:'2026-10-31'}]},
+    {period,snapshots:[{...row,asOf:'2026-11-29'}]},
+    {period,snapshots:[{...row,period:'2026-10'}]}]){
+    h.api.snapshots=async()=>{if(!invalid)throw Error('加载快照失败');return invalid};
+    await h.page.retry();
+    assert.equal(h.net(),'¥799.00');
+    assert.equal(h.page.data.brief.archive.disabled,true);
+    assert.match(h.page.data.brief.archive.reason,/列表.*(未|失败|核)/);
+    h.page.archive();assert.equal(h.modal,undefined);assert.equal(h.writes,0);
+  }
+  h.api.snapshots=async()=>({period,snapshots:[]});
+  await h.page.retry();h.page.archive();
+  assert.match(h.page.data.brief.archive.label,/归档本月/);
+  assert.match(h.modal.content,/首版/);
+  assert.equal(h.writes,0);
+});
+
+test('C07 归档门禁：已经核实有快照时明确下一版本，新的读取使旧弹窗失效',async()=>{
+  const h=briefHarness(),period='2026-11';await h.page.retry();
+  h.page.archive();const prior=h.modal;
+  assert.match(prior.content,/已有 v2/);
+  assert.match(prior.content,/旧版本保留/);
+  h.modal=undefined;
+  let release;h.api.snapshots=()=>new Promise(resolve=>{release=resolve});
+  const pending=h.page.retry();
+  h.page.archive();assert.equal(h.modal,undefined);
+  prior.success({confirm:true,content:'不能复用旧列表'});
+  assert.equal(h.writes,0);
+  release({period,snapshots:[]});await pending;
+  prior.success({confirm:true,content:'不能复用已经被替代的读取'});
+  assert.equal(h.writes,0);
+  h.page.archive();const same=h.modal;
+  h.scope='org-2';
+  same.success({confirm:true,content:'不能跨公司'});
+  assert.equal(h.writes,0);
+});
+
+test('C07 归档门禁：只允许显式重提原请求，不改备注和幂等键，不自动开新单',async()=>{
+  const h=briefHarness(),attempts=[];
+  h.api.snapshot=async (...args)=>{attempts.push(args);throw {code:-1,message:'回执未到'}};
+  await h.page.retry();h.page.archive();
+  h.modal.success({confirm:true,content:'原请求备注'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.page.data.archiveRetry,true);
+  assert.equal(attempts.length,1);
+  h.api.snapshots=async()=>{throw Error('列表未核实')};
+  await h.page.retry();assert.equal(h.net(),'¥799.00');
+  assert.equal(h.page.data.brief.archive.disabled,true);
+  h.modal=undefined;h.page.archive();
+  assert.equal(h.modal,undefined);
+  assert.equal(attempts.length,1);
+  h.page.retryArchive();assert.match(h.modal.content,/原请求/);
+  h.modal.success({confirm:true,content:'绝不能改成这段新备注'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(attempts,[attempts[0],attempts[0]]);
+  assert.equal(attempts[0][1],'原请求备注');
+  h.version++;h.modal=undefined;h.page.retryArchive();
+  assert.equal(h.modal,undefined);assert.equal(attempts.length,2);
+});
+
+test('C07 归档门禁：确定拒绝后必须重读，旧公司在途回执不污染新公司',async()=>{
+  const h=briefHarness(),period='2026-11',calls=[];
+  let reject;
+  h.api.snapshot=async (...args)=>{calls.push(args);return new Promise((_resolve,no)=>{reject=no})};
+  const submit=()=>{h.page.archive();h.modal.success({confirm:true,content:'核对留存'})};
+  await h.page.retry();submit();
+  reject({code:1116000002,message:'无修订'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.page.data.archiveRetry,false);
+  assert.equal(h.page.data.brief.archive.disabled,true);
+  assert.match(h.page.data.archiveError,/已有快照/);
+  assert.equal(h.net(),'¥799.00');
+  h.modal=undefined;h.page.archive();assert.equal(h.modal,undefined);
+  await h.page.retry();submit();assert.notEqual(calls[0][2],calls[1][2]);
+  h.scope='org-2';h.api.snapshots=async()=>({period,snapshots:[]});
+  h.page.onHide();await h.page.onShow();
+  assert.equal(h.page.data.archiveRetry,false);
+  reject({code:-1,message:'旧组织网络超时'});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.page.data.archiveBusy,false);assert.equal(h.page.data.archiveRetry,false);
+  assert.equal(h.page.data.archiveError,'');assert.equal(h.page.data.brief.archive.disabled,false);
+  h.modal=undefined;h.page.archive();assert.match(h.modal.content,/首版/);
+  assert.equal(calls.length,2);
+});
+
 test('C07 未来月既不读取财务接口，也不能归档或跳到实时账本',async()=>{
   const h=briefHarness(),reads=[];
   h.api.analytics=async p=>{reads.push(['analytics',p]);return {trend:[{period:p,netCents:99900}],totals:{}}};
