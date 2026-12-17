@@ -26,7 +26,13 @@
         <strong>当前项目核算 · {{ ledger.accounting.asOf }}</strong>
         <div>
           合同额 ¥{{ cashYuan(ledger.accounting.contractRevenueCents) }} · 合同净回款 ¥{{ cashYuan(ledger.accounting.contractNetReceiptsCents) }}
-          · 剩余待收 ¥{{ cashYuan(ledger.accounting.receivableCents) }} · 正式待付 ¥{{ cashYuan(ledger.accounting.payableOutstandingCents) }}
+          <template v-if="ledger.accounting.contractId"> · 剩余待收 ¥{{ cashYuan(ledger.accounting.receivableCents) }}</template>
+          <template v-else-if="ledger.accounting.engineeringAgreementNeedsReview">
+            · 工程约定待收（已核） {{ cashYuan(ledger.accounting.verifiedEngineeringAgreedReceivableCents) }}
+            · 待核 {{ ledger.accounting.agreementReviewCount ?? '—' }} 期
+          </template>
+          <template v-else> · 工程约定待收 {{ cashYuan(ledger.accounting.engineeringAgreedReceivableCents) }}</template>
+          · 正式待付 ¥{{ cashYuan(ledger.accounting.payableOutstandingCents) }}
         </div>
         <div>确认成本 ¥{{ cashYuan(ledger.accounting.confirmedCostCents) }} · 合同毛利 ¥{{ cashYuan(ledger.accounting.grossProfitCents) }}</div>
       </section>
@@ -99,7 +105,20 @@ interface Ledger {
   summary: Record<string, number>
   entries: Record<string, unknown>[]
   truncated: boolean
-  accounting?: Record<string, string | null>
+  accounting?: {
+    asOf: string
+    contractId?: string | null
+    contractRevenueCents: string | null
+    contractNetReceiptsCents: string
+    receivableCents: string
+    payableOutstandingCents: string
+    confirmedCostCents: string
+    grossProfitCents: string | null
+    engineeringAgreedReceivableCents?: string
+    engineeringAgreementNeedsReview?: boolean
+    agreementReviewCount?: number
+    verifiedEngineeringAgreedReceivableCents?: string
+  }
 }
 const route = useRoute()
 const routedScope = () => typeof route.query.scope === 'string' && /^project:\d+$/.test(route.query.scope)

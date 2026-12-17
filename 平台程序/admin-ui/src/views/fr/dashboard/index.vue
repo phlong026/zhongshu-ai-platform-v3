@@ -51,13 +51,14 @@
         </div>
         <div class="zs-stat-card">
           <div>
-            <div class="zs-stat-label">所选月末应收余额（元）</div>
-            <div class="zs-stat-value">{{ centsToYuan(totals?.receivableCents) }}</div>
+            <div class="zs-stat-label">{{ cutoffLabel }} · 应收（元）</div>
+            <div class="zs-stat-value">{{ centsToYuan(receivables.cents) }}</div>
+            <div v-if="receivables.note">{{ receivables.note }}</div>
           </div>
         </div>
         <div class="zs-stat-card">
           <div>
-            <div class="zs-stat-label">所选月末应付估算（元）</div>
+            <div class="zs-stat-label">{{ cutoffLabel }} · 应付估算（元）</div>
             <div class="zs-stat-value">{{ centsToYuan(totals?.payableOutstandingCents) }}</div>
             <div v-if="totals?.payableHistoryUnverifiedCount">
               已核余额 · {{ totals.payableHistoryUnverifiedCount }} 笔历史口径待核
@@ -67,7 +68,7 @@
         <div class="zs-stat-card">
           <div>
             <div class="zs-stat-label">回款率</div>
-            <div class="zs-stat-value">{{ percentText(totals?.collectionRate) }}</div>
+            <div class="zs-stat-value">{{ percentText(receivables.rate) }}</div>
           </div>
         </div>
         <div class="zs-stat-card">
@@ -95,7 +96,7 @@
         </div>
         <div class="zs-table-card chart-card">
           <div class="section-head">
-            <span class="section-title">截至所选月末累计收支构成（元）</span>
+            <span class="section-title">{{ cutoffLabel }} · 累计收支构成（元）</span>
           </div>
           <Echart v-if="compositionOption" :options="compositionOption" :height="320" />
           <el-empty v-else description="暂无构成数据" :image-size="60" />
@@ -184,6 +185,7 @@
           <div class="section-head">
             <span class="section-title">应收账龄（元）</span>
           </div>
+          <div v-if="receivables.note">应收账龄仅含已核期次。{{ receivables.note }}</div>
           <el-table :data="receivableAgingRows" size="small">
             <el-table-column prop="label" label="账龄桶" />
             <el-table-column prop="value" label="金额（元）" align="right" />
@@ -268,6 +270,7 @@ import {
   formatMetricValue,
   loadDashboardBlocks,
   mergeStatusBuckets,
+  receivableSummary,
   percentText,
   ratioText,
   statusSummaryText,
@@ -369,6 +372,8 @@ function currentMonth(): string {
 }
 
 const totals = computed(() => analytics.value?.totals ?? null)
+const receivables = computed(() => receivableSummary(analytics.value))
+const cutoffLabel = computed(() => analytics.value?.asOf ? '截至 ' + analytics.value.asOf : '所选月末')
 const currentNetCents = computed(() => {
   const trend = analytics.value?.trend
   return trend && trend.length ? trend[trend.length - 1].netCents : null
@@ -443,7 +448,7 @@ function agingRows(buckets: Record<string, number> | null | undefined) {
   }))
 }
 
-const receivableAgingRows = computed(() => agingRows(analytics.value?.receivableAging))
+const receivableAgingRows = computed(() => agingRows(receivables.value.aging))
 const payableAgingRows = computed(() => agingRows(analytics.value?.payableAging))
 
 watch(() => identity.currentPost?.postId, () => {

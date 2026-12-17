@@ -25,7 +25,10 @@ export interface CompositionRow {
 }
 
 export interface OperatingTotals {
-  receivableCents: number
+  receivableCents?: number
+  agreementReviewCount?: number
+  hasVerifiedTerms?: boolean
+  verifiedReceivableCents?: number
   payableOutstandingCents: number
   payableHistoryUnverifiedCount?: number
   collectionRate: number | null
@@ -38,7 +41,9 @@ export interface OperatingAnalytics {
   incomeComposition: CompositionRow[]
   paidComposition: CompositionRow[]
   totals: OperatingTotals
-  receivableAging: Record<string, number>
+  asOf?: string
+  receivableAging?: Record<string, number>
+  verifiedReceivableAging?: Record<string, number>
   payableAging: Record<string, number>
   sourceSignature?: string
 }

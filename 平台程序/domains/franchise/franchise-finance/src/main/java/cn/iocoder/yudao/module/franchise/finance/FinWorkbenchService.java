@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
+import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
@@ -809,14 +810,25 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
                 if(name!=null && Set.of("PAYABLE","PAYMENT","ADVANCE").contains(String.valueOf(e.get("type")))) e.put("name",name);
             });
         }
-        long receivable=0;
-        if(s.projectId()!=null)receivable=jdbc.queryForObject("""
-            SELECT COALESCE(sum(GREATEST(0,t.amount_cents-COALESCE((SELECT sum(r.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f WHERE f.receipt_id=r.id AND f.company_id=r.company_id AND f.status='已核实' AND NOT f.deleted),0))
-              FROM fr_sale_stage_receipt x JOIN fr_fin_receipt r ON r.id=x.receipt_id AND r.company_id=x.company_id WHERE x.stage_id=t.id AND x.company_id=t.company_id AND r.status='已登记' AND NOT r.deleted),0))),0)
-            FROM fr_sale_payment_stage t JOIN fr_eng_project p ON p.sale_contract_id=t.contract_id AND p.company_id=t.company_id
-            JOIN fr_sale_contract c ON c.id=t.contract_id AND c.company_id=t.company_id AND c.status='SIGNED' AND NOT c.deleted
-            WHERE p.id=? AND p.company_id=? AND NOT t.deleted
-            """,Long.class,s.projectId(),org);
+        // Reuse the scoped accounting read: a receipt can be larger than its allocated share.
+        var projectAccounting = s.projectId() != null && accounting != null
+                ? accounting.readAuthorized(org, s.projectId()) : null;
+        long receivable = 0;
+        if (projectAccounting != null) receivable = Long.parseLong(String.valueOf(projectAccounting.get("receivableCents")));
+        else if (s.projectId() != null) {
+            // Standalone module without the optional accounting projection.
+            receivable = jdbc.queryForObject("""
+                WITH cfg AS (SELECT ?::bigint org,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date today),
+                stage_cash AS (
+                """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
+                )
+                SELECT COALESCE(sum(GREATEST(0,t.amount_cents-COALESCE(n.collected,0))),0)
+                FROM cfg d JOIN fr_eng_project p ON p.company_id=d.org AND p.id=?
+                JOIN fr_sale_contract c ON c.company_id=p.company_id AND c.id=p.sale_contract_id AND c.status='SIGNED' AND NOT c.deleted
+                JOIN fr_sale_payment_stage t ON t.contract_id=c.id AND t.company_id=c.company_id AND NOT t.deleted
+                LEFT JOIN stage_cash n ON n.company_id=t.company_id AND n.contract_id=t.contract_id AND n.stage_id=t.id
+                """,Long.class,org,s.projectId());
+        }
         summary.put("receivable_cents",receivable);
         var result=new LinkedHashMap<String,Object>();
         result.put("summary",summary);result.put("entries",entries);result.put("scope",value);result.put("truncated",truncated);
@@ -833,7 +845,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
               AND NOT m.deleted AND m.status='已核实' AND m.funding_type='EMPLOYEE'
             ORDER BY m.pay_date,q.id
             """,String.class,args));
-        if(s.projectId()!=null && accounting!=null)result.put("accounting",accounting.readAuthorized(org,s.projectId()));
+        if(projectAccounting!=null)result.put("accounting",projectAccounting);
         return result;
     }
     private static final String REIMBURSEMENTS = """

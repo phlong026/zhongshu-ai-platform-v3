@@ -1079,6 +1079,18 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(linked).containsEntry("contractId",Long.toString(contract)).containsEntry("receivableCents","60000")
                 .containsEntry("contractNetReceiptsCents","40000");
         assertThat(linked.get("engineeringAgreedReceivableCents")).isNull();
+        // Only the allocated 500, not the entire 700, is credited against the payment stage.
+        jdbc.update("UPDATE fr_fin_receipt SET amount_cents=70000 WHERE id=? AND company_id=?",receipt,org);
+        var summary=(Map<?,?>)workbench.ledger(org,scope).get("summary");
+        assertThat(((Number)summary.get("receivable_cents")).longValue()).isEqualTo(60000L);
+        // A future receipt and its future refund cannot reduce today's balance.
+        var tomorrow=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE).plusDays(1);
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=? AND company_id=?",tomorrow,receipt,org);
+        jdbc.update("UPDATE fr_fin_refund SET date=? WHERE receipt_id=? AND company_id=?",tomorrow,receipt,org);
+        assertThat(accounting.get(finance,project)).containsEntry("receivableCents","100000");
+        assertThat(((Number)((Map<?,?>)workbench.ledger(org,scope).get("summary")).get("receivable_cents")).longValue())
+                .isEqualTo(100000L);
+
     }
 
     @org.junit.jupiter.params.ParameterizedTest
@@ -1188,9 +1200,18 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             """,IdWorker.getId(),org,project,LocalDate.now(),receipt,second,org,project,LocalDate.now(),receipt);
         assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
                 .doesNotContainKey("engineeringAgreedReceivableCents");
+        assertThat(accounting.get(finance,project)).containsEntry("agreementReviewCount",2L)
+                .doesNotContainKey("verifiedEngineeringAgreedReceivableCents");
+        jdbc.update("INSERT INTO fr_eng_collection_term(company_id,project_id,stage,amount_cents) VALUES(?,?,'tail',60000)",org,project);
+        assertThat(accounting.get(finance,project)).containsEntry("agreementReviewCount",2L)
+                .containsEntry("verifiedEngineeringAgreedReceivableCents","60000")
+                .doesNotContainKey("engineeringAgreedReceivableCents");
+        jdbc.update("DELETE FROM fr_eng_collection_term WHERE company_id=? AND project_id=? AND stage='tail'",org,project);
         jdbc.update("UPDATE fr_eng_collection SET receipt_id=? WHERE id=?",IdWorker.getId(),second);
         assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreementNeedsReview",true)
                 .doesNotContainKey("engineeringAgreedReceivableCents");
+        assertThat(accounting.get(finance,project)).containsEntry("agreementReviewCount",1L)
+                .containsEntry("verifiedEngineeringAgreedReceivableCents","20000");
         // A historical record with no receipt link is not a dangling receipt reference.
         jdbc.update("UPDATE fr_eng_collection SET receipt_id=NULL WHERE id=?",second);
         assertThat(accounting.get(finance,project)).containsEntry("engineeringAgreedReceivableCents","30000")
