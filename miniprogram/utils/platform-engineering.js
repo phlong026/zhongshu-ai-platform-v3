@@ -362,7 +362,7 @@ function projectView(detail) {
 module.exports = {
   api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
-  uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
+  uploadVoucher, loadProject, loadFollowups, followupRows, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival
 };
 
@@ -377,12 +377,42 @@ function uploadVoucher(filePath, assetType, options) {
   return api.uploadVoucher(filePath, assetType, options);
 }
 
-async function loadProject(id, withSettlement = true) {
+async function loadFollowups(id) {
+  try {
+    const rows = await api.collections.followups(id);
+    return Array.isArray(rows) && rows.every(row => row && typeof row.kind === 'string') ? rows : null;
+  } catch (error) {
+    if (error?.silent || error?.postInvalid || [401,403,404,1115000000].includes(Number(error?.code ?? error?.statusCode))) throw error;
+    return null;
+  }
+}
+
+function followupRows(followups, installments) {
+  return {
+    dunning: followups.filter(f => f.kind === 'COLLECTION').map(f => ({
+      id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',
+      date: timestampDate(f.createTime), // createTime 毫秒数字主形态（数字调 slice 曾整页崩）
+      promiseDate: dateOf(f.promiseDate), note: f.note || ''
+    })).reverse(),
+    materialFollowups: followups.filter(f => f.kind === 'MATERIAL').map(f => ({
+      id: String(f.id == null ? '' : f.id), planId: String(f.materialPlanId || ''), date: timestampDate(f.createTime),
+      promiseDate: dateOf(f.promiseDate), note: f.note || ''
+    })).reverse()
+  };
+}
+
+async function loadProject(id, withSettlement = true, view = '') {
+  // Only the dedicated photo/record entry skips financial and materials reads.
+  // Node completion and reopening still require the original gate data.
+  const siteOnly = view === 'site-record';
+  const needsHistory = !view || view === 'collection' || view === 'material';
+  const history = needsHistory ? loadFollowups(id) : [];
   const [detail, collections, materials, settle, followups] = await Promise.all([
-    api.projects.get(id), api.collections.page(id), api.materials.summary(id),
-    withSettlement ? api.closure.settleSummary(id) : {}, api.collections.followups(id).catch(() => [])
+    api.projects.get(id), siteOnly ? {} : api.collections.page(id), siteOnly ? {} : api.materials.summary(id),
+    withSettlement ? api.closure.settleSummary(id) : {}, history
   ]);
-  return { detail, collections, materials, settle, followups };
+  return { detail, collections, materials, settle, siteOnly,
+    followupsUnavailable: !Array.isArray(followups), followups: Array.isArray(followups) ? followups : [] };
 }
 
 /** record 页 data 增量（p 形状适配+两期/计划单/结算/催办/收款列表；脱敏字段缺省即不展示） */
@@ -406,15 +436,7 @@ function pageData(bundle) {
     p, installments, oldReceivableView:installments.some(row=>row.oldReceivableView),
     plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}, d.id),
     settle: settleView(bundle.settle || {}),
-    dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
-      id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',
-      date: timestampDate(f.createTime), // createTime 毫秒数字主形态（数字调 slice 曾整页崩）
-      promiseDate: dateOf(f.promiseDate), note: f.note || ''
-    })).reverse(),
-    materialFollowups: (bundle.followups || []).filter(f => f.kind === 'MATERIAL').map(f => ({
-      id: String(f.id == null ? '' : f.id), planId: String(f.materialPlanId || ''), date: timestampDate(f.createTime),
-      promiseDate: dateOf(f.promiseDate), note: f.note || ''
-    })).reverse()
+    ...followupRows(bundle.followups || [], installments)
   };
 }
 
@@ -906,7 +928,7 @@ function recordView(bundle, ctx) {
       actions = [{ action: 'node-correct', label: '更正节点记录' }];
       const index = nodes.findIndex(n => n.id === node.id);
       const nextId = nodes[index + 1]?.id;
-      if (!nodes.slice(index + 1).some(n => n.status === '已完成')
+      if (!bundle.siteOnly && !nodes.slice(index + 1).some(n => n.status === '已完成')
         && !nodes[index + 1]?.actualStartedAt && !(d.siteRecords || []).some(r => String(r.node_id) === nextId)
         && !(node.milestone === 'topping' && (bundle.collections?.records || []).some(c => c.stage === 'CAP_DONE'))) {
         actions.push({ action: 'node-reopen', label: '撤回节点完成' });
@@ -1031,6 +1053,7 @@ function recordView(bundle, ctx) {
         date: dateOf(r.occurred_at), completion: !!r.completion,
         files, corrections, canCorrect: effectiveOwn && !delivery && !r.completion };
     }),
+    followupsUnavailable: !!bundle.followupsUnavailable,
     dunning: data.dunning, materialFollowups: data.materialFollowups.filter(row => row.planId === plan?.id), collections: p.collections,
     // 直接项目费用清单（行内 label/操作位预计算——WXML 禁方法调用）
     expenseRows:(opts.expenses||[]).map(e=>({

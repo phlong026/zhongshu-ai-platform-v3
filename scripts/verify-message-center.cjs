@@ -108,3 +108,50 @@ test('expired bulk-read asks for an explicit refresh and leaves newer messages a
     assert.equal(p.data.messageBusy,false);
   } finally {Object.assign(H,originals);}
 });
+
+test('draft text cannot travel with the previous cursor; an append retry preserves the first page', async t => {
+  const p={...accountLifecycle(),...page()},calls=[];
+  t.mock.method(H,'token',()=> 'test');
+  t.mock.method(H,'get',async (_,q)=>{
+    calls.push(q);
+    if(calls.length===2)throw Error('断网');
+    return {items:[message(calls.length===1?'99':'88')],unread:2,hasMore:true,nextCursor:'99'};
+  });
+  await p.syncApiMessages();
+  p.messageSearchInput({detail:{value:' 新项目 '}});
+  await p.moreMessages();
+  assert.equal(calls[1].keyword,'');
+  assert.equal(p.data.messageStatus,'error');
+  assert.equal(p.apiMessages[0].id,'99');
+  await p.retryMessages();
+  assert.equal(calls[2].beforeId,'99');
+  assert.deepEqual(p.apiMessages.map(m=>m.id),['99','88']);
+  await p.messageSearch();
+  assert.equal(calls[3].keyword,'新项目');
+  assert.equal(calls[3].beforeId,undefined);
+  assert.deepEqual(p.apiMessages.map(m=>m.id),['88']);
+});
+
+test('opening unread detail removes the card even during an overlapping page append', async t => {
+  const p=page();p.data.messageMode='UNREAD';
+  t.mock.method(H,'token',()=> 'test');
+  let release;
+  t.mock.method(H,'get',async (_,q)=>q.beforeId?new Promise(r=>{release=r}):
+    {items:[message('99')],unread:2,hasMore:true,nextCursor:'99'});
+  let opened;
+  const target='/pages/workflow/index?view=customer&id=1';
+  t.mock.method(N,'open',url=>{opened=url});
+  t.mock.method(H,'post',async ()=>message('99',{read:true,unread:1,actionPath:target}));
+  await P.sync.call(p);
+  const paging=P.sync.call(p,true);
+  await P.read.call(p,p.apiMessages[0],false);
+  assert.equal(p.apiMessages.length,0);
+  assert.equal(p.data.messageDetail.id,'99');
+  release({items:[message('99'),message('98')],unread:2});
+  await paging;
+  assert.deepEqual(p.apiMessages.map(m=>m.id),['98']);
+  assert.equal(p.data.unread,1);
+  await P.action.call(p,{currentTarget:{dataset:{id:'99'}}});
+  assert.equal(opened,target);
+  assert.equal(p.data.unread,1);
+});

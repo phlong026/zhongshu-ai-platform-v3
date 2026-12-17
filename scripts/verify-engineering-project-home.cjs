@@ -207,6 +207,9 @@ async function fixture() {
     const other=state.otherProjects?.find(project=>path.endsWith('/'+project.id));
     if(other)return send(0,other);
     if(path.endsWith('/payment-plan')&&state.paymentError)return send(state.paymentError,undefined,'无权查看该工程付款计划');
+    if(state.outages?.some(suffix=>path.endsWith(suffix)))return send(503,null,'合成断网');
+    if(path.endsWith('/followups')&&state.holdHistory){state.pending.push(code=>send(code,[{id:'2',kind:'COLLECTION',stage:'BASE_DONE'}]));return;}
+    if(path.endsWith('/followups')&&state.history)return send(0,state.history);
     if(path.endsWith('/collections')){
       state.receivableRequest=req.data;
       return send(0,{...(state.collections||{stages:[],records:[]}),...(!state.oldBackend&&{receivableView:'verified-v1'})});
@@ -1848,4 +1851,87 @@ test('开工准备：跨步骤未保存日期不借用新施工版本，刷新�
   assert.equal(f.writes[0].body.paymentPlanVersion,5);
   assert.equal(page.data.planConflict,true);
   assert.equal(page.data.paymentUncertain,false);
+});
+
+test('现场留照只读项目及授权，不被结算、催办、材料或款项汇总异常卡住', async()=>{
+  const f=await fixture();
+  f.outages=['/settle-summary','/followups','/materials/summary','/collections'];
+  const screen=await f.open(Hub.url(id,'progress',{tab:'site',nodeId:'802',focus:'site'}));
+  await (await screen.$('[bindtap="toggleSiteEntry"]')).tap();await flush();
+  assert.ok(await screen.$('button[data-action="site"]'));
+  assert.deepEqual(f.requests.filter(path=>f.outages.some(s=>path.endsWith(s))),[]);
+  f.detail.siteRecords=[];
+  f.createSite=body=>{f.detail.siteRecords.push({id:'7010',node_id:body.nodeId,note:body.note,occurred_at:body.occurredAt,file_asset_ids:JSON.stringify(body.fileAssetIds)});return {id:'7010'};};
+  const save=await screen.$('button[data-action="site"]');
+  await save.tap();await flush();assert.equal(f.writes.length,0);
+  current().setData({'form.date':'2026-12-09','form.note':'核实现场','form.files':[{path:'/test/site.jpg',name:'site.jpg'}]});
+  await save.tap();await flush();
+  assert.equal(f.writes.length,1);assert.equal(f.writes[0].body.note,'核实现场');
+});
+
+test('催收记录未载入有独立重试，保留表单且不发写命令', async()=>{
+  const f=await fixture();
+  f.outages=['/followups'];
+  f.collections={stages:[{stage:'BASE_DONE',stageId:'30',expectedCents:100,remainingCents:100}]};
+  const screen=await f.open('/pages/build/index?id='+id+'&view=collection&stage=base&installmentId=30');
+  assert.equal(current().data.followupsUnavailable,true);
+  current().setData({'form.note':'核对中'});
+  f.history=[{id:'1',kind:'COLLECTION',stage:'BASE_DONE',note:'本期'},{id:'2',kind:'COLLECTION',stage:'START',note:'其他'}];
+  f.outages=[];const retry=await screen.$('[bindtap="reloadFollowups"]');
+  assert.ok(retry);await retry.tap();await flush();
+  assert.equal(current().data.followupsUnavailable,false);
+  assert.deepEqual(current().data.dunning.map(r=>r.note),['本期']);
+  assert.equal(current().data.form.note,'核对中');assert.equal(f.writes.length,0);
+});
+
+test('重试材料催办记录不重读项目，不抹掉原行调整草稿，也不混入其他计划', async()=>{
+  const f=await fixture();
+  f.materials={plans:[{materialPlanId:'50',nodeId:'802',lines:[{materialId:'61',supplyId:'62',
+    remaining:2,name:'原材料',unit:'片',quantity:2,received:0,termsLocked:false}]}]};
+  f.outages=['/followups'];
+  const screen=await f.open(Hub.url(id,'funds',{planId:'50',materialId:'61'}));
+  const page=current();
+  assert.equal(page.data.canAdjust,true);
+  page.setData({'expanded.adjust':true,'form.lines[0].adjust':'3','form.adjustReason':'现场复核'});
+  const retry=await screen.$('[bindtap="reloadFollowups"]');
+  const start=f.requests.length;
+  await retry.tap();await flush();
+  assert.equal(page.data.form.lines[0].adjust,'3');
+  assert.equal(page.data.followupsUnavailable,true);
+  f.outages=[];
+  f.history=[{id:'1',kind:'MATERIAL',materialPlanId:'50',note:'目标'},{id:'2',kind:'MATERIAL',materialPlanId:'60',note:'其他'}];
+  await retry.tap();await flush();
+  assert.equal(page.data.followupsUnavailable,false);
+  assert.equal(page.data.form.lines[0].adjust,'3');
+  assert.equal(page.data.form.adjustReason,'现场复核');
+  assert.deepEqual(page.data.materialFollowups.map(r=>r.note),['目标']);
+  assert.deepEqual(f.requests.slice(start).map(p=>p.split('/').pop()),['followups','followups']);
+  assert.equal(f.writes.length,0);
+});
+
+test('催办重试只发一笔，撤权后不能保留写入口，离页面迟到的历史不能回填',async()=>{
+  for(const stale of [true,false]) {
+    const f=await fixture();
+    f.outages=['/followups'];
+    f.collections={stages:[{stage:'BASE_DONE',stageId:'30',expectedCents:100,remainingCents:100}]};
+    await f.open('/pages/build/index?id='+id+'&view=collection&stage=base&installmentId=30');
+    const page=current();
+    f.outages=[];
+    f.holdHistory=true;
+    const first=page.reloadFollowups(), second=page.reloadFollowups();
+    await flush();
+    assert.equal(f.pending.length,1);
+    if(stale)page.onHide();
+    f.pending[0](stale?0:403);
+    await Promise.all([first,second]);await flush();
+    if(stale) {
+      assert.equal(page.data.followupsUnavailable,true);
+      assert.deepEqual(page.data.dunning,[]);
+    } else {
+      assert.equal(page.data.p,null);
+      assert.equal(page.__writeTarget,null);
+      assert.deepEqual(page.data.actions,[]);
+    }
+    assert.equal(f.writes.length,0);
+  }
 });

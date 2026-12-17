@@ -39,7 +39,7 @@ function harness(overrides={}) {
   page.data.view='api-members';
   return {page,org,writes,previews,post,invalidate:()=>{generation++}};
 }
-const select=(page,domain,userId)=>page.pickHandoverTarget({currentTarget:{dataset:{domain}},detail:{value:page.data.apiReceivers.findIndex(person=>person.userId===userId)}});
+const select=(page,domain,userId)=>page.pickHandoverTarget({currentTarget:{dataset:{domain}},detail:{value:page.data.handoverRequirements.find(item=>item.domain===domain).candidates.findIndex(person=>person.userId===userId)}});
 
 test('小程序仅为实际在办类别选人，一次提交销售和工长两个接收人',async()=>{
   const env=harness();await env.page.loadApiMembers();
@@ -92,7 +92,7 @@ test('小程序刷新按员工ID保留各类接收人，人员消失时要求重
   select(env.page,'franchise-crm',sales.userId);select(env.page,'franchise-engineering',engineer.userId);
   env.org.orgStaff=async()=>[employee,engineer,sales];await env.page.loadApiMembers();
   assert.equal(env.page.data.handoverReceivers['franchise-crm'],sales.userId);
-  assert.equal(env.page.data.handoverRequirements.find(row=>row.domain==='franchise-crm').targetIndex,1);
+  assert.equal(env.page.data.handoverRequirements.find(row=>row.domain==='franchise-crm').targetIndex,0);
   env.org.orgStaff=async()=>[employee,engineer];await env.page.loadApiMembers();
   assert.equal(env.page.data.handoverReceivers['franchise-crm'],undefined);
   await env.page.confirmHandover();assert.equal(env.writes.length,0);
@@ -156,4 +156,40 @@ test('小程序隐藏期间缓存已完成交接，返回同会话才显示结�
   env.page.setData=originalSetData;env.page.options=null;env.page.onShow();
   assert.equal(env.page.data.handoverBusy,false);
   assert.equal(env.page.data.handoverResult.title,'原员工 交接清单');
+});
+
+test('3人4岗按人去重，兼职按所有有效岗位分流，撤掉兼岗后需重选',async()=>{
+  const dual={...engineer,postId:'14',roleCode:'sales-lead'};
+  const env=harness({orgStaff:async()=>[employee,sales,engineer,dual]});
+  const p=env.page;await p.loadApiMembers();
+  assert.equal(p.data.memberPeopleCount,3);assert.equal(p.data.memberPostCount,4);
+  await p.setHandoverSource(employee);
+  const group=domain=>p.data.handoverRequirements.find(x=>x.domain===domain);
+  assert.deepEqual(Array.from(group('franchise-crm').candidates,x=>x.userId),[sales.userId,engineer.userId]);
+  assert.deepEqual(Array.from(group('franchise-engineering').candidates,x=>x.userId),[engineer.userId]);
+  select(p,'franchise-crm',engineer.userId);select(p,'franchise-engineering',engineer.userId);
+  env.org.orgStaff=async()=>[employee,sales,engineer];await p.loadApiMembers();
+  assert.equal(p.data.handoverReceivers['franchise-crm'],undefined);
+  assert.equal(p.data.handoverReceivers['franchise-engineering'],engineer.userId);
+  await p.confirmHandover();assert.equal(env.writes.length,0);
+});
+test('待分配断网明确可重试；改组织时不得拿上家待分配做兜底',async()=>{
+  const env=harness({handoverPending:async()=>[{id:'1',fromUserId:employee.userId,inFlight:2}]});
+  await env.page.loadApiMembers();assert.equal(env.page.data.apiPendingRows.length,1);
+  env.org.handoverPending=async()=>{throw Error('断网')};
+  env.post.orgId='store-2';await env.page.loadApiMembers();
+  assert.equal(env.page.data.handoverPendingError,true);
+  assert.equal(env.page.data.apiPendingRows.length,0);
+  const markup=fs.readFileSync(path.join(__dirname,'../miniprogram/pages/account/index.wxml'),'utf8');
+  assert.match(markup,/wx:if="{{apiPendingRows.length\|\|handoverPendingError}}"/);
+  env.org.handoverPending=async()=>[];await env.page.loadApiMembers();
+  assert.equal(env.page.data.handoverPendingError,false);
+});
+test('成员读取失败仍单独呈现紧急撤权后的待交接事项，旧人选不能新提交',async()=>{
+  const env=harness({orgStaff:async()=>{throw Error('断网')},handoverPending:async()=>[{id:'2',fromUserId:employee.userId,inFlight:3}]});
+  await env.page.loadApiMembers();
+  assert.equal(env.page.data.memberRosterStatus,'error');
+  assert.equal(env.page.data.apiPendingRows.length,1);
+  assert.equal(env.page.data.apiPendingRows[0].inFlight,3);
+  assert.equal(env.page.data.apiReceivers.length,0);
 });

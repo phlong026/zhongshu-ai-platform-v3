@@ -365,11 +365,18 @@ for (const roleCode of ['boss', 'owner']) test('门店 '+roleCode+' 兼岗也不
   assert.deepEqual(env.commands, [{ action: 'revoke', postId: 'employee-post' }]);
 });
 
-test('老板仍可作为普通员工的交接接收人，总部成员页保留自身任职操作', async () => {
+test('老板仅兼任销售岗时可接收客户，总部成员页保留自身任职操作', async () => {
   const rows = [
     { postId: 'boss-post', userId: 'u1', name: '老板', roleCode: 'boss', active: true },
     { postId: 'sales-post', userId: 'u2', name: '员工', roleCode: 'sales', active: true }
   ];
+  const bossOnly = await createMemberPage(rows);
+  await bossOnly.page.pickHandoverLeaver({ detail: { value: 1 } });
+  assert.equal(bossOnly.page.data.handoverRequirements[0].candidates.length, 0);
+  bossOnly.page.pickHandoverTarget({ currentTarget: { dataset: { domain: 'franchise-crm' } }, detail: { value: 0 } });
+  await bossOnly.page.confirmHandover();
+  assert.deepEqual(bossOnly.commands, []);
+  rows.push({ postId: 'sales-lead', userId: 'u1', name: '老板', roleCode: 'sales-lead', active: true });
   const store = await createMemberPage(rows);
   await store.page.pickHandoverLeaver({ detail: { value: 1 } });
   store.page.pickHandoverTarget({ currentTarget: { dataset: { domain: 'franchise-crm' } }, detail: { value: 0 } });
@@ -509,7 +516,7 @@ test('正常交接、紧急撤权和停用返回共享财务时不创建待分�
 });
 
 test('原员工分页检索只使用当前组织，零待分配的历史来源可以被选择并提交补交接', async () => {
-  const env = await createMemberPage([{ postId: 'boss', userId: 'u1', name: '老板', roleCode: 'boss', active: true }]);
+  const env = await createMemberPage([{ postId: 'sales', userId: 'u1', name: '业务', roleCode: 'sales', active: true }]);
   const searches = [];
   env.org.handoverSources = async (orgId, keyword, pageNo) => {
     searches.push({ orgId, keyword, pageNo });
