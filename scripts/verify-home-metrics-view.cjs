@@ -170,6 +170,7 @@ function budgetFixture(name='record',options){
    if(p==='./owner-display')return require('../miniprogram/pages/home-metrics/owner-display');
    if(p==='../../utils/home-source-url')return require('../miniprogram/utils/home-source-url');
    if(p.endsWith('/home-metrics'))return home;
+   if(p.endsWith('/business-home-period'))return require('../miniprogram/utils/business-home-period');
    if(p.endsWith('/http'))return http;
    if(p.endsWith('/auth'))return auth;
    if(p.endsWith('/api-scope'))return scope;
@@ -910,3 +911,6 @@ test('04 门店：招呼与刷新状态同一行，长姓名原值和重试保�
  assert.match(css,/\.store-finance\s+\.fin-home-hero\s*\{[^}]*display:flex/);
  assert.match(css,/\.store-finance\s+\.wb-content\s+\.fin-home-intro\s+\.fin-home-greeting\s*\{[^}]*text-overflow:ellipsis/);
 });
+
+// Business interval is opt-in; keep all role homepage and original-record checks in the same CI entry.
+require('./verify-sales-home-period.cjs');
