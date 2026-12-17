@@ -54,7 +54,7 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
   const teamsMock = [{ deptId: 1, name: '门店团队' }];
   const staffMock = [
     { postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
-    { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true },
+    { postId: 12, userId: 4, name: '王业务', mobile: '13800000004', roleCode: 'sales', teamName: '门店团队', active: true },
     { postId: 13, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true }
   ];
   const respond = options => {
@@ -212,8 +212,8 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
     if (url.endsWith('/platform/org/staff-handover-preview')) res = ok(previewItems);
     else if (url.endsWith('/platform/org/teams')) res = ok([{ deptId: 1, name: '门店团队' }]);
     else if (url.endsWith('/platform/org/staff')) res = ok([
-      { postId: 14, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true },
-      { postId: 15, userId: 6, name: '钱工程', mobile: '13800000006', roleCode: 'engineer', teamName: '门店团队', active: true }
+      { postId: 14, userId: 5, name: '赵业务', mobile: '13800000005', roleCode: 'sales-lead', teamName: '门店团队', active: true },
+      { postId: 15, userId: 6, name: '钱业务', mobile: '13800000006', roleCode: 'sales', teamName: '门店团队', active: true }
     ]);
     else if (url.endsWith('/platform/org/handover-pending')) res = ok([{ id: 2, orgId: 9, fromUserId: 9, domain: 'franchise-crm', domainLabel: '客户', inFlight: 3, createTime: '2026-11-04' }]);
     requests.push(options);
@@ -274,10 +274,10 @@ const pickTarget = (page, value) => page.pickHandoverTarget({ currentTarget: { d
       const isFirstSnapshot = options.__firstLoad === true; // 快照按请求期标记（响应乱序不串）
       const rows = isFirstSnapshot
         ? [{ postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
-           { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true },
+           { postId: 12, userId: 4, name: '王业务', mobile: '13800000004', roleCode: 'sales', teamName: '门店团队', active: true },
            { postId: 13, userId: 5, name: '赵财务', mobile: '13800000005', roleCode: 'finance', teamName: '门店团队', active: true }]
         : [{ postId: 11, userId: 3, name: '李业务', mobile: '13800000003', roleCode: 'sales', teamName: '门店团队', active: true },
-           { postId: 12, userId: 4, name: '王工程', mobile: '13800000004', roleCode: 'engineer', teamName: '门店团队', active: true }];
+           { postId: 12, userId: 4, name: '王业务', mobile: '13800000004', roleCode: 'sales', teamName: '门店团队', active: true }];
       return ok(rows);
     }
     if (url.endsWith('/platform/org/handover-pending')) return ok([]);

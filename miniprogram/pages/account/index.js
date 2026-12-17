@@ -8,6 +8,25 @@ const RESERVED_MEMBER_REASON='老板与门店负责人由总部维护，操作�
 const isReservedMemberRole=(post,role)=>!!post&&post.orgType==='store'&&['boss','owner'].includes(role);
 const isOrgManager=post=>!!http.token()&&!!post&&['boss','owner'].includes(post.roleCode);
 const O=require('../../utils/organization');
+const emptyRoster=()=>({apiStaffRows:[],apiLeavers:[],apiReceivers:[],memberPeopleCount:0,memberPostCount:0});
+function activeRoster(rows){
+ const people=new Map(), posts=new Set();
+ for(const row of rows){
+  if(row.active===false||!row.userId)continue;
+  const id=String(row.userId);
+  posts.add(row.postId!=null?String(row.postId):id+':'+row.roleCode);
+  if(!people.has(id))people.set(id,{userId:row.userId,name:row.name,roleName:row.roleName,roleCodes:[],removalBlockedReason:row.suspendBlockedReason});
+  people.get(id).roleCodes.push(row.roleCode);
+ }
+ return {leavers:[...people.values()],postCount:posts.size};
+}
+function eligibleReceivers(people,domain){
+ const roles=domain==='franchise-crm'?['sales','sales-lead']:['franchise-engineering','franchise-commission'].includes(domain)?['engineer','project-manager']:[];
+ return people.filter(person=>(person.roleCodes||[]).some(role=>roles.includes(role)));
+}
+function pendingRows(pending,names={}){
+ return pending.map(r=>({...r,fromName:names[String(r.fromUserId)]||('用户'+r.fromUserId),inFlightText:r.inFlight<0?'数量待核':'在途 '+r.inFlight+' 项'}));
+}
 // [2026-12-01 安全整改，审计 raw/05 C-10] 成员列表/交接检索的手机号展示统一走 maskPhone，
 // 与本人资料页同一遮罩口径（前三后四）；初始密码不再与账号一起进剪贴板，单独复制。
 const PFProfile=require('../../utils/platform-profile');
@@ -224,16 +243,26 @@ Page({
  },
  stopIdentityLanding(){if(this.__identityLanding){this.__identityLanding=null;this.setData({identitySwitching:false});}},
  logoutApi(){try{auth.logout();this.setData({checked:false,staffAccountDelivery:null});this.refresh();wx.showToast({title:'已退出后端账号',icon:'none'});}catch(e){this.fail('退出失败，请重试');}},
- loadApiMembers(){const post=auth.currentApiPost();if(this.memberPageHidden||!isOrgManager(post)){this.setData({apiStaffRows:[],memberRosterStatus:''});return Promise.resolve();}const alive=http.sessionGuard();const seq=this.memberLoadSeq=(this.memberLoadSeq||0)+1; // R2 P1-2：序号守卫——旧刷新响应丢弃，不覆盖操作后最新列表
+ loadApiMembers(){const post=auth.currentApiPost();if(this.memberPageHidden||!isOrgManager(post)){this.memberLoadSeq=(this.memberLoadSeq||0)+1;this.handoverCtx=null;this.resetHandoverPreview();this.setData({...emptyRoster(),apiPendingRows:[],handoverPendingError:false,memberRosterStatus:''});return Promise.resolve();}const alive=http.sessionGuard();const seq=this.memberLoadSeq=(this.memberLoadSeq||0)+1; // R2 P1-2：序号守卫——旧刷新响应丢弃，不覆盖操作后最新列表
   const prevCtx=this.handoverCtx;
   const ctxChanged=!prevCtx||prevCtx.postId!==String(post.postId)||String(prevCtx.orgId)!==String(post.orgId)||(prevCtx.alive&&!prevCtx.alive());
   // 先收起上一个身份的名单，再请求新名单；不能等到新请求成功才替换。
-  this.setData({apiMembersBusy:true,memberRosterStatus:'loading',...(ctxChanged?{apiStaffRows:[]}:{}),...(ctxChanged&&prevCtx?{staffAccountDelivery:null}:{})});
+  this.setData({apiMembersBusy:true,memberRosterStatus:'loading',...(ctxChanged?{...emptyRoster(),apiPendingRows:[],handoverPendingError:false,handoverSource:null,handoverResult:null}:{}),...(ctxChanged&&prevCtx?{staffAccountDelivery:null}:{})});
   // R3 P1：返回完整 Promise 链（交接链 return this.loadApiMembers() 须等刷新完成才释放 busy）
-  return Promise.all([orgApi.orgTeams(post.orgId),orgApi.orgStaff(post.orgId),orgApi.handoverPending(post.orgId).catch(()=>{if(!alive())return [];this.handoverPendingFailed=true;return this.data.apiPendingRows||[];})]).then(([teams,staff,pending])=>{
+  // 各请求只写回本轮结果。名单失败时仍可查看紧急撤权待交接，不使用旧人选。
+  const orgId=String(post.orgId),postId=String(post.postId);
+  const read=request=>request.catch(error=>{if(error&&error.postInvalid)throw error;return null;});
+  return Promise.all([read(orgApi.orgTeams(post.orgId)),read(orgApi.orgStaff(post.orgId)),read(orgApi.handoverPending(post.orgId))]).then(([teams,staff,rawPending])=>{
   if(seq!==this.memberLoadSeq)return; // 较新的请求拥有名单，旧响应不得覆盖或清空。
-  if(!alive()){this.setData({apiStaffRows:[],apiMembersBusy:false,memberRosterStatus:'error',staffAccountDelivery:null});return;}
-  const roles=(O.templates[post.orgType]||[]).filter(r=>O.enabled(post.orgType,r)&&(post.orgType!=='store'||!['boss','owner'].includes(r)));const reservedUsers=new Set(staff.filter(r=>isReservedMemberRole(post,r.roleCode)).map(r=>String(r.userId)));const rows=staff.map(r=>({...r,roleName:O.roles[r.roleCode]||r.roleCode,displayMobile:PFProfile.maskPhone(r.mobile),revokeBlockedReason:isReservedMemberRole(post,r.roleCode)?RESERVED_MEMBER_REASON:'',suspendBlockedReason:reservedUsers.has(String(r.userId))?RESERVED_MEMBER_REASON:''}));const names=Object.fromEntries(rows.map(r=>[String(r.userId),r.name]));const seen={},leavers=rows.filter(r=>r.active!==false&&!seen[String(r.userId)]&&(seen[String(r.userId)]=1)).map(r=>({userId:r.userId,name:r.name,roleName:r.roleName,removalBlockedReason:r.suspendBlockedReason}));
+  const now=auth.currentApiPost();
+  if(!alive()||!isOrgManager(now)||String(now.orgId)!==orgId||String(now.postId)!==postId)throw {postInvalid:true};
+  const pendingFailed=!Array.isArray(rawPending),pending=pendingFailed?[]:rawPending;
+  if(!Array.isArray(staff)||!Array.isArray(teams)){
+   this.handoverCtx=null;this.resetHandoverPreview();this.resetHandoverSearch();
+   this.setData({...emptyRoster(),apiMembersBusy:false,memberRosterStatus:'error',handoverSource:null,apiPendingRows:pendingRows(pending),handoverPendingError:pendingFailed});
+   return;
+  }
+  const roles=(O.templates[post.orgType]||[]).filter(r=>O.enabled(post.orgType,r)&&(post.orgType!=='store'||!['boss','owner'].includes(r)));const reservedUsers=new Set(staff.filter(r=>isReservedMemberRole(post,r.roleCode)).map(r=>String(r.userId)));const rows=staff.map(r=>({...r,roleName:O.roles[r.roleCode]||r.roleCode,displayMobile:PFProfile.maskPhone(r.mobile),revokeBlockedReason:isReservedMemberRole(post,r.roleCode)?RESERVED_MEMBER_REASON:'',suspendBlockedReason:reservedUsers.has(String(r.userId))?RESERVED_MEMBER_REASON:''}));const names=Object.fromEntries(rows.map(r=>[String(r.userId),r.name]));const {leavers,postCount}=activeRoster(rows);
   // M01-T04 R1：交接来源与在岗列表分离——handoverSource 独立保留（补交接的已撤权人不在在岗列表，按 userId 对回真实条目；
   // 接收人恒从真实在岗成员生成（合成条目不进接收人）；接收人索引随刷新钳制
   // R7 P1：先比对旧上下文——组织/岗位已变（自动切岗）或无已完成加载（ctx 空）则不保留旧交接双方，
@@ -250,14 +279,13 @@ Page({
   const missing=!!teamId&&!teamOptions.some(team=>String(team.deptId)===teamId);
   const teamChoices=[...(missing?[{name:'原分组已变更，请重选',missing:true}]:[]),{deptId:null,name:'全店（不分组）'},...teamOptions];
   const teamIndex=missing?0:teamChoices.findIndex(team=>String(team.deptId??'')===teamId);
-  const pendingFailed=this.handoverPendingFailed===true;this.handoverPendingFailed=false;
   const handoverLeaverIndex=Math.max(0,leavers.findIndex(person=>source&&String(person.userId)===String(source.userId)));
-  this.setData({apiMembersBusy:false,apiTeamOptions:teamOptions,apiTeamChoices:teamChoices,apiStaffRows:rows,memberRosterStatus:'ready',apiRoleOptionsForAdd:roles.map(r=>({id:r,name:O.roles[r]})),apiLeavers:leavers,handoverLeaverIndex,handoverSource:source,apiReceivers:receivers,handoverPendingError:pendingFailed,apiPendingRows:(pending||[]).map(r=>({...r,fromName:names[String(r.fromUserId)]||('用户'+r.fromUserId),inFlightText:r.inFlight<0?'数量待核':'在途 '+r.inFlight+' 项'})),'form.teamIndex':teamIndex,'form.memberTeamId':teamId,'form.roleIndex':this.data.form.roleIndex||0});
+  this.setData({apiMembersBusy:false,apiTeamOptions:teamOptions,apiTeamChoices:teamChoices,apiStaffRows:rows,memberPeopleCount:leavers.length,memberPostCount:postCount,memberRosterStatus:'ready',apiRoleOptionsForAdd:roles.map(r=>({id:r,name:O.roles[r]})),apiLeavers:leavers,handoverLeaverIndex,handoverSource:source,apiReceivers:receivers,handoverPendingError:pendingFailed,apiPendingRows:pendingRows(pending,names),'form.teamIndex':teamIndex,'form.memberTeamId':teamId,'form.roleIndex':this.data.form.roleIndex||0});
   this.handoverCtx={orgId:post.orgId,postId:String(post.postId),alive:http.sessionGuard()};
   this.syncHandoverReceivers();
   if(source)return this.loadHandoverPreview();
   this.resetHandoverPreview();
-  }).catch(e=>{if(seq!==this.memberLoadSeq)return;const scopeLost=!alive()||!!(e&&e.postInvalid);this.setData({apiMembersBusy:false,apiStaffRows:[],memberRosterStatus:'error',...(scopeLost?{staffAccountDelivery:null}:{})});if(alive())this.fail(e&&e.message||'成员名单加载失败，请重试');});},
+  }).catch(e=>{if(seq!==this.memberLoadSeq)return;const scopeLost=!alive()||!!(e&&e.postInvalid);this.handoverCtx=null;this.resetHandoverPreview();this.resetHandoverSearch();this.setData({...emptyRoster(),apiPendingRows:[],handoverPendingError:true,handoverSource:null,apiMembersBusy:false,memberRosterStatus:'error',...(scopeLost?{staffAccountDelivery:null,handoverResult:null}:{})});if(!scopeLost)this.fail(e&&e.message||'成员名单加载失败，请重试');});},
  resetHandoverSearch(){this.handoverSearchSeq=(this.handoverSearchSeq||0)+1;this.setData({handoverSearchQuery:'',handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''});},
  inputHandoverSearch(e){this.handoverSearchSeq=(this.handoverSearchSeq||0)+1;this.setData({handoverSearchQuery:e.detail.value,handoverSearchRows:[],handoverSearchPage:0,handoverSearchHasMore:false,handoverSearchBusy:false,handoverSearchError:''});},
  searchHandoverHistory(e){if(this.data.handoverSearchBusy)return;const post=this.assertManage();if(!post)return;const keyword=(this.data.handoverSearchQuery||'').trim();if(!keyword)return this.fail('请输入原员工姓名、手机号或编号');const more=!!(e&&e.currentTarget&&e.currentTarget.dataset.more),pageNo=more?this.data.handoverSearchPage+1:1,seq=this.handoverSearchSeq=(this.handoverSearchSeq||0)+1,alive=http.sessionGuard();this.setData({handoverSearchBusy:true,handoverSearchError:''});return orgApi.handoverSources(post.orgId,keyword,pageNo).then(result=>{if(seq!==this.handoverSearchSeq||!alive())return;const rows=(result&&result.items||[]).map(item=>({...item,displayMobile:PFProfile.maskPhone(item.mobile)}));this.setData({handoverSearchRows:more?this.data.handoverSearchRows.concat(rows):rows,handoverSearchPage:pageNo,handoverSearchHasMore:!!(result&&result.hasMore),handoverSearchBusy:false});}).catch(error=>{if(seq!==this.handoverSearchSeq||!alive()||error&&error.silent)return;this.setData({handoverSearchBusy:false,handoverSearchError:error.message||'查找失败，请重试'});});},
@@ -267,10 +295,11 @@ Page({
  syncHandoverReceivers(){
   const choices={},people=this.data.apiReceivers||[],previous=this.data.handoverReceivers||{};
   const requirements=(this.data.handoverItems||[]).filter(item=>item.inFlight>0).map(item=>{
-   const targetIndex=people.findIndex(person=>String(person.userId)===String(previous[item.domain]));
-   const target=targetIndex>=0?people[targetIndex]:null;if(target)choices[item.domain]=target.userId;
+   const candidates=eligibleReceivers(people,item.domain);
+   const targetIndex=candidates.findIndex(person=>String(person.userId)===String(previous[item.domain]));
+   const target=targetIndex>=0?candidates[targetIndex]:null;if(target)choices[item.domain]=target.userId;
    const hint=item.domain==='franchise-crm'?'请选择销售或销售负责人':['franchise-commission','franchise-engineering'].includes(item.domain)?'请选择工长或工程经理':'请选择接收人';
-   return {...item,targetIndex,targetName:target?target.name:hint};
+   return {...item,candidates,targetIndex,targetName:target?target.name:candidates.length?hint:'暂无符合岗位的在岗接收人'};
   });
   this.setData({handoverReceivers:choices,handoverRequirements:requirements});
  },
@@ -294,9 +323,10 @@ Page({
   }).catch(error=>{if(current())this.setData({handoverPreviewBusy:false,handoverPreviewReady:false,handoverPreviewError:'在办事项暂时没加载，请重试读取后再交接。'});});
  },
  pickHandoverTarget(e){
-  if(this.data.handoverBusy)return;
-  const domain=e.currentTarget.dataset.domain,target=this.data.apiReceivers[Number(e.detail.value)];
-  if(!this.data.handoverRequirements.some(item=>item.domain===domain))return;
+  if(this.data.handoverBusy||this.data.apiMembersBusy)return;
+  const domain=e.currentTarget.dataset.domain,group=this.data.handoverRequirements.find(item=>item.domain===domain);
+  if(!group)return;
+  const target=group.candidates[Number(e.detail.value)];
   const choices={...this.data.handoverReceivers};if(target)choices[domain]=target.userId;else delete choices[domain];
   this.setData({handoverReceivers:choices});this.syncHandoverReceivers();
  },
