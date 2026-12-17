@@ -21,7 +21,7 @@
   <view class="workbench-header"><brand-header divider="{{true}}" account-font="{{!isSalesHome}}" id="business-workbench-header" title="{{isSalesHome?'业务工作台':deskTitle||'业务工作台'}}" /></view>
   <view wx:if="{{isSalesHome}}" class="content sales-home-content wb-content">
     <view class="sales-greeting wb-greeting"><text>你好，{{salesName}}</text></view>
-    <home-overview id="role-overview" role="business"/>
+    <home-overview id="role-overview" role="business" business-period="{{true}}"/>
     <template is="businessTodos" data="{{guest:guest,platformTodos:platformTodos}}"/>
     <view class="section sales-shortcuts wb-tools"><view class="section-heading"><text class="section-title">常用功能</text></view><view class="sales-home-tools"><button wx:for="{{salesShortcuts}}" wx:key="action" data-action="{{item.action}}" data-url="{{item.url}}" bindtap="openSalesShortcut"><image src="/assets/{{item.icon}}.png" mode="aspectFit" /><text>{{item.title}}</text></button></view></view>
     <view class="section sales-recent"><view class="section-heading"><text class="section-title">最近办理</text></view>
