@@ -64,7 +64,7 @@ class EngClosurePayloadTest {
         var legacyPayload = Map.of("date", "2026-11-01", "note", "结算说明");
         when(commands.replayed(eq(post), anyString(), any(), eq(legacyPayload))).thenReturn(Optional.empty());
         when(closures.selectByProject(100L, 9L)).thenReturn(new FrEngClosureDO().setId(1L)
-                .setDeliveredAt(LocalDate.now()));
+                .setDeliveredAt(LocalDate.of(2026, 10, 31)));
         when(projectService.bumpRevision(post, project)).thenReturn(6L);
         // settleSummary 聚合查询（空集即可，不影响 payload 断言）
         when(supplies.selectByProject(100L, 9L)).thenReturn(java.util.List.of());
