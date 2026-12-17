@@ -859,6 +859,9 @@ public class EngProjectService {
                     .filter(SystemDirectory.UserBrief::active).map(SystemDirectory.UserBrief::name)
                     .filter(java.util.Objects::nonNull).findFirst().orElse("请重新指定"));
         }
+        if (EngMaterialBudgetService.canRead(post,project)) {
+            view.put("materialBudgetState",EngMaterialBudgetService.state(jdbcTemplate,post.orgId(),projectId));
+        }
         view.put("status", project.getStatus());
         view.put("drawingVersion", project.getDrawingVersion());
         view.put("actualStartAt", project.getActualStartAt());
