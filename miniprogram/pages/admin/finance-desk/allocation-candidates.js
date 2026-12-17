@@ -1,4 +1,5 @@
 'use strict';
+const { finance:stageMoney } = require('../../../utils/contract-stage-money');
 
 function id(value) {
   if (value === null || value === undefined || value === '') return '';
@@ -56,12 +57,10 @@ function candidates(input) {
     return { items: [], hint: '合同与工程的客户归属不一致，暂不能抵扣', blocked: true };
   }
 
-  const total = cents(field(stage, 'amountCents', 'amount_cents'));
-  const collected = cents(field(stage, 'collectedCents', 'collected_cents'));
-  if (total === null || collected === null) {
+  const { registration:remaining } = stageMoney(stage);
+  if (remaining === null) {
     return { items: [], hint: '合同期次金额暂不可核对，请刷新后重试', blocked: true };
   }
-  const remaining = Math.max(0, total - collected);
   if (remaining <= 0) return { items: [], hint: '该期款项已收齐，无需抵扣', blocked: false, remainingCents: 0 };
 
   const refundedByReceipt = new Map();

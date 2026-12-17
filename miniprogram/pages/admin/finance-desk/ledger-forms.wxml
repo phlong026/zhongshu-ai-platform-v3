@@ -146,7 +146,7 @@
   <view class="ledger-heading-row"><text class="ledger-section-title">抵扣{{wbForm.stageLabel}}</text></view>
   <view wx:if="{{ledgerDeposit.project}}" class="ledger-line"><text>关联工程</text><text>{{ledgerDeposit.project}}</text></view>
   <view class="ledger-line"><text>抵扣期次</text><text>{{wbForm.stageLabel}}</text></view>
-  <view class="ledger-line"><text>当前待收</text><text>¥{{wbForm.stageRemainingText}}</text></view>
+  <view class="ledger-line"><text>当前可抵扣</text><text>¥{{wbForm.stageRemainingText}}</text></view>
   <view class="ledger-line"><text>本次抵扣</text><text>{{ledgerDeposit.amount||'—'}}</text></view>
   <view class="ledger-line ledger-emphasis"><text>抵扣后待收</text><text>{{ledgerDeposit.remaining||'—'}}</text></view>
  </view>

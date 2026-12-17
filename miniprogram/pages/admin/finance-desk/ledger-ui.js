@@ -1,3 +1,4 @@
+const { finance:stageMoney } = require('../../../utils/contract-stage-money');
 const { money, filteredRows } = require('../../../utils/finance-workbench-view');
 const { toCents, isInternalTransfer, registrationIssue } = require('../../../utils/platform-finance');
 const http = require('../../../api/http');
@@ -92,7 +93,7 @@ module.exports = function attachLedgerUi(page, api) {
       const scope = this.data.bookScope;
       this.setData({
         bookPendingPayables: scope === 'company' ? (this.data.journeyPayables || []).filter(row => row.scope === scope && row.canPay) : [],
-        bookDepositStage: (this.data.financialStages || []).find(row => scope === 'project:' + row.project_id && Number(row.amount_cents) > Number(row.collected_cents))?.id || '',
+        bookDepositStage: (this.data.financialStages || []).find(row => scope === 'project:' + row.project_id && stageMoney(row).registration > 0)?.id || '',
       });
     }
     if (this.data.ledgerSpending) {
@@ -105,7 +106,7 @@ module.exports = function attachLedgerUi(page, api) {
       const original = (this.data.allocationReceipts || []).find(r => String(r.id) === String(f.receiptId));
       const stage = (this.data.financialStages || []).find(r => String(r.id) === String(f.stageId));
       const project = (this.data.workbenchBooks || []).find(r => r.scope === 'project:' + stage?.project_id);
-      const remaining = Number(stage?.amount_cents) - Number(stage?.collected_cents) - Number(original?.availableAmountCents);
+      const remaining = (stageMoney(stage).registration ?? NaN) - Number(original?.availableAmountCents);
       this.setData({ ledgerDeposit: { project: project?.name, date: original?.receivedDate, name: original ? original.name || '原收款' : '',
         amount: original ? displayMoney(original.availableAmountCents) : '', remaining: Number.isFinite(remaining) && remaining >= 0 ? displayMoney(remaining) : '' } });
     }
@@ -242,7 +243,16 @@ module.exports = function attachLedgerUi(page, api) {
   page.changeLedgerMonth = function (e) {
     const month=e.detail.value;
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month > require('../../../utils/account').localDate().slice(0,7)) return;
-    this.setData({ bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookEntries: [], companyLedger: null, ledgerFundHistory:[],ledgerFundPending:[], ledgerFundTruncated:false, ledgerFundError:'' });
+    if (this.data.bookScope !== 'company' || !this.bookContextActive()) return;
+    if (month === this.data.bookMonth && this.data.bookLoading) return;
+    // 跨月先撤下整份月账（包括能从旧点击重新打开的原单），不能只清当前 Tab。
+    if (month !== this.data.bookMonth) this.setData({
+      bookMonth: month, bookMonthLabel: month.replace('-', '年') + '月', bookLoading: true, bookError: '',
+      bookResult: null, companyLedger: null, bookEntryRows: [], bookEntries: [], bookEntryDetail: null,
+      bookSummary: [], bookNet: '—', bookCost: '—', bookEmployeeRows: [], bookEmployeeDetailsMissing: false,
+      ledgerFundRows: [], ledgerFundReceivable: '', ledgerFundHistory: [], ledgerFundPending: [],
+      ledgerFundLookup: '', ledgerFundLookupError: '', ledgerFundTruncated: false, ledgerFundError: ''
+    });
     return this.loadBookLedger();
   };
 

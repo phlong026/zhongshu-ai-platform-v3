@@ -23,6 +23,7 @@ function harness() {
   const modules = {
     '../../../api/http': http, '../../../api/auth': { currentApiPost: () => ({ roleCode: 'finance' }) },
     '../../../utils/platform-finance': require('../miniprogram/utils/platform-finance'),
+    '../../../utils/contract-stage-money': require('../miniprogram/utils/contract-stage-money'),
     '../../../utils/finance-workbench-view': require('../miniprogram/utils/finance-workbench-view'),
     '../../../utils/finance-date': require('../miniprogram/utils/finance-date'),
     '../../../utils/account': { localDate: () => '2026-11-28' },
