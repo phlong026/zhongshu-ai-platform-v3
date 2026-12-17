@@ -44,7 +44,7 @@
  <block wx:elif="{{view==='messages'}}">
   <view class="mc">
    <view class="seg mc-tabs"><button wx:for="{{messageTabs}}" wx:key="*this" class="{{messageTab===item?'active':''}}" data-key="messageTab" data-value="{{item}}" bindtap="messageChange">{{item}}</button></view>
-   <view class="mc-search"><input placeholder="搜索客户、项目或业务编号" value="{{messageKeyword}}" maxlength="100" confirm-type="search" bindinput="messageSearchInput" bindconfirm="messageSearch"/><button bindtap="messageSearch">搜索</button></view>
+   <view class="mc-search"><input placeholder="搜索客户、项目或业务编号" value="{{messageKeywordDraft}}" maxlength="100" confirm-type="search" bindinput="messageSearchInput" bindconfirm="messageSearch"/><button bindtap="messageSearch">搜索</button></view>
    <view class="mc-filters"><button class="mc-chip {{messageMode==='ALL'?'selected':''}}" data-key="messageMode" data-value="ALL" bindtap="messageChange">全部</button><button class="mc-chip {{messageMode==='PENDING'?'selected':''}}" data-key="messageMode" data-value="PENDING" bindtap="messageChange">待我处理 <text>{{messagePending||0}}</text></button><button class="mc-chip {{messageMode==='UNREAD'?'selected':''}}" data-key="messageMode" data-value="UNREAD" bindtap="messageChange">未读 <text>{{unread||0}}</text></button></view>
    <view class="mc-toolbar"><picker range="{{messageModules}}" range-key="name" value="{{messageModuleIndex}}" bindchange="messageModuleChange"><view class="mc-module zs-select-trigger zs-select-compact">{{messageModules[messageModuleIndex].name}} </view></picker><button disabled="{{messageBusy||messageStatus!=='ready'||!unread}}" bindtap="readAll">全部标为已读</button></view>
    <text class="mc-explain">{{messageMode==='PENDING'?'当前岗位需要办理的事项，完成后自动移出':'只展示当前组织与你相关的消息'}}</text>

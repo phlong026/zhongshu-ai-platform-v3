@@ -12,11 +12,13 @@ function target(m) {
 }
 async function sync(append=false){
   if(!http.token()){invalidateAction(this);this.__messagesSnapshot=null;this.__messagesGen=(this.__messagesGen||0)+1;this.apiMessages=[];this.apiUnread=0;this.setData({messageStatus:'error',messageError:'请先登录后查看消息',messageHasMore:false,messagePending:0,messageDetail:null});this.filter();return;}
-  if(append&&(!this.data.messageHasMore||this.data.messageStatus==='loading'))return;
+  if(append&&(!this.__messagesCursor||!this.data.messageHasMore||this.data.messageStatus==='loading'))return;
+  this.__messageRetryAppend=false;
   if(!append){
     invalidateAction(this);
     this.__messagesGen=(this.__messagesGen||0)+1;
     this.__messagesSnapshot=null;
+    this.__messageOpenedIds=new Set();
   }
   const alive=http.requestGuard('messages'),gen=this.__messagesGen;
   const current=()=>alive()&&gen===this.__messagesGen;
@@ -26,14 +28,14 @@ async function sync(append=false){
   try{
     const response=await http.get(BASE,query);if(!current())return;
     if(!response||!Array.isArray(response.items))throw Error('消息数据格式不正确');
-    const incoming=response.items.map(C.row).filter(Boolean),seen=new Set();
+    const incoming=response.items.map(C.row).filter(r=>r&&(query.mode!=='UNREAD'||(!r.read&&!this.__messageOpenedIds?.has(r.id)))),seen=new Set();
     this.apiMessages=[...(append?this.apiMessages||[]:[]),...incoming].filter(r=>!seen.has(r.id)&&seen.add(r.id));
     // An append may return a count captured before an overlapping open marked its item read.
     if(!append || this.__messagesReadRevision===readRevision) this.apiUnread=Number(response.unread)||0;
     this.__messagesCursor=response.nextCursor||'';
     if(!append)this.__messagesSnapshot=response.snapshotAt;
-    this.setData({messageStatus:'ready',messageHasMore:!!response.hasMore,messagePending:Number(response.pending)||0,messagePartial:response.failedDomains&&response.failedDomains.length?'部分业务待办暂未加载，请稍后重试':''});this.filter();
-  }catch(e){if(current()&&!e.silent)this.setData({messageStatus:'error',messageError:e.message||e.msg||'消息加载失败，请重试'});}
+    this.setData({messageStatus:'ready',messageHasMore:!!response.hasMore&&!!this.__messagesCursor,messagePending:Number(response.pending)||0,messagePartial:response.failedDomains&&response.failedDomains.length?'部分业务待办暂未加载，请稍后重试':''});this.filter();
+  }catch(e){if(current()&&!e.silent){this.__messageRetryAppend=append;this.setData({messageStatus:'error',messageError:e.message||e.msg||'消息加载失败，请重试'});}}
 }
 function invalidateAction(page,update=true){
   page.__messageAction=null;
@@ -53,9 +55,13 @@ async function read(m,navigate=true){
   const {current,finish}=beginAction(this,'messages-read');
   try{
     const raw=await http.post(BASE+'/open',{id:String(m.id)});if(!current())return;
-    const latest=C.row(raw);if(!latest)throw Error('消息数据格式不正确');
+    const latest=C.row(raw);if(!latest||latest.id!==String(m.id))throw Error('消息数据格式不正确');
     this.apiMessages=(this.apiMessages||[]).map(r=>r.id===latest.id?latest:r);
-    if(!m.read&&!String(m.id).startsWith('todo:')){
+    if(this.data.messageMode==='UNREAD'&&latest.read){
+      this.__messageOpenedIds?.add(latest.id);
+      this.apiMessages=this.apiMessages.filter(r=>r.id!==latest.id);
+    }
+    if(latest.read&&!m.read&&!String(m.id).startsWith('todo:')){
       this.__messagesReadRevision=(this.__messagesReadRevision||0)+1;
       this.apiUnread=Number.isSafeInteger(raw.unread) ? raw.unread : Math.max(0,(this.apiUnread||0)-1);
     }
@@ -84,7 +90,13 @@ async function readAll(){
   }
   finally{finish();}
 }
-function change(patch){this.apiMessages=[];this.setData({...patch,messageHasMore:false,messageDetail:null});this.filter();return sync.call(this);}
-function details(e){const id=String(e.currentTarget.dataset.id),m=(this.apiMessages||[]).find(x=>x.id===id);if(m)return read.call(this,m,false);return this.read(e);}
-function action(e){const id=String(e.currentTarget.dataset.id),m=(this.apiMessages||[]).find(x=>x.id===id);if(m)return read.call(this,m,true);return this.read(e);}
+function change(patch){if(Object.keys(patch).every(key=>this.data[key]===patch[key])&&this.data.messageStatus==='loading')return;this.apiMessages=[];this.setData({...patch,messageHasMore:false,messageDetail:null});this.filter();return sync.call(this);}
+function details(e){const id=String(e.currentTarget.dataset.id),m=(this.apiMessages||[]).find(x=>x.id===id);if(m)return read.call(this,m,false);if(!http.token())return this.read(e);}
+function action(e){
+  // Opening an unread detail removes its card, not its permission-checked original-order entry.
+  const id=String(e.currentTarget.dataset.id);
+  const m=(this.apiMessages||[]).find(x=>x.id===id)||(this.data.messageDetail?.id===id?this.data.messageDetail:null);
+  if(m)return read.call(this,m,true);
+  if(!http.token())return this.read(e);
+}
 module.exports={invalidateAction,sync,read,readAll,target,change,details,action};
