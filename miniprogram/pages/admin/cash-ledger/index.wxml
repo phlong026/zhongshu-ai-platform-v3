@@ -6,16 +6,17 @@
   </view>
 </template>
 <view class="owner-page cash-page">
-  <owner-header title="月度资金归集" back/>
+  <owner-header title="{{ownerRangeMode?'期间资金归集':'月度资金归集'}}" back/>
   <view class="owner-content">
     <view wx:if="{{accessError}}" class="owner-error"><text>{{accessError}}</text><button class="owner-link" bindtap="reload">重新加载</button></view>
     <block wx:else>
       <view class="owner-card cash-overview">
         <view class="cash-month-line">
-          <picker mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month">
+          <picker wx:if="{{!ownerRangeMode}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month">
             <view class="cash-month zs-select-trigger zs-select-compact">{{periodLabel}}</view>
           </picker>
-          <text wx:if="{{overview}}" class="owner-muted">{{overview.monthOpen?'截至 '+overview.asOf:'全月'}}</text>
+          <text wx:if="{{ownerRangeMode&&overview}}" class="owner-muted">{{periodLabel}}</text>
+          <text wx:elif="{{overview}}" class="owner-muted">{{overview.monthOpen?'截至 '+overview.asOf:'全月'}}</text>
         </view>
         <text wx:if="{{overviewLoading}}" class="owner-muted" aria-live="polite">正在更新资金汇总…</text>
         <block wx:if="{{overview}}">
@@ -27,7 +28,7 @@
             <view><text>净收款</text><view class="cash-value">{{overview.monthReceipts.value}}<text class="cash-unit">{{overview.monthReceipts.unit}}</text></view></view>
             <view><text>净付款</text><view class="cash-value">{{overview.monthPayments.value}}<text class="cash-unit">{{overview.monthPayments.unit}}</text></view></view>
           </view>
-          <button class="cash-line cash-cumulative" bindtap="toggleCumulative" aria-expanded="{{cumulative}}">
+          <button wx:if="{{!ownerRangeMode}}" class="cash-line cash-cumulative" bindtap="toggleCumulative" aria-expanded="{{cumulative}}">
             <text>累计现金</text><image class="cash-chevron {{cumulative?'cash-chevron-down':''}}" src="/assets/creation-chevron-muted.png"/>
           </button>
           <view wx:if="{{cumulative}}" class="cash-cumulative-details">
@@ -57,7 +58,7 @@
           <image class="cash-chevron" src="/assets/creation-chevron-muted.png"/>
         </button>
         <button wx:if="{{overview.undated.count>0}}" class="cash-line" data-key="UNDATED" bindtap="group">
-          <view class="owner-grow"><text class="cash-row-title">实际日期待补</text><text class="owner-muted">未计入月度</text></view>
+          <view class="owner-grow"><text class="cash-row-title">实际日期待补</text><text class="owner-muted">未计入{{ownerRangeMode?'所选期间':'月度'}}</text></view>
           <text class="cash-pill">{{overview.undated.count}}笔</text><image class="cash-chevron" src="/assets/creation-chevron-muted.png"/>
         </button>
       </view>
@@ -80,7 +81,7 @@
               </button>
             </view>
           </view>
-          <view wx:if="{{!overview.hasGroups}}" class="owner-empty">所选月无有效收付记录</view>
+          <view wx:if="{{!overview.hasGroups}}" class="owner-empty">{{ownerRangeMode?'所选期间':'所选月'}}无有效收付记录</view>
         </view>
         <block wx:if="{{overview.unassignedCount>0}}">
           <view class="owner-heading cash-section-heading"><text>待补归属明细</text><button class="owner-link" data-key="unassigned" bindtap="group">全部 {{overview.unassignedCount}} 笔 ›</button></view>
@@ -92,7 +93,7 @@
             <view class="cash-preview-footer">
               <text class="owner-muted">{{pendingEntry.postedTo}}</text>
               <button wx:if="{{pendingEntry.assignmentUrl}}" class="owner-link" data-preview="{{true}}" data-action="assignmentUrl" bindtap="openSource">核对原应付归属 ›</button>
-              <button wx:else class="owner-link" data-key="unassigned" bindtap="group">查看同月明细 ›</button>
+              <button wx:else class="owner-link" data-key="unassigned" bindtap="group">查看{{ownerRangeMode?'期间':'同月'}}明细 ›</button>
             </view>
           </view>
           <view wx:elif="{{pendingError}}" class="owner-error">待补归属预览加载失败<button class="owner-link" bindtap="loadPending">重试</button></view>
@@ -156,8 +157,8 @@
             <text wx:if="{{item.revisionVersion&&revisions&&!revisions.length&&!revisionLoading}}" class="owner-muted">当前无可读取的修订历史</text>
           </view>
         </view>
-        <text wx:if="{{rowsLoading}}" class="owner-muted">正在读取同月明细…</text>
-        <view wx:elif="{{rowsReady&&!rows.length&&!rowError}}" class="owner-empty">{{groupKey==='UNDATED'?'当前无日期待补记录':'所选月无有效记录'}}</view>
+        <text wx:if="{{rowsLoading}}" class="owner-muted">正在读取{{ownerRangeMode?'期间':'同月'}}明细…</text>
+        <view wx:elif="{{rowsReady&&!rows.length&&!rowError}}" class="owner-empty">{{groupKey==='UNDATED'?'当前无日期待补记录':(ownerRangeMode?'所选期间无有效记录':'所选月无有效记录')}}</view>
         <button wx:if="{{more&&!rowsLoading&&!rowError}}" class="owner-outline cash-more" bindtap="more">加载更多</button>
       </view>
     </block>
