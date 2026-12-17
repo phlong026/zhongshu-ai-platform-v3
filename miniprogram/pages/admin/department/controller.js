@@ -22,7 +22,7 @@ module.exports={
   onHide(){this.__resumeMember=!!this.data.selected;this.version=(this.version||0)+1;this.__flight=null;this.setData({focusBusy:false,memberBusy:false});},onUnload(){this.onHide();},
   clearView(error){this.__views={};this.__readyArea='';this.__memberReady='';this.__resumeMember=false;this.__flight=null;this.version=(this.version||0)+1;this.memberRequest=(this.memberRequest||0)+1;this.setData({...emptyView(),busy:false,refreshing:false,error});},
   currentView(version,scope){if(version!==this.version)return false;if(scope===scopeOf(this)&&http.token())return true;this.clearView('身份已变化，请重新加载');return false;},
-  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','lastSuccess','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];this.__views[this.data.area]=saved;},
+  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','lastSuccess','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];if(this.data.area==='business')saved.large=Dashboard.metrics(null,this.data.period).large;this.__views[this.data.area]=saved;},
   switchWorkspaceTab(tab){
     const area=tab.key==='owner-business'?'business':tab.key==='owner-engineering'?'engineering':'';
     const post=auth.currentApiPost();
@@ -45,7 +45,7 @@ module.exports={
     const flight={scope,area,promise:null};this.__flight=flight;
     flight.promise=(async()=>{try{
       const [home,members,first,canCreate]=await Promise.all([
-        Home.load('owner',period),http.get('/franchise/home/team',{area,period}),Home.teamFocus(area,period),
+        Home.load('owner',period,area),http.get('/franchise/home/team',{area,period}),Home.teamFocus(area,period),
         area==='engineering'&&Filing.available()
       ]);
       if(!current())return;
@@ -53,7 +53,7 @@ module.exports={
       while(focus.more&&page<lastFocusPage){focus=await Home.teamFocus(area,period,++page);if(!current())return;rows=rows.concat(focus.rows);}
       rows=await Dashboard.focusStatus(area,rows,period,Home.details);
       if(!current())return;
-      if(!home?.metrics || (home.period && home.period!==period))throw Error('业务概况月份不匹配');
+      if(!home?.metrics || home.department!=null&&home.department!==area || home.period!=null&&home.period!==period)throw Error('部门或月份与所选范围不匹配');
       const board=Dashboard.metrics(home, period), engineering=area==='engineering';
       this.focusPage=page;this.__readyArea=area;
       const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
@@ -62,7 +62,7 @@ module.exports={
       if(this.data.selected&&!selected)this.closeMember();
       else if(selected){this.setData({selected});if(this.__resumeMember&&!this.data.memberBusy)this.memberRows(false);}
       this.__resumeMember=false;
-    }catch(e){if(current()){const error=e.msg||e.message||'业务数据暂时无法读取';if(denied(e))this.clearView(error);else{this.setData({busy:false,refreshing:false,error});if(this.__resumeMember&&this.data.selected&&!this.data.memberBusy)this.memberRows(false);this.__resumeMember=false;}}}
+    }catch(e){if(current()){const error=e.msg||e.message||'业务数据暂时无法读取';if(denied(e))this.clearView(error);else{this.setData({busy:false,refreshing:false,error,...(area==='business'?{large:Dashboard.metrics(null,period).large}:{})});if(this.__resumeMember&&this.data.selected&&!this.data.memberBusy)this.memberRows(false);this.__resumeMember=false;}}}
     finally{if(this.__flight===flight)this.__flight=null;}})();
     return flight.promise;
   },
@@ -84,6 +84,13 @@ module.exports={
   },
   month(e){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(e.detail.value)||e.detail.value===this.data.period)return;const period=Dashboard.period(apiScope(),e.detail.value);this.setData({period,periodText:Dashboard.monthLabel(period)});return this.reload();},
   metric(e){if(this.__scope!==scopeOf(this)||!http.token())return;nav.open(Home.detailUrl('owner',e.currentTarget.dataset.key,this.data.period));},
+  openDepartmentBrief(){
+    const {area,period}=this.data,post=auth.currentApiPost();
+    if(this.__scope!==scopeOf(this)||!http.token()||!['business','engineering'].includes(area)||
+       post?.orgType!=='store'||!['boss','owner'].includes(post.roleCode)||
+       !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)||period>Home.currentPeriod())return;
+    nav.open('/pages/admin/brief/index?period='+encodeURIComponent(period));
+  },
   openChannels(){if(this.data.area==='business'&&this.__scope===scopeOf(this)&&http.token())nav.open('/pages/admin/department/channel?period='+encodeURIComponent(this.data.period));},
   openContractFiling(){if(this.data.area==='engineering'&&this.data.canCreate&&this.__scope===scopeOf(this)&&http.token())nav.open(Filing.url);},
   toggleTeam(){this.setData({teamOpen:true,selected:null});},

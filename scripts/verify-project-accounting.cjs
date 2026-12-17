@@ -373,3 +373,282 @@ test('经营简报和历史快照：只展示已核待收，待核不进账龄�
   assert.match(liveText, /截至 2026-11-15/);
   assert.doesNotMatch(liveText, /截至所选月末|期末待收余额/);
 });
+
+// V3-C07：历史版本只能回放原快照，不借用最新金额。
+function briefHarness(){
+  const fs=require('node:fs'),vm=require('node:vm');
+  const period='2026-11', report=net=>({trend:[{period,netCents:net}],totals:{payableOutstandingCents:net,verifiedReceivableCents:net}});
+  const state={scope:'org-1',writes:0,version:1};
+  state.rows=[{id:'90071992547409971',version:1,asOf:'2026-11-30',report:JSON.stringify(report(12300))},
+    {id:'90071992547409972',version:2,asOf:'2026-11-30',supersedes:'90071992547409971',report:JSON.stringify(report(45600))}];
+  state.api={analytics:async()=>report(79900),snapshots:async()=>({period,snapshots:state.rows}),snapshot:async()=>{state.writes++}};
+  const deps={'../../../utils/platform-performance':{api:{operating:state.api},online:()=>true,apiPost:()=>({postId:'7',roleCode:'boss',orgType:'store'}),currentPeriod:()=>'2026-12'},
+    './model':require('../miniprogram/pages/admin/brief/model'),'../../../api/http':{sessionGeneration:()=>state.version},'../../../utils/api-scope':()=>state.scope};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'pages/admin/brief/index.js'),'utf8'),{
+    Page(page){state.page={...page,setData(p){Object.assign(this.data,p)}}},
+    wx:{showModal(args){state.modal=args}},require:name=>deps[name]
+  });
+  state.page.onLoad({period});state.select=index=>state.page.openSnapshot({currentTarget:{dataset:{id:state.rows[index].id}}});
+  state.net=()=>state.page.data.brief.metrics.find(m=>m.key==='net').value;
+  return state;
+}
+
+test('经营简报回看历史 v1/v2 与当下重读互不覆盖',async()=>{
+  const h=briefHarness();await h.page.onShow();
+  assert.equal(h.net(),'¥799.00');assert.match(h.page.data.brief.modeText,/实时/);
+  h.select(0);assert.equal(h.net(),'¥123.00');assert.match(h.page.data.brief.modeText,/v1/);
+  h.select(1);assert.equal(h.net(),'¥456.00');assert.match(h.page.data.brief.modeText,/v2/);
+  h.page.archive();assert.equal(h.modal,undefined);
+  h.api.analytics=async()=>({trend:[{period:'2026-11',netCents:81500}],totals:{}});
+  await h.page.showLive();assert.equal(h.net(),'¥815.00');assert.equal(h.writes,0);
+});
+test('错月、损坏快照、过期会话不回退到实时数字，不跨岗归档',async()=>{
+  const h=briefHarness();h.rows[0].report='{}';h.rows[1].asOf='2026-10-31';await h.page.onShow();
+  for(const i of [0,1]){h.select(i);assert.equal(h.page.data.brief.degraded,true);assert.deepEqual(Array.from(h.page.data.brief.metrics),[]);await h.page.showLive()}
+  h.page.archive();assert.ok(h.modal);h.version++;h.modal.success({confirm:true,content:''});assert.equal(h.writes,0);
+  h.select(0);assert.equal(h.page.data.brief,null);
+});
+test('实时简报失败不保留旧金额，仍可单独查看有效的冻结版本',async()=>{
+  const h=briefHarness();await h.page.onShow();h.api.analytics=async()=>{throw Error('断网')};await h.page.retry();
+  assert.equal(h.page.data.brief.degraded,true);h.select(1);assert.equal(h.net(),'¥456.00');
+  h.scope='org-2';h.select(0);assert.equal(h.page.data.brief,null);
+});
+test('错月实时响应不能替代目标月，归档后的回看仍只展示原版本',async()=>{
+  const h=briefHarness();h.api.analytics=async()=>({trend:[{period:'2026-10',netCents:10000}],totals:{}});
+  await h.page.onShow();assert.equal(h.page.data.brief.degraded,true);
+  h.select(1);assert.equal(h.net(),'¥456.00');assert.equal(h.writes,0);
+});
+
+test('简报归档：损坏的构成、趋势、汇总、账龄不能伪装成零，也不能回退实时或另一个版本',async()=>{
+  const period='2026-11';
+  for(const corrupt of [
+    {incomeComposition:[{kind:'manual',cents:'broken'}]},
+    {paidComposition:[{kind:'payment'}]},
+    {paidComposition:[{kind:'payment',cents:false}]},
+    {trend:[{period,incomeCents:' ',paidCents:100,netCents:0}]},
+    {trend:[{period,netCents:'0.5'}]},
+    {trend:[{period,netCents:0},{period,netCents:42}]},
+    {totals:{payableOutstandingCents:[]}},
+    {totals:{net6MonthsCents:'9007199254740993'}},
+    {payableAging:{undated:null}},
+    {verifiedReceivableAging:{notDue:'?'}}
+  ]){
+    const h=briefHarness();
+    h.rows[0].report=JSON.stringify({...JSON.parse(h.rows[0].report),...corrupt});
+    await h.page.onShow();
+    h.select(0);
+    const view=h.page.data.brief;
+    assert.equal(view.degraded,true,JSON.stringify(corrupt));
+    assert.equal(view.metrics.length,0);assert.equal(view.trend.length,0);
+    assert.match(view.degradedText,/待核|核对/);
+    h.select(1);assert.equal(h.net(),'¥456.00');
+    await h.page.showLive();assert.equal(h.net(),'¥799.00');assert.equal(h.writes,0);
+  }
+});
+
+test('简报归档：旧版未留金额显示占位，原始零值和负退回保留',async()=>{
+  const h=briefHarness();
+  h.rows[0].report={trend:[{period:'2026-11',netCents:'0'}],totals:{payableOutstandingCents:0},
+    paidComposition:[{kind:'expense-refund',cents:-1}],receivableAging:{undated:0}};
+  await h.page.onShow();h.select(0);
+  const v=h.page.data.brief;
+  assert.equal(v.degraded,false);assert.equal(h.net(),'¥0.00');
+  assert.equal(v.trend[0].paidText,'—');assert.equal(v.trend[0].incomeText,'—');
+  assert.equal(v.income.totalText,'—');assert.equal(v.paid.totalText,'-¥0.01');
+  assert.equal(v.aging.receivableTotalText,'¥0.00');assert.equal(v.aging.payableTotalText,'—');
+  assert.equal(v.metrics.find(row=>row.key==='payable').value,'¥0.00');
+});
+
+// C07：同月重叠、数值类型和账龄完整性必须同时覆盖实时和历史。
+test('简报 C07：跨月趋势碰巧含目标月时，实时与冻结均不得拼接后一月总额',async()=>{
+  const period='2026-11',valid={period,netCents:12300},later={period:'2026-12',netCents:777700};
+  for (const trend of [[valid,later],[later,valid],[valid,valid],[],[valid,{period:'2026-13'}]]) {
+    const h=briefHarness();
+    const report={trend,totals:{payableOutstandingCents:999900,net6MonthsCents:999900}};
+    h.api.analytics=async()=>report;
+    h.rows[0].report=JSON.stringify(report);
+    const before=JSON.stringify(h.rows);
+    await h.page.onShow();
+    assert.equal(h.page.data.lastSuccess,'');
+    assert.equal(h.page.data.brief.degraded,true);
+    assert.equal(h.page.data.brief.metrics.length,0);
+    h.page.archive();assert.equal(h.modal,undefined);
+    h.select(0);
+    assert.equal(h.page.data.brief.degraded,true);
+    assert.equal(h.page.data.brief.metrics.length,0);
+    h.select(1);assert.equal(h.net(),'¥456.00');
+    await h.page.showLive();assert.equal(h.page.data.brief.degraded,true);
+    assert.equal(JSON.stringify(h.rows),before);assert.equal(h.writes,0);
+  }
+});
+test('简报 C07：旧归档无顶层月份可读，行月份、截止日和版本如提供则须与所选一致',async()=>{
+  const h=briefHarness();
+  const report={trend:[{period:'2026-11',netCents:700},{period:'2026-06',netCents:500}],totals:{}};
+  h.api.analytics=async()=>({...report,asOf:'2026-12-01'});
+  h.rows[0].report=report;
+  await h.page.onShow();assert.equal(h.page.data.brief.degraded,true);
+  h.select(0);assert.equal(h.net(),'¥7.00');
+  for(const changed of [{period:'2026-12'},{version:true},{asOf:['2026-11-30']}]) {
+    const other=briefHarness();Object.assign(other.rows[0],changed);
+    await other.page.onShow();other.select(0);
+    assert.equal(other.page.data.brief.degraded,true);
+    assert.equal(other.writes,0);
+  }
+});
+test('简报 C07：归档本身不可靠，即使实时可读也不能回落到实时或套用下月总额',async()=>{
+  const h=briefHarness();
+  h.rows[0].report={trend:[{period:'2026-11',netCents:100},{period:'2026-12',netCents:999900}],
+    totals:{payableOutstandingCents:999900}};
+  await h.page.onShow();assert.equal(h.net(),'¥799.00');h.select(0);
+  assert.equal(h.page.data.brief.degraded,true);
+  assert.equal(h.page.data.brief.metrics.length,0);
+  assert.match(h.page.data.brief.degradedText,/待核/);
+  assert.equal(h.writes,0);
+});
+test('简报 C07：比率拒绝空白、布尔、数组和溢出，保留原始零、合法小数和负覆盖',async()=>{
+  for(const [rate,coverage,rateText,coverageText] of [
+    [' ',false,'—','—'], [[],[0],'—','—'], [true,'','—','—'],['0x1',{},'—','—'],
+    ['1e307','1e309','—','—'],[0,'0','0.0%','0.00×'],['0.375',-2.5,'37.5%','-2.50×']
+  ]) {
+    const h=briefHarness(),report={trend:[{period:'2026-11',netCents:0}],totals:{collectionRate:rate,coverage}};
+    h.api.analytics=async()=>report;
+    h.rows[0].report=JSON.stringify(report);
+    await h.page.onShow();
+    for (const archived of [false,true]) {
+      if (archived) h.select(0);
+      const value=key=>h.page.data.brief.metrics.find(m=>m.key===key).value;
+      assert.equal(value('collection'),rateText);assert.equal(value('coverage'),coverageText);
+      assert.equal(h.net(),'¥0.00');
+    }
+    assert.equal(h.writes,0);
+  }
+});
+test('简报 C07：仅按同口径余额校验账龄总计，不改已核小计、真零及历史稀疏桶',async()=>{
+  for(const [totals,aging,ar,ap,hasGap] of [
+    [{payableOutstandingCents:17200,receivableCents:9300},
+      {payableAging:{undated:0},receivableAging:{notDue:9300}},'¥93.00','—',true],
+    [{payableOutstandingCents:0,receivableCents:9300},
+      {payableAging:{undated:0},receivableAging:{notDue:300}},'—','¥0.00',true],
+    [{payableOutstandingCents:17200,payableHistoryUnverifiedCount:1,agreementReviewCount:2,hasVerifiedTerms:true,verifiedReceivableCents:500},
+      {payableAging:{undated:200,notDue:17000},verifiedReceivableAging:{undated:500},receivableAging:{undated:700}},'¥5.00','¥172.00',false],
+    [{},{payableAging:{d1_30:0},receivableAging:{undated:0}},'¥0.00','¥0.00',false]
+  ]) {
+    const h=briefHarness(),report={trend:[{period:'2026-11',netCents:0}],totals,...aging};
+    h.api.analytics=async()=>report;h.rows[0].report=report;
+    const before=JSON.stringify(report);
+    await h.page.onShow();
+    for(const archived of [false,true]) {
+      if(archived)h.select(0);
+      const v=h.page.data.brief;
+      assert.equal(v.degraded,false);
+      assert.equal(v.aging.receivableTotalText,ar);assert.equal(v.aging.payableTotalText,ap);
+      assert.equal(/账龄合计/.test(v.aging.note),hasGap);
+      if(totals.agreementReviewCount)assert.match(v.aging.note,/已核小计/);
+      if(totals.payableOutstandingCents===17200)assert.equal(v.metrics.find(m=>m.key==='payable').value,'¥172.00');
+    }
+    assert.equal(JSON.stringify(report),before);assert.equal(h.writes,0);
+  }
+});
+
+test('简报 C07 冻结续看：切后台和重试只按原编号和版本重读，显式返回再取实时',async()=>{
+  const h=briefHarness();let live=0,reads=0;
+  h.api.analytics=async()=>({trend:[{period:'2026-11',netCents:++live*1000}],totals:{}});
+  h.api.snapshots=async()=>{reads++;return {period:'2026-11',snapshots:[...h.rows].reverse()}};
+  await h.page.onShow();assert.equal(h.net(),'¥10.00');
+  h.select(0);assert.equal(h.net(),'¥123.00');
+  h.page.onHide();assert.equal(h.page.data.brief,null);
+  await h.page.onShow();await h.page.retry();
+  assert.equal(h.net(),'¥123.00');assert.equal(h.page.data.brief.mode,'frozen');
+  assert.deepEqual([reads,live,h.writes],[3,1,0]);
+  await h.page.showLive();assert.equal(h.net(),'¥20.00');
+  await h.page.retry();assert.equal(h.net(),'¥30.00');assert.deepEqual([reads,live,h.writes],[5,3,0]);
+});
+test('简报 C07 冻结续看：断网、同编号换版本、同版本换编号、重复编号不借用另一版',async()=>{
+  const h=briefHarness();await h.page.onShow();h.select(0);
+  const source=h.api.snapshots;let live=0;
+  h.api.analytics=async()=>{live++;throw Error('禁止回退')};
+  const other={...h.rows[1],id:h.rows[0].id};
+  for(const rows of [null,[],[other],[{...h.rows[1],version:1}],[h.rows[0],other]]) {
+    h.api.snapshots=async()=>{if(!rows)throw Error('断网');return {period:'2026-11',snapshots:rows}};
+    await h.page.retry();
+    const v=h.page.data.brief;
+    assert.equal(v.mode,'frozen');assert.equal(v.degraded,true);assert.match(v.modeText,/v1/);
+    assert.match(v.degradedText,/重试|待核/);
+    assert.equal(v.metrics.length,0);assert.equal(h.page.data.lastSuccess,'');
+    h.page.archive();assert.equal(h.modal,undefined);
+    h.api.snapshots=source;await h.page.retry();assert.equal(h.net(),'¥123.00');
+  }
+  assert.equal(live,0);assert.equal(h.writes,0);
+});
+test('简报 C07 冻结续看：同档迟到回复不覆盖新选择，原身份权限变化即清屏',async()=>{
+  const h=briefHarness();await h.page.onShow();h.select(0);
+  const source=h.api.snapshots;let resolve;
+  h.api.snapshots=()=>new Promise(r=>{resolve=r});
+  const old=h.page.retry();h.page.onHide();h.api.snapshots=source;
+  await h.page.onShow();h.select(1);assert.equal(h.net(),'¥456.00');
+  resolve({period:'2026-11',snapshots:[h.rows[0]]});await old;
+  assert.equal(h.net(),'¥456.00');
+  h.api.snapshots=async()=>{throw {statusCode:403}};
+  await h.page.retry();assert.equal(h.page.data.brief,null);assert.match(h.page.data.error,/身份/);
+  assert.equal(h.writes,0);
+});
+test('简报 C07 冻结续看：换公司即使有相同编号也不沿用上一主体，不在迟到时还原',async()=>{
+  for(const during of [false,true]){
+    const h=briefHarness();await h.page.onShow();h.select(0);
+    let live=0,reads=0,resolve;
+    h.api.analytics=async()=>{live++;throw Error('不能用实时替换原档')};
+    h.api.snapshots=()=>{reads++;return new Promise(r=>{resolve=r})};
+    if(during){
+      const pending=h.page.retry();h.scope='org-2';
+      resolve({period:'2026-11',snapshots:h.rows});await pending;
+    } else {
+      h.page.onHide();h.scope='org-2';
+      const pending=h.page.onShow();
+      if(resolve)resolve({period:'2026-11',snapshots:h.rows});
+      await pending;
+    }
+    assert.equal(h.page.data.brief,null);assert.match(h.page.data.error,/身份/);
+    assert.deepEqual([reads,live,h.writes],[during?1:0,0,0]);
+  }
+});
+
+test('简报 C07 冻结续看：原归档写入失联，查看历史再返回不丢同月重试键',async()=>{
+  const h=briefHarness();const keys=[];
+  h.api.snapshot=async (period,note,key)=>{keys.push(key);throw Error('回执未到')};
+  await h.page.onShow();
+  const submit=async()=>{h.page.archive();h.modal.success({confirm:true,content:'查看总计'});await new Promise(resolve=>setImmediate(resolve))};
+  await submit();assert.equal(keys.length,1);assert.ok(keys[0]);
+  h.select(0);await h.page.retry();await h.page.showLive();
+  assert.equal(h.page._snapshotKey,keys[0]);
+  await submit();assert.deepEqual(keys,[keys[0],keys[0]]);
+});
+test('C07 未来月既不读取财务接口，也不能归档或跳到实时账本',async()=>{
+  const h=briefHarness(),reads=[];
+  h.api.analytics=async p=>{reads.push(['analytics',p]);return {trend:[{period:p,netCents:99900}],totals:{}}};
+  h.api.snapshots=async p=>{reads.push(['snapshots',p]);return {period:p,snapshots:[]}};
+  h.page.onLoad({period:'2027-01'});
+  await h.page.onShow();
+  assert.deepEqual(reads,[]);
+  assert.equal(h.page.data.period,'2027-01');assert.equal(h.page.data.brief,null);
+  assert.match(h.page.data.error,/尚未开始/);
+  h.page.archive();h.page.cashLedger();assert.equal(h.modal,undefined);
+  await h.page.month({detail:{value:'2026-12'}});
+  assert.equal(h.page.data.period,'2026-12');assert.equal(h.net(),'¥999.00');
+  await h.page.month({detail:{value:'2027-02'}});
+  assert.equal(h.page.data.brief,null);assert.deepEqual(reads,[['analytics','2026-12'],['snapshots','2026-12']]);
+});
+test('C07 待核计数损坏既不能伪装为零，也不能借用整店余额',async()=>{
+  const period='2026-11';
+  for (const count of ['',false,[],[2],null,'坏值',-1,1.1,'9007199254740993']) {
+    const h=briefHarness(),payload={trend:[{period,netCents:300}],totals:{agreementReviewCount:count,hasVerifiedTerms:false,receivableCents:0}};
+    h.api.analytics=async()=>payload;h.rows[0].report=JSON.stringify(payload);
+    await h.page.onShow();assert.equal(h.page.data.brief.degraded,true,JSON.stringify(count));
+    assert.equal(h.page.data.lastSuccess,'');
+    h.select(0);assert.equal(h.page.data.brief.degraded,true,JSON.stringify(count));
+    assert.equal(h.page.data.brief.metrics.length,0);
+  }
+  const h=briefHarness(),payload={trend:[{period,netCents:300}],totals:{agreementReviewCount:2,hasVerifiedTerms:true,verifiedReceivableCents:0}};
+  h.rows[0].report=JSON.stringify(payload);await h.page.onShow();h.select(0);
+  const partial=h.page.data.brief.metrics.find(row=>row.key==='receivable');
+  assert.equal(partial.value,'¥0.00');assert.match(partial.sub,/已核小计.*待核 2 期/);
+});

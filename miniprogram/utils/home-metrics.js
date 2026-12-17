@@ -122,5 +122,5 @@ async function overduePage(period,page,alive,preview=false){
   note:'仅统计约定到期日早于今天的施工合同未收款。'};
 }
 module.exports={overduePage,labels,groups,money,metric,view,currentPeriod,detailUrl,teamFocus,agreementMetric,confirmsReceivableView,
- load:(role,period)=>(role==='business'?http.get:read)('/franchise/home',{role,period}),
+ load:(role,period,department)=>(role==='business'?http.get:read)('/franchise/home',{role,period,...(role==='owner'&&department?{department}:{})}),
  details:(role,period,key,page)=>(agreementMetric(key)?read:http.get)('/franchise/home/metrics/'+encodeURIComponent(key),{role,period,page})};
