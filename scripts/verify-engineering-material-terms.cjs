@@ -11,7 +11,13 @@ function harness(hooks={}){
  global.wx={getStorageSync:k=>storage[k]||'',setStorageSync:(k,v)=>{storage[k]=v;},removeStorageSync:k=>{delete storage[k];},getSystemInfoSync:()=>({})};
  const http=real('../api/http');http.saveSession({token:'TEST-ONLY-session',postId:'original-finance',tenantId:'1'});
  // Stub models the existing uploadVoucher contract: same session/file reuses completed asset.
- const api={materials:{arrival:async(id,body,key)=>{calls.push({arrival:true,id,body,key});return{id};},terms:async(id,body,key)=>{calls.push({id,body,key});if(hooks.terms)await hooks.terms({id,body,key,http});return{id};}},uploadVoucher:async(p,type)=>{calls.push({upload:p,type});if(hooks.upload)await hooks.upload(http);return'9007199254740999';}};
+ const api={materials:{adjust:async(id,quantity,reason,key)=>{
+  calls.push({id,quantity,reason,key});
+  if(hooks.adjust)await hooks.adjust({id,quantity,reason,key,http});
+  return {projectId:'91',plans:[{materialPlanId:'92',lines:[{materialId:id,quantity}]}]};
+ },termsReceipt:async(id,body,key)=>{
+  calls.push({lookup:true,id,body,key});return hooks.lookup?hooks.lookup({id,body,key,http}):{recorded:true,supplyId:id};
+ },arrival:async(id,body,key)=>{calls.push({arrival:true,id,body,key});return{id};},terms:async(id,body,key)=>{calls.push({id,body,key});if(hooks.terms)await hooks.terms({id,body,key,http});return{id};}},uploadVoucher:async(p,type)=>{calls.push({upload:p,type});if(hooks.upload)await hooks.upload(http);return'9007199254740999';}};
  vm.runInNewContext(fs.readFileSync(filename,'utf8'),{module,require:n=>n==='../api/franchise/engineering'?api:real(n),wx:{getStorageSync:()=>'',getSystemInfoSync:()=>({})}});
  return{P:module.exports,calls,http,storage};
 }
@@ -186,4 +192,162 @@ test('单项供货的金额、状态与数量不混入同一计划的其他行�
  assert.equal(priced.remainingText,'¥ 202');assert.equal(priced.lines.length,1);assert.equal(priced.singleLine,true);
  const pending=view('1',{materialId:'1'});assert.equal(pending.unpriced,1);assert.equal(pending.hasPayables,false);
  assert.equal(pending.totalText,'—');assert.equal(view('2',{materialId:'1',totalCents:15300}).totalText,'—');
+});
+
+test('B04 采购半填先报具体行，预填供应方或预计日未编辑时不强迫整批定价',async()=>{
+ const {P,calls}=harness();
+ const ok={id:'93',supplyId:'94',supplier:'实际供应方',unitPrice:'2'};
+ for(const input of [{supplier:'未填单价'},{freight:'7'},{expectedArrivalDate:'2026-12-17'}]){
+  await assert.rejects(P.perform('material-terms','91',{lines:[ok,{id:'95',supplyId:'96',...input}],file:{path:'/real.pdf'}},null,'key'),
+   e=>/第2行/.test(e.msg||e.message));
+ }
+ assert.equal(calls.length,0);
+ const b=bundle(),rows=b.materials.plans[0].lines;
+ rows.push({...rows[0],materialId:'95',supplyId:'96',supplier:'原供应方',expectedArrivalDate:'2026-12-18'});
+ const form=P.recordView(b,{view:'material',planId:'92',financeRole:true}).form;
+ Object.assign(form.lines[0],ok);form.file={path:'/real.pdf'};
+ await P.perform('material-terms','91',form,null,'one');
+ assert.deepEqual(calls.filter(x=>x.id).map(x=>x.id),['94']);
+});
+test('B04 两行调整，A已办、B被退回：修正B仅补B；回执丢失只允许用原键补查',async()=>{
+ const {P,calls}=harness({adjust:({quantity})=>{
+  if(quantity===13)throw{code:1115000004,msg:'原单限制'};
+  if(quantity===12&&calls.filter(r=>r.quantity===12).length===1)throw Error('network');
+ }});
+ const form={planId:'92',adjustReason:'现场复核',lines:[{id:'93',adjust:'11'},{id:'95',adjust:'13'}]};
+ const journal=new Map();
+ const run=key=>P.perform('material-adjust','91',form,null,key,null,journal);
+ await assert.rejects(run('first'));
+ assert.equal(journal.get('93')?.receipt?.projectId,'91');
+ form.lines[1].adjust='12';await assert.rejects(run('second'));
+ form.lines[1].adjust='14';await assert.rejects(run('third'),e=>/原|回执/.test(e.msg||e.message));
+ form.lines[1].adjust='12';await run('fourth');
+ assert.deepEqual(calls.map(row=>[row.id,row.quantity]),[['93',11],['95',13],['95',12],['95',12]]);
+ assert.equal(calls[2].key,calls[3].key);assert.notEqual(calls[1].key,calls[2].key);
+});
+test('B04 数量整批校验、换岗终止旧批次',async()=>{
+ const {P,calls}=harness({adjust:({http})=>http.saveSession({postId:'other'})});
+ const form={adjustReason:'用量复核',lines:[{id:'93',adjust:'3'},{id:'95',adjust:'1.6666'}]};
+ await assert.rejects(P.perform('material-adjust','91',form,null,'bad'),e=>/第2行/.test(e.msg||e.message));
+ assert.equal(calls.length,0);form.lines[1].adjust='2';
+ await assert.rejects(P.perform('material-adjust','91',form,null,'good'),e=>/身份已切换/.test(e.msg||e.message));
+ assert.equal(calls.length,1);
+});
+
+test('B05 核价使用编辑时的数量和版本，刷新遇到数量变化只保留草稿不自动改价',async()=>{
+ const {P,calls}=harness(),b=bundle(),line=b.materials.plans[0].lines[0],ctx={view:'material',planId:'92',financeRole:true};
+ line.termsVersion='v10';
+ const form=P.recordView(b,ctx).form;
+ Object.assign(form.lines[0],{supplier:'供应方',unitPrice:'2'});form.file={path:'/real.pdf'};
+ await P.perform('material-terms','91',form,null,'t1');
+ assert.equal(calls[1].body.expectedQuantity,10);assert.equal(calls[1].body.termsVersion,'v10');
+ Object.assign(line,{quantity:12,termsVersion:'v12'});
+ const fresh=P.recordView(b,{...ctx,initialized:true,form}).form;
+ assert.equal(fresh.lines[0].unitPrice,'2');
+ await assert.rejects(P.perform('material-terms','91',fresh,null,'t2'),e=>/复核/.test(e.msg||e.message));
+ assert.equal(calls.length,2);
+});
+
+test('B06 已为原批保留的到货不能再次按新批登记，补发和换货都可回到原单处理',()=>{
+ const {P}=harness(),data=bundle(),ctx={view:'material',planId:'92',writeRole:true,userId:'71'};
+ data.detail.managerUserId='71';
+ const line=data.materials.plans[0].lines[0];
+ Object.assign(line,{availableQuantity:7,consumedQuantity:0,remaining:3,ordinaryArrivalLimit:0,movements:[],
+   pendingReships:[{id:'001',expectedQuantity:3,parentReceiptId:'99'}]});
+ for(const qualityPending of [false,true]){
+   if(qualityPending)Object.assign(line,{remaining:10,qualityPending,pendingReships:[],receipts:[{id:'98',quality:'REJECTED',qualified:false,actualQuantity:10}]});
+   const view=P.recordView(data,ctx);MaterialFlow.apply(view,data);
+   assert.ok(view.plan.lines[0].flowUrl);assert.equal(view.actions.some(a=>a.action==='arrival'),false);
+ }
+ Object.assign(line,{remaining:10,ordinaryArrivalLimit:3});
+ assert.equal(Number(P.recordView(data,ctx).form.supplyOptions[0].remaining),3);
+});
+
+test('B04/05 采购已记账但回包丢失，刷新后只查原键和凭据，下一次主动核价使用独立版本',async()=>{
+ let writes=0;
+ const {P,calls}=harness({terms:()=>{if(++writes===1)throw Error('响应丢失');}});
+ const b=bundle(),line=b.materials.plans[0].lines[0],ctx={view:'material',planId:'92',financeRole:true};
+ line.termsVersion='v10';
+ const form=P.recordView(b,ctx).form,journal=new Map();
+ Object.assign(form.lines[0],{supplier:'供货方',unitPrice:'2'});form.file={path:'/original.pdf'};
+ await assert.rejects(P.perform('material-terms','91',form,null,'first',null,journal));
+ Object.assign(line,{quantity:12,termsVersion:'v12'});
+ const fresh=P.recordView(b,{...ctx,initialized:true,form}).form;
+ fresh.file={path:'/new.pdf'};fresh.lines[0].unitPrice='3';
+ assert.equal(calls.length,2);
+ const seen=await P.perform('material-terms','91',fresh,null,'updated',null,journal);
+ assert.equal(seen.verifiedReceipt,true);
+ assert.equal(calls.length,3);
+ assert.equal(calls[2].lookup,true);assert.equal(calls[2].key,calls[1].key);
+ assert.deepEqual(calls[2].body,calls[1].body);
+ assert.equal(calls[2].body.termsVersion,'v10');
+ assert.equal(calls[2].body.expectedQuantity,10);
+ assert.equal(calls[2].body.unitPrice,2);
+ assert.equal(journal.get('94').saved,true);
+ fresh.lines[0].reviewQuantity=false;
+ await P.perform('material-terms','91',fresh,null,'new-operation',null,new Map());
+ assert.equal(writes,2);assert.notEqual(calls[4].key,calls[2].key);
+ assert.equal(calls[4].body.termsVersion,'v12');assert.equal(calls[4].body.unitPrice,3);
+});
+
+test('B04/05 原键未命中或核对掉线均不自动补写应付',async()=>{
+ let lookups=0;
+ const {P,calls}=harness({terms:()=>{throw Error('网络中断');},lookup:({id})=>{
+   if(++lookups===1)throw Error('核对掉线');
+   return {recorded:false,supplyId:id};
+ }});
+ const form={planId:'92',file:{path:'/asset.pdf'},lines:[{id:'93',supplyId:'94',quantity:10,termsVersion:'v10',supplier:'甲',unitPrice:'5'}]};
+ const journal=new Map(),run=()=>P.perform('material-terms','91',form,null,'same',null,journal);
+ await assert.rejects(run);await assert.rejects(run);
+ assert.equal(journal.get('94').unknown,true);
+ await assert.rejects(run,e=>/未查到/.test(e.msg));
+ assert.equal(journal.get('94').unknown,false);
+ assert.equal(calls.filter(x=>x.id&&!x.lookup).length,1);
+ assert.equal(calls.filter(x=>x.upload).length,1);
+});
+
+test('B04/05 真页面隐藏后丢回执，回来时已付款也可只读核对，不切给其他岗位',async()=>{
+ let lose,loading,writes=0;
+ const {P,calls,http}=harness({terms:()=>{writes++;return new Promise((_ok,reject)=>{lose=reject;});}});
+ const b=bundle(),line=b.materials.plans[0].lines[0];
+ Object.assign(b.detail,{companyId:'1',status:'IN_PROGRESS',closure:{}});
+ Object.assign(line,{termsVersion:'v10'});
+ const filename=path.resolve(__dirname,'../miniprogram/pages/build/record/index.js'),real=createRequire(filename);
+ let page;
+ const post=()=>({orgType:'store',roleCode:'finance',userId:'101',orgId:'1',postId:http.currentPostId()});
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),{
+  Page:s=>{page=s;},getApp:()=>({globalData:{}}),wx:{...global.wx,showToast(){},pageScrollTo(){}},
+  require:n=>n.endsWith('/platform-engineering')?{...P,loadProject:async()=>b}
+   :n.endsWith('/api/auth')?{currentApiPost:post}
+   :n==='../payment-plan'?{read:async()=>undefined,apply(){}}
+   :real(n)
+ });
+ page.setData=function(patch,cb){for(const [k,v] of Object.entries(patch)){
+  let obj=this.data;const parts=k.replace(/\[(\d+)\]/g,'.$1').split('.');const leaf=parts.pop();
+  for(const name of parts)obj=obj[name];
+  obj[leaf]=v;
+ }if(cb)cb();};
+ page.refresh=function(){loading=this.refreshOnline();};
+ page.id='91'; page.entry={planId:'92'};page.planId='92';page.data.view='material';
+ page.onShow();await loading;
+ assert.equal(page.data.canTerms,true,page.data.error);
+ const form=page.data.form;
+ Object.assign(form.lines[0],{supplier:'供货方',unitPrice:'2'});form.file={path:'/original.pdf'};
+ const saving=page.performOnline('material-terms',form,null,{projectId:'91',objectId:page.data.writeObject});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(writes,1,page.data.error);
+ page.onHide();lose(Error('响应丢失'));await saving;
+ Object.assign(line,{termsVersion:'v12',termsLocked:true,paidCents:2000,totalCents:2000});
+ page.onShow();await loading;
+ assert.equal(page.data.canTerms,false,page.data.error);
+ assert.equal(page.data.form.termsPending,true,'已锁价也要保留只读核对入口');
+ await page.verifyTermsReceipt();
+ assert.equal(page.data.form.termsPending,false);
+ assert.equal(page.data.form.lines[0].termsResult,'已保存，不重复提交');
+ assert.equal(calls.at(-1).lookup,true);assert.equal(calls.at(-1).key,calls[1].key);
+ assert.equal(calls.at(-1).body.termsVersion,'v10');assert.equal(writes,1);
+ http.saveSession({token:'TEST-ONLY-new',postId:'other-finance',tenantId:'1'});
+ page.onShow();await loading;
+ assert.notEqual(page.data.form.lines[0].termsResult,'已保存，不重复提交');
+ assert.equal(!!page.data.form.termsPending,false);
 });

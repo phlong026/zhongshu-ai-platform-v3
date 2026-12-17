@@ -98,6 +98,8 @@ const materials = {
   adjust: (materialId, quantity, reason, key) =>
     http.put('/franchise/engineering/materials/' + materialId, { quantity, reason }, idem(key, 'madj')),
   /** 采购金额（terms 码；经 PayablePort 生成 finance 应付；已付款后拒改 004） */
+  termsReceipt: (supplyId, data, key) =>
+    http.post('/franchise/engineering/supplies/' + supplyId + '/terms/receipt', data, idem(key, 'terms')),
   terms: (supplyId, data, key) =>
     http.post('/franchise/engineering/supplies/' + supplyId + '/terms', data, idem(key, 'terms')),
   /** 到货（三形态：新收货/补发到货 parentReceiptId/质检处置 qualityResolution；流水唯一 005） */

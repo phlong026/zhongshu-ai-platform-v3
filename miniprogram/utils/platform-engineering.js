@@ -184,13 +184,14 @@ function plansView(summary, projectId = summary?.projectId ?? summary?.project_i
     lines: (planRow.lines || []).map(l => ({
       id: String(l.materialId), projectId: l.projectId ?? l.project_id, name: l.name, spec: l.spec || '', unit: l.unit,
       remainingQty: l.remaining,
+      ordinaryArrivalLimit:l.ordinaryArrivalLimit ?? l.remaining,
       quantity: l.quantity, received: l.received, remaining: l.remaining,
       totalCents:Number(l.totalCents ?? (l===fallback ? planRow.totalCents : null) ?? 0),
       paidCents:Number(l.paidCents ?? (l===fallback ? planRow.paidCents : null) ?? 0),
       remainingAmountCents:l.remainingCents ?? (l===fallback ? planRow.remainingCents : undefined),
       requiredDate: dateOf(l.requiredDate), cancelled: !!l.cancelled,
       supplyId: l.supplyId ? String(l.supplyId) : '',
-      materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
+      termsVersion:l.termsVersion || '', materialState: l.materialState, termsMissing: l.termsMissing, termsLocked: l.termsLocked,
       termsReviewPending: l.termsReviewPending === true,
       materialReviewPending: typeof l.materialReviewPending==='boolean' ? l.materialReviewPending : null,
       returnReviewPending: (l.movements || []).some(m=>m.kind==='RETURN' && m.settlementStatus==='PENDING_SETTLE'
@@ -372,7 +373,7 @@ module.exports = {
   api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
   uploadVoucher, loadProject, loadFollowups, followupRows, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
-  idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival
+  idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival, lookupTermsReceipt
 };
 
 // ===================== 在线编排（record/projects/home 页 API 态；wx 依赖仅限上传 helper） =====================
@@ -495,7 +496,7 @@ function idemFingerprint(action, form) {
   if (action === 'archive') return '{}';
   const FP_LINES = {
     'material-adjust': l => ({ id: l.id, adjust: l.adjust }),
-    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight, expectedArrivalDate: l.expectedArrivalDate })
+    'material-terms': l => ({ id: l.id, supplyId: l.supplyId, termsVersion:l.termsVersion, quantity:l.quantity, supplier: l.supplier, unitPrice: l.unitPrice, freight: l.freight, expectedArrivalDate: l.expectedArrivalDate })
   };
   const FP_NODES = n => ({ nodeIndex: n.nodeIndex ?? n.index, name: n.name, startDate: n.start, endDate: n.end });
   return JSON.stringify(form || {}, (k, v) => {
@@ -541,11 +542,59 @@ function materialPlanPayload(form, node) {
   };
 }
 
+function materialIdentity() {
+  const current = http.sessionGuard(), post = http.currentPostId(), tenant = http.tenantId(), token = http.token();
+  return () => {
+    if (!current() || http.currentPostId() !== post || http.tenantId() !== tenant || http.token() !== token)
+      throw { code: 0, msg: '身份已切换，请切回原岗位核对采购记录后重试' };
+  };
+}
+
+// 只在当前项目、计划、身份和操作的页内批次复用。回执未知不能用新键覆盖原请求。
+// A lost response must never turn into a fresh purchase after onShow refreshes the supply version.
+// The read-only route accepts only the original immutable command and its scoped operation key.
+async function lookupTermsReceipt(journal, alive = materialIdentity()) {
+  const pending = journal && Array.from(journal).find(([,row])=>row.unknown);
+  if (!pending) throw {code:0,msg:'未找到待核回执，请核对原应付'};
+  const [id,row] = pending;
+  alive();
+  const receipt = await api.materials.termsReceipt(id,row.body,row.key);
+  alive();
+  if (String(receipt?.supplyId)!==id || typeof receipt.recorded!=='boolean' || journal.get(id)!==row)
+    throw {code:0,msg:'原单回执待核，请稍后重试'};
+  row.unknown=false;
+  if (!receipt.recorded) throw {code:0,msg:'未查到原回执，请核对数量和原应付，再主动保存'};
+  Object.assign(row,{receipt,saved:true});
+  return {verifiedReceipt:true,supplyId:id};
+}
+
+async function materialRow(journal, id, key, body, send, alive) {
+  alive();
+  const previous = journal?.get(id);
+  if (previous?.saved) return previous.receipt;
+  const fp = JSON.stringify(body);
+  if (previous?.unknown && previous.fp !== fp)
+    throw {code:0,msg:'上次回执未确认，请恢复原行内容重试或核对原单'};
+  const row = {key:previous?.fp === fp ? previous.key : key, fp, body:Object.freeze({...body}), unknown:true};
+  journal?.set(id,row);
+  try {
+    const receipt = await send(row.key);
+    if (receipt == null || receipt === false) throw Error('原单回执缺失，请重试核对');
+    Object.assign(row,{receipt,saved:true,unknown:false});
+    alive();
+    return receipt;
+  } catch (err) {
+    const code = Number(err?.code);
+    if (code > 0 && (code < 500 || code >= 600)) row.unknown = false;
+    throw err;
+  }
+}
+
 /**
  * 工程记录操作映射。
  * key 为调用方一次性 Idempotency-Key（重试同一动作复用）；返回 Promise；错误抛 {code,msg} 由页面 errorText 展示。
  */
-async function perform(action, id, form, node, key, batchExpected) {
+async function perform(action, id, form, node, key, batchExpected, journal) {
   const f = form || {};
   // M07-T02：prepare 三期 Σ 校验（金额填错即时报差额）——批次#36 凭据门禁已摘（真传通道开放）
   if (action === 'prepare') { const sumErr = threeStageSumError(f); if (sumErr) throw sumErr; }
@@ -636,14 +685,20 @@ async function perform(action, id, form, node, key, batchExpected) {
     case 'material-plan':
       return api.materials.submit(id, materialPlanPayload(f, node), key);
     case 'material-terms': {
-      const sessionAlive = http.sessionGuard(), postId = String(http.currentPostId());
-      const credential = http.token(), tenantId = String(http.tenantId());
-      const requireAlive = () => {
-        if (!sessionAlive() || String(http.currentPostId()) !== postId
-          || http.token() !== credential || String(http.tenantId()) !== tenantId)
-          throw { code: 0, msg: '身份已切换，请切回原岗位核对采购记录后重试' };
-      };
-      const rows = (f.lines || []).filter(l => !l.cancelled && !l.locked && !l.termsLocked && String(l.unitPrice == null ? '' : l.unitPrice).trim());
+      const requireAlive = materialIdentity();
+      if (journal && Array.from(journal.values()).some(row=>row.unknown))
+        return lookupTermsReceipt(journal,requireAlive);
+      const rows = (f.lines || []).filter((l,index) => {
+        if (journal?.get(String(l.supplyId))?.saved || l.cancelled || l.locked || l.termsLocked) return false;
+        const typed = String(l.unitPrice ?? '').trim();
+        if (l.reviewQuantity && typed) throw {code:0,msg:'第'+(index+1)+'行数量或采购条款已变化，请复核后再保存'};
+        const supplier = String(l.supplier || '').trim();
+        const edited = supplier !== (l.initialSupplier || '') || String(l.freight ?? '').trim()
+          || (l.expectedArrivalDate || '') !== (l.initialArrivalDate || '');
+        if ((typed || edited) && (!typed || !supplier))
+          throw {code:0,msg:'第'+(index+1)+'行：请补齐'+(!supplier?'供应方':'实际单价')};
+        return !!typed;
+      });
       if (!rows.length) throw { code: 0, msg: '请填写至少一项实际采购金额' };
       if (!f.file || !f.file.path) throw { code: 0, msg: '请选择真实采购凭据' };
       // 在任何写请求前校验整批；部分成功后用同一行幂等键重放，不重复创建应付。
@@ -652,7 +707,8 @@ async function perform(action, id, form, node, key, batchExpected) {
         if (!l.supplyId || !supplier || !/^\d+(\.\d{1,2})?$/.test(String(l.unitPrice).trim()) || !/^\d+(\.\d{1,2})?$/.test(raw))
           throw { code: 0, msg: '请填写实际供应方和有效采购金额（最多两位小数）' };
         return { supplyId: String(l.supplyId), supplier, unitPrice: yuan(l, 'unitPrice', '单价'), freight: Number(raw),
-          promiseDate: l.expectedArrivalDate || null };
+          promiseDate: l.expectedArrivalDate || null,
+          ...(l.termsVersion?{termsVersion:l.termsVersion,expectedQuantity:l.quantity}:{}) };
       });
       requireAlive();
       const assetId = await uploadVoucher(f.file.path, 'FIN_VOUCHER');
@@ -663,9 +719,10 @@ async function perform(action, id, form, node, key, batchExpected) {
         // 页面回包守卫无法阻止后续循环使用新岗位发送；每次 await 两侧都锁定入口身份。
         requireAlive();
         const suffix = '-s' + c.supplyId;
-        results.push(await api.materials.terms(c.supplyId, {
-          supplier: c.supplier, unitPrice: c.unitPrice, freight: c.freight, promiseDate: c.promiseDate, basis
-        }, String(key).slice(-(80 - suffix.length)) + suffix));
+        const body = {supplier:c.supplier,unitPrice:c.unitPrice,freight:c.freight,promiseDate:c.promiseDate,basis,
+          ...(c.termsVersion ? {termsVersion:c.termsVersion,expectedQuantity:c.expectedQuantity} : {})};
+        results.push(await materialRow(journal, c.supplyId, String(key).slice(-(80 - suffix.length))+suffix, body,
+          rowKey=>api.materials.terms(c.supplyId,body,rowKey),requireAlive));
         requireAlive();
       }
       return results;
@@ -677,7 +734,8 @@ async function perform(action, id, form, node, key, batchExpected) {
       if (!/^\d+(\.\d{1,3})?$/.test(raw) || !Number.isFinite(actual) || actual <= 0)
         throw { code: 0, msg: '请填写大于0、最多三位小数的本次实际到货数量' };
       const selected = f.supplyOptions?.find(row => row.id === f.supplyId);
-      if (selected && actual > Number(selected.remaining)) {
+      if (batchExpected != null && batchExpected < actual) throw { code:0,msg:'本批应到数量不能小于实到数量，请核对原批' };
+      if (selected && Math.max(actual, batchExpected ?? actual) > Number(selected.remaining)) {
         throw { code: 0, msg: selected.limitText + '，请核对实际到货数量' };
       }
       if (!String(f.transaction || '').trim() || !f.file?.path)
@@ -693,7 +751,18 @@ async function perform(action, id, form, node, key, batchExpected) {
       // Codex R2 遗留：每行派生独立幂等子键（同键=同命令去重，共用一键多行会被后端去重丢更新；部分成功后整单重试时已成功行同子键幂等返回原结果）
       const rows = (f.lines || []).filter(l => String(l.adjust == null ? '' : l.adjust).trim() !== '');
       if (!rows.length) throw { code: 0, msg: '请填写要调整的需用数量' };
-      for (const l of rows) await api.materials.adjust(l.id, Number(String(l.adjust).trim()), f.adjustReason || f.reason, key + '-m' + l.id);
+      const reason = String(f.adjustReason || f.reason || '').trim(), requireAlive = materialIdentity();
+      if (!reason) throw {code:0,msg:'请填写调整原因'};
+      for (const l of rows) {
+        const raw = String(l.adjust).trim();
+        if (!l.id || l.locked || !/^\d+(?:\.\d{1,3})?$/.test(raw) || Number(raw)>10000000 || Number(raw)<Number(l.received || 0))
+          throw {code:0,msg:'第'+(f.lines.indexOf(l)+1)+'行：请核对需用数量，不能小于已收数量，最多三位小数'};
+      }
+      for (const l of rows) {
+        const suffix = '-m'+l.id, quantity = Number(String(l.adjust).trim());
+        await materialRow(journal, String(l.id), String(key).slice(-(80-suffix.length))+suffix, {quantity,reason},
+          rowKey=>api.materials.adjust(l.id,quantity,reason,rowKey),requireAlive);
+      }
       return { adjusted: rows.length };
     }
     case 'arrival-correct':
@@ -956,19 +1025,27 @@ function recordView(bundle, ctx) {
   } else if (view === 'material' && plan) {
     form.planId = plan.id;
     const previousLines = form.lines || [];
-    form.lines = plan.lines.filter(l=>!l.cancelled).map(l => ({ ...(previousLines.find(old => old.id === l.id) || {}), id: l.id, supplyId: l.supplyId, name: l.name, spec: l.spec || '', unit: l.unit,
-      quantity: l.quantity, received: l.received, remaining: l.remaining, cancelled: !!l.cancelled,
-      locked: l.locked, termsLocked: !l.termsEditable, termsReviewPending: l.termsReviewPending === true, supplier: (previousLines.find(old => old.id === l.id) || {}).supplier || l.supplier || '',
-      expectedArrivalDate: previousLines.find(old => old.id === l.id)?.expectedArrivalDate ?? l.expectedArrivalDate, actual: '', adjust: '' }));
+    form.lines = plan.lines.filter(l=>!l.cancelled).map(l => {
+      const old = previousLines.find(row=>row.id===l.id && row.supplyId===l.supplyId);
+      const editing = old && (old.unitPrice || old.freight || old.supplier!==old.initialSupplier || old.expectedArrivalDate!==old.initialArrivalDate);
+      const changed = !!editing && (old.reviewQuantity || old.termsVersion!==l.termsVersion || Number(old.quantity)!==Number(l.quantity));
+      return {...(old||{}),id:l.id,supplyId:l.supplyId,name:l.name,spec:l.spec||'',unit:l.unit,termsVersion:l.termsVersion,
+        quantity:l.quantity,received:l.received,remaining:l.remaining,cancelled:!!l.cancelled,
+        reviewQuantity:changed,previousQuantity:changed?(old.previousQuantity??old.quantity):null,
+        initialSupplier:String(l.supplier||'').trim(),initialArrivalDate:l.expectedArrivalDate||'',
+        locked:l.locked,termsLocked:!l.termsEditable,termsReviewPending:l.termsReviewPending===true,
+        supplier:editing?old.supplier:l.supplier||'',
+        expectedArrivalDate:editing?old.expectedArrivalDate:l.expectedArrivalDate||'',actual:'',adjust:old?.adjust||''};
+    });
     // 余量可变，草稿只归属于原项目、计划、材料、供货四元组。
     const old = form.supplyOptions?.find(o => o.id === form.supplyId);
     if (!opts.initialized) Object.assign(form, emptyArrival(today));
     const receivable = own && !delivery && plan.arrival !== '已验收齐全' && !plan.cancelled;
-    form.supplyOptions = !receivable ? [] : plan.lines.filter(l => !l.cancelled && l.supplyId && Number(l.remainingQty) > 0
+    form.supplyOptions = !receivable ? [] : plan.lines.filter(l => !l.cancelled && l.supplyId && Number(l.ordinaryArrivalLimit) > 0
       && (!opts.arrivalSupplyId || String(l.supplyId) === String(opts.arrivalSupplyId)))
       .map(l => ({ id:String(l.supplyId), target:JSON.stringify([String(d.id),plan.id,l.id,String(l.supplyId)]),
-        label:l.name + ' · 余 ' + l.remainingQty + (l.unit || ''), remaining:l.remainingQty,
-        limitText:('本次最多可收 ' + l.remainingQty + ' ' + (l.unit || '')).trim() }));
+        label:l.name + ' · 余 ' + l.ordinaryArrivalLimit + (l.unit || ''), remaining:l.ordinaryArrivalLimit,
+        limitText:('本次最多可收 ' + l.ordinaryArrivalLimit + ' ' + (l.unit || '')).trim() }));
     const current = old && form.supplyOptions.find(o => o.target === old.target);
     if (form.supplyId && !current) {
       Object.assign(form, emptyArrival(today), {supplyReview:'原供货项已收齐或变更，请核对后重新选择，原凭据不会转记。'});
