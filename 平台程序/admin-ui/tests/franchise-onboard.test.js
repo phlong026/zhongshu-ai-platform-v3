@@ -118,7 +118,9 @@ test('品牌页多选时保留当前品牌为第一项并提交所有品牌编�
   assert.equal(state.directoryLabel, '旗下加盟商')
   state.openOnboarding()
   assert.equal(state.mode.value, 'franchise')
-  assert.equal(state.onboardSource.value, 'manual')
+  assert.equal(state.onboardSource.value, 'directory')
+  assert.equal(state.directorySearched.value, false)
+  state.onboardSource.value = 'manual'
   state.franchiseForm.brands = [secondary, { ...brand, name: '替换名称' }, secondary]
   state.franchiseForm.customOrgName = '示例·南昌加盟商'
   const payload = state.franchisePreviewPayload()
@@ -310,6 +312,10 @@ test('真实总部SFC路由守卫在pending时阻止离页，完成交付后才�
     ownerPinyin: 'lizhong'
   }
 
+  state.onboardSource.value = 'manual'
+  await state.submitFranchise()
+  assert.equal(state.submitting.value, false)
+  state.directorySearched.value = true
   const submitting = state.submitFranchise()
   await Promise.resolve()
   assert.equal(state.submitting.value, true)
