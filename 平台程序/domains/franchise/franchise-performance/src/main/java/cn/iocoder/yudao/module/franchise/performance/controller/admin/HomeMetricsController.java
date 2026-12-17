@@ -15,8 +15,9 @@ public class HomeMetricsController {
     public HomeMetricsController(CurrentPost current,HomeMetricsService service){this.current=current;this.service=service;}
     @GetMapping
     public CommonResult<?> home(@RequestParam String role,@RequestParam String period,
+            @RequestParam(value="department",required=false) String department,
             @RequestParam(value=ReceivableReadView.PARAMETER,required=false) String readView) {
-        return success(service.home(current.require(),role,period,ReceivableReadView.verified(readView)));
+        return success(service.home(current.require(),role,period,ReceivableReadView.verified(readView),department));
     }
 
     @GetMapping("/metrics/{key}")
