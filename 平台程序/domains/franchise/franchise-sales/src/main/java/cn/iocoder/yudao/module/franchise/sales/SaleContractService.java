@@ -35,6 +35,8 @@ import static cn.iocoder.yudao.module.franchise.sales.dal.SalePaymentStageDO.STA
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_DUPLICATE;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.REFERENCE_INVALID;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_NOT_SIGNED;
+import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_PENDING_DECLARATION;
+import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.DECLARATION_VOIDED_CONTRACT;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_ALREADY_PAID;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_AMOUNT_EXCEED;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_AMOUNT_INVALID;
@@ -471,6 +473,17 @@ public class SaleContractService {
         }
         if (revision == null || !java.util.Objects.equals(revision, contract.getRevision())) { // Long 引用比较越界即恒真（评审基线强制清单 #12）
             throw exception(cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.STATE_VERSION_CONFLICT);
+        }
+        // All sales and engineering declarations take this contract lock before insertion. Read pending
+        // facts without locking their rows: finance may hold one and be waiting on this same contract.
+        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM fr_sale_collection_declaration d
+                    JOIN fr_sale_payment_stage s ON s.company_id=d.company_id AND s.id=d.stage_id
+                    WHERE d.company_id=? AND s.contract_id=? AND d.status='PENDING'
+                )
+                """,Boolean.class,post.orgId(),contractId))) {
+            throw exception(CONTRACT_PENDING_DECLARATION);
         }
         contract.setStatus(STATUS_VOIDED);
         RevisionsUpdate(contract);
@@ -925,6 +938,7 @@ public class SaleContractService {
         return jdbcTemplate.queryForList("""
             SELECT d.id::text,d.stage_id::text,d.amount_cents,d.received_date,d.transaction_no,d.status,d.return_reason,
               d.account_name,d.method,d.voucher_file_id::text,s.contract_id::text,s.stage,c.customer_id::text,customer.name AS customer_name,
+              c.status='VOIDED' AS contract_voided,
               %s AS requires_method_confirmation
             FROM fr_sale_collection_declaration d
             JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
@@ -953,12 +967,17 @@ public class SaleContractService {
             jdbcTemplate.queryForMap("SELECT pg_advisory_xact_lock(?)",
                     FranchiseCommandKeys.lockKey(new FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),token));
             var rows=jdbcTemplate.queryForList("""
-                SELECT d.*, %s AS requires_method_confirmation FROM fr_sale_collection_declaration d
+                SELECT d.*, %s AS requires_method_confirmation,c.status='VOIDED' AS contract_voided
+                FROM fr_sale_collection_declaration d
+                LEFT JOIN fr_sale_payment_stage s ON s.company_id=d.company_id AND s.id=d.stage_id
+                LEFT JOIN fr_sale_contract c ON c.company_id=s.company_id AND c.id=s.contract_id
                 WHERE d.id=? AND d.company_id=? FOR UPDATE OF d
                 """.formatted(ENGINEERING_DECLARATION),id,post.orgId());
             if(rows.isEmpty())throw exception(REFERENCE_INVALID);var d=rows.get(0);
             boolean confirmed = "CONFIRMED".equals(d.get("status"));
             if(!confirmed && !"PENDING".equals(d.get("status")))throw exception(REFERENCE_INVALID);
+            // Preserve a previously confirmed receipt and its replay. Never credit an orphaned pending claim.
+            if (!confirmed && Boolean.TRUE.equals(d.get("contract_voided"))) throw exception(DECLARATION_VOIDED_CONTRACT);
             String account = confirmation != null && confirmation.accountName() != null ? confirmation.accountName().trim() : (String)d.get("account_name");
             String method = confirmation != null && confirmation.method() != null ? confirmation.method().trim() : (String)d.get("method");
             long stageId = ((Number)d.get("stage_id")).longValue();

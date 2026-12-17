@@ -299,6 +299,96 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void pendingDeclarationBlocksContractVoidEvenForAnotherOperatorAndAfterReplacement() {
+        var c = signedDeclarationContract();
+        long stage = stageIdOf(c.getId(),"SIGN_AFTER");
+        long revision = revisionOf(c.getId());
+        var claim = new SaleContractService.CollectCommand(10000,"bank",txn(),java.time.LocalDate.now(),9002L,"对公户");
+        long first = declareAsSales(stage,claim);
+        String key = idem();
+        assertThatThrownBy(()->as(boss,()->contracts.void_(boss,c.getId(),"调整",revision,key)))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("请财务核对原单");
+        assertThat(revisionOf(c.getId())).isEqualTo(revision);
+        assertThat(contracts.stageCollected(finance,stage)).isZero();
+        assertThat(declarationStatus(first)).isEqualTo("PENDING");
+        var other = signedDeclarationContract();
+        assertThat(as(salesA1,()->contracts.void_(salesA1,other.getId(),"调整",revisionOf(other.getId()),idem()))
+                .getStatus()).isEqualTo("VOIDED");
+        contracts.returnDeclaration(finance,first,"请补充",idem());
+        var replacement = as(salesA1,()->contracts.resubmitCollectionDeclaration(salesA1,stage,claim,idem(),first));
+        long next = ((Number)replacement.get("declarationId")).longValue();
+        assertThatThrownBy(()->as(boss,()->contracts.void_(boss,c.getId(),"调整",revision,key)))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("请财务核对原单");
+        assertThat(jdbc.queryForMap("SELECT status,return_reason,voucher_file_id FROM fr_sale_collection_declaration WHERE id=?",first))
+                .containsEntry("status","SUPERSEDED").containsEntry("return_reason","请补充").containsEntry("voucher_file_id",9002L);
+        contracts.returnDeclaration(finance,next,"未到账",idem());
+        assertThat(as(boss,()->contracts.void_(boss,c.getId(),"调整",revision,key)).getStatus()).isEqualTo("VOIDED");
+        assertThat(jdbc.queryForMap("SELECT status,return_reason,voucher_file_id FROM fr_sale_collection_declaration WHERE id=?",next))
+                .containsEntry("status","RETURNED").containsEntry("return_reason","未到账").containsEntry("voucher_file_id",9002L);
+    }
+
+    @Test
+    void legacyVoidedPendingDeclarationStaysTraceableForFinanceWithoutAutoCrediting() {
+        var c = signedDeclarationContract();
+        long stage = stageIdOf(c.getId(),"SIGN_AFTER");
+        long id = declareAsSales(stage,new SaleContractService.CollectCommand(10000,"bank",txn(),java.time.LocalDate.now(),9003L,"原账户"));
+        jdbc.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=?",c.getId());
+        jdbc.update("UPDATE fr_sale_payment_stage SET deleted=true WHERE id=?",stage);
+        assertThat(contracts.collectionDeclarations(finance)).singleElement().satisfies(row->assertThat(row)
+                .containsEntry("contract_voided",true).containsEntry("voucher_file_id","9003")
+                .containsEntry("contract_id",c.getId().toString()).containsEntry("id",Long.toString(id)));
+        var directory = org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+        org.mockito.Mockito.when(directory.roleHasPermission(org.mockito.ArgumentMatchers.eq("finance"),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(true);
+        var todos = new CollectionDeclarationTodoProvider(jdbc,directory);
+        assertThat(todos.list(finance)).singleElement().satisfies(todo->{
+            assertThat(todo.title()).contains("原合同已作废");
+            assertThat(todo.appPath()).endsWith("messageObject="+id);
+        });
+        assertThatThrownBy(()->as(finance,()->contracts.confirmDeclaration(finance,id,idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("原合同已作废");
+        assertThat(declarationStatus(id)).isEqualTo("PENDING");
+        contracts.returnDeclaration(finance,id,"已核对未到账",idem());
+        assertThat(todos.list(finance)).isEmpty();
+        assertThat(jdbc.queryForMap("SELECT status,return_reason,voucher_file_id,receipt_id FROM fr_sale_collection_declaration WHERE id=?",id))
+                .containsEntry("status","RETURNED").containsEntry("return_reason","已核对未到账")
+                .containsEntry("voucher_file_id",9003L).containsEntry("receipt_id",null);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,store.orgId())).isZero();
+    }
+
+    @Test
+    void contractVoidRacingWithFinanceConfirmationDoesNotDeadlockOrReverseTheReceipt() throws Exception {
+        var c = signedDeclarationContract();
+        long stage = stageIdOf(c.getId(),"SIGN_AFTER");
+        long id = declareAsSales(stage,new SaleContractService.CollectCommand(10000,"cash",null,java.time.LocalDate.now(),null,"现金"));
+        long revision = revisionOf(c.getId());
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            // Finance holds the declaration and waits on the contract. Void must not wait back on the declaration.
+            var confirm = new org.springframework.transaction.support.TransactionTemplate(transactions).execute(tx->{
+                jdbc.queryForMap("SELECT id FROM fr_sale_contract WHERE id=? FOR UPDATE",c.getId());
+                Integer blocker = jdbc.queryForObject("SELECT pg_backend_pid()",Integer.class);
+                var result = pool.submit(()->{
+                    TenantContextHolder.setTenantId(store.orgId());
+                    try { return as(finance,()->contracts.confirmDeclaration(finance,id,idem())); }
+                    finally { TenantContextHolder.clear(); }
+                });
+                org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(6)).until(()->Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE ?=ANY(pg_blocking_pids(pid)))",Boolean.class,blocker)));
+                assertThatThrownBy(()->contracts.void_(boss,c.getId(),"调整",revision,idem()))
+                        .isInstanceOf(ServiceException.class).hasMessageContaining("请财务核对原单");
+                tx.setRollbackOnly();
+                return result;
+            });
+            long receipt = ((Number)confirm.get(10,java.util.concurrent.TimeUnit.SECONDS).get("receiptId")).longValue();
+            assertThat(as(boss,()->contracts.void_(boss,c.getId(),"调整",revision,idem())).getStatus()).isEqualTo("VOIDED");
+            assertThat(jdbc.queryForMap("SELECT status,receipt_id FROM fr_sale_collection_declaration WHERE id=?",id))
+                    .containsEntry("status","CONFIRMED").containsEntry("receipt_id",receipt);
+            assertThat(contracts.stageCollected(finance,stage)).isEqualTo(10000L);
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
     void salesDeclarationDoesNotCollectUntilFinanceConfirms(){
         long customerId=newCustomer();
         var c=as(salesA1,()->contracts.create(salesA1,contract(customerId,100000,100000,0,0),idem()));

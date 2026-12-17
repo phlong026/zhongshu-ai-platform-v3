@@ -19,5 +19,7 @@ public interface FranchiseSalesErrorCodes {
     ErrorCode STAGE_BUSINESS_DATE_REQUIRED = new ErrorCode(1_113_000_010, "回款业务发生日期必填（正常归单不静默代填）");
     ErrorCode STAGE_BUSINESS_DATE_FUTURE = new ErrorCode(1_113_000_011, "回款业务发生日期不能晚于今天（未来收付由计划表达）");
     ErrorCode DELIVERY_WRITE_RETIRED = new ErrorCode(1_113_000_012, "旧交付仅供历史查询，请在原工程记录施工交付");
+    ErrorCode CONTRACT_PENDING_DECLARATION = new ErrorCode(1_113_000_013, "合同还有待核收款，请财务核对原单后再作废");
+    ErrorCode DECLARATION_VOIDED_CONTRACT = new ErrorCode(1_113_000_014, "原合同已作废，申报待核对，不能直接确认到账");
 
 }
