@@ -59,19 +59,25 @@ public final class ContractCashSql {
      * aggregate equivalent of the ordered per-refund caps in ATTRIBUTION. Never subtract the
      * unallocated remainder of the original receipt, or use a later receipt/refund.
      */
-    public static final String STAGE_NET_AT_CUTOFF = """
+    private static String stageNetAtCutoff(String stageLinks) {
+        return ("""
         SELECT a.company_id,a.contract_id,a.stage_id,
                sum(LEAST(r.amount_cents,a.amount_cents))::bigint AS gross,
                sum(LEAST(LEAST(r.amount_cents,a.amount_cents),COALESCE(f.refunded,0)))::bigint AS refunded,
                sum(GREATEST(0,LEAST(r.amount_cents,a.amount_cents)-COALESCE(f.refunded,0)))::bigint AS collected
-        FROM cfg d JOIN fr_sale_stage_receipt a ON a.company_id=d.org
+        FROM cfg d JOIN %s a ON a.company_id=d.org
         JOIN fr_fin_receipt r ON r.company_id=a.company_id AND r.id=a.receipt_id
           AND r.status='已登记' AND NOT r.deleted AND r.received_date<=d.today
         LEFT JOIN (
         """ + CLIENT_REFUNDS_AT_CUTOFF + """
         ) f ON f.company_id=a.company_id AND f.receipt_id=a.receipt_id
         GROUP BY a.company_id,a.contract_id,a.stage_id
-        """;
+        """).formatted(stageLinks);
+    }
+
+    public static final String STAGE_NET_AT_CUTOFF = stageNetAtCutoff("fr_sale_stage_receipt");
+    // Opt-in caller supplies a scoped eligible_stage_links CTE; the arithmetic stays identical.
+    public static final String ELIGIBLE_STAGE_NET_AT_CUTOFF = stageNetAtCutoff("eligible_stage_links");
 
     private static final String AGREEMENT_RECEIPT_JOIN = """
               LEFT JOIN fr_fin_receipt r ON r.company_id=x.company_id AND r.id=x.receipt_id AND NOT r.deleted
