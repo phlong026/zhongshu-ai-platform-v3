@@ -225,6 +225,16 @@ public class HomeMetricsService {
         if(!permitted.contains(p.roleCode())) throw exception(PERFORMANCE_FORBIDDEN);
     }
     private Object[] args(PostSnapshot p,String period) {var begin=YearMonth.parse(period).atDay(1);return new Object[]{p.orgId(),begin,begin.plusMonths(1),LocalDate.now(ZoneId.of("Asia/Shanghai"))};}
+    // These are current working states rather than part of the selected engineering period.
+    // Use the original same-scope queries so the existing detail entry and counts match.
+    Map<String,Object> engineeringCurrent(PostSnapshot post,LocalDate today) {
+        authorize(post,"engineering",YearMonth.from(today).toString());
+        var metrics=definitions("engineering",post);
+        String counts=List.of("building","preparing","receiving").stream().map(key ->
+                "(SELECT count(*) FROM ("+metrics.get(key).sql()+") current_rows) "+key)
+                .collect(java.util.stream.Collectors.joining(","));
+        return jdbc.queryForMap(cte(post,false,false)+" SELECT "+counts,post.orgId(),today,today.plusDays(1),today);
+    }
     private String cte(PostSnapshot p,boolean verifiedReceivable,boolean businessPeriod) {
         String customerScope="";
         // New business links go to CRM originals; a lead title without actual lead scope is owner-only.
