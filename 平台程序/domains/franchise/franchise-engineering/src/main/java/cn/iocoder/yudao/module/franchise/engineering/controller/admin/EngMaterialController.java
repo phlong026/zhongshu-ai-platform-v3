@@ -67,13 +67,29 @@ public class EngMaterialController {
     @PreAuthorize("@post.has('" + EngineeringPermissions.TERMS + "')")
     public CommonResult<Map<String, Object>> terms(@PathVariable long supplyId, @RequestBody Map<String, Object> body,
                                                    @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
+        return success(materials.terms(termsActor(),supplyId,termsInput(body),requireIdem(idem)));
+    }
+
+    @PostMapping("/supplies/{supplyId}/terms/receipt")
+    @Operation(summary = "仅核对原采购回执：不修改采购或应付")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.TERMS + "')")
+    public CommonResult<Map<String,Object>> termsReceipt(@PathVariable long supplyId, @RequestBody Map<String,Object> body,
+            @RequestHeader(value="Idempotency-Key",required=false) String idem) {
+        return success(materials.termsReceipt(termsActor(),supplyId,termsInput(body),requireIdem(idem)));
+    }
+
+    private PostSnapshot termsActor() {
         var actor=post();
         if(!"store".equals(actor.orgType()) || !java.util.Set.of("finance","finance-lead","boss").contains(actor.roleCode()))
             throw new cn.iocoder.yudao.framework.common.exception.ServiceException(403,"请由本公司财务或老板核对采购金额");
-        return success(materials.terms(actor, supplyId, new EngMaterialService.TermsCommand(
+        return actor;
+    }
+
+    private static EngMaterialService.TermsCommand termsInput(Map<String,Object> body) {
+        return new EngMaterialService.TermsCommand(
                 str(body.get("supplier")), decimal(body.get("unitPrice")), decimal(body.get("freight")),
-                str(body.get("contact")), localDate(body.get("promiseDate")), str(body.get("basis"))),
-                requireIdem(idem)));
+                str(body.get("contact")), localDate(body.get("promiseDate")), str(body.get("basis")),
+                decimal(body.get("expectedQuantity")), java.util.Objects.toString(body.get("termsVersion"),""));
     }
 
     @PostMapping("/supplies/{supplyId}/arrival")
