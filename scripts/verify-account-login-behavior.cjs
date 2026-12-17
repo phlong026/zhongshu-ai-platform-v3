@@ -247,8 +247,8 @@ test('门店老板开员工独立账号，只提交当前门店岗位并在内�
   env.page.data.apiRoleOptionsForAdd = [{ id: 'sales', name: '业务员' }];
   env.page.data.apiTeamOptions = [{ deptId: 'team-1', name: '业务部' }];
   env.page.data.apiTeamChoices = [{ deptId: null, name: '全店（不分组）' }, ...env.page.data.apiTeamOptions];
-  env.page.pickMemberField({currentTarget:{dataset:{key:'teamIndex'}},detail:{value:1}});
   env.page.handoverCtx = { postId: 'p1', orgId: 'store-1' };
+  env.page.pickMemberField({currentTarget:{dataset:{key:'teamIndex'}},detail:{value:1}});
   env.page.loadApiMembers = async () => {};
   env.page.addMember(); await flush(); await flush();
   assert.ok(payload, env.page.data.error || '员工账号接口未调用');
@@ -280,6 +280,111 @@ test('老板重新加载本店成员时展示总部或老板开通的正式账�
   const nodes=loginRender(env.page);
   assert.ok(nodes.some(n=>n.tag==='text'&&nodeText(n)==='登录账号：formal-employee-account'));
   assert.ok(!nodes.some(n=>n.tag==='text'&&nodeText(n).includes('一次性初始密码')));
+});
+
+const rosterApi={orgTeams:async()=>[],orgStaff:async()=>[],handoverPending:async()=>[]};
+const simulatedCard=()=>({loginName:'dummy',initialPassword:'simulated-only'});
+
+test('切店后名单失败、前一店迟到的响应和空上下文均不得复活旧选项或交付卡', async()=>{
+ let post={postId:'p',orgId:'old',orgType:'store',roleCode:'boss'};
+ let listing=Promise.resolve([]), copies=0;
+ const {page}=createPage({auth:{currentApiPost:()=>post},http:{token:()=> 'fixture'},wx:{setClipboardData:()=>{copies++;}},
+   org:{...rosterApi,orgTeams:async id=>[{name:'分组',deptId:id}],orgStaff:()=>listing}});
+ page.data.view='api-members';page.data.apiCanManage=true;
+ await page.loadApiMembers();
+ page.pickMemberField({currentTarget:{dataset:{key:'teamIndex'}},detail:{value:1}});
+ page.data.form.roleIndex=1;
+ page.data.form.memberName='示例';
+ page.data.staffAccountDelivery=simulatedCard();
+ assert.equal(page.data.apiTeamChoices.length,2);
+ const late=deferred();listing=late.promise;
+ const previous=page.loadApiMembers();
+ const failed=deferred();listing=failed.promise;
+ post={...post,orgId:'new'};
+ const changed=page.loadApiMembers();
+ const assertCleared=()=>{
+  assert.equal(page.data.apiTeamOptions.length,0);
+  assert.equal(page.data.apiTeamChoices.length,0);
+  assert.equal(page.data.apiRoleOptionsForAdd.length,0);
+  assert.equal(page.data.form.memberTeamId,'');
+  assert.equal(page.data.form.roleIndex,0);
+  assert.equal(page.data.form.teamIndex,0);
+  assert.equal(page.data.form.memberName,'');
+  assert.equal(!!page.data.staffAccountDelivery,false);
+  assert.ok(!loginRender(page).some(n=>['pickMemberField','copyStaffAccount','copyInitialPassword','addMember','searchHandoverHistory'].includes(n.attrs?.bindtap||n.attrs?.bindchange)));
+ };
+ assertCleared();
+ failed.reject(new Error('模拟断网'));await changed;
+ late.resolve([{postId:'stale',userId:'from-old',name:'旧岗',roleCode:'sales'}]);await previous;
+ assert.equal(page.data.memberRosterStatus,'error');
+ assert.equal(page.data.apiStaffRows.length,0);
+ assertCleared();
+ page.data.staffAccountDelivery=simulatedCard();
+ assert.equal(page.handoverCtx,null);
+ post={...post,orgId:'third'};
+ listing=Promise.resolve([]);
+ const retry=page.loadApiMembers();
+ assertCleared();
+ await retry;
+ assert.equal(page.data.memberRosterStatus,'ready');
+ assert.equal(page.data.apiTeamOptions[0].deptId,'third');
+ page.data.staffAccountDelivery=simulatedCard();
+ post={...post,roleCode:'sales'};
+ page.copyStaffAccount();page.copyInitialPassword();
+ assert.equal(copies,0);
+ await page.loadApiMembers();
+ assertCleared();
+});
+
+test('不变岗位编号下的角色、租户、用户、会话变化均令选择与复制失效，拒绝后可安全重试',async()=>{
+ let post={tenantId:'t1',userId:'u1',postId:'p1',orgId:'o1',orgType:'store',roleCode:'boss'},generation=0,copies=0;
+ let listing=Promise.resolve([]);
+ const {page}=createPage({auth:{currentApiPost:()=>post},http:{token:()=> 'fixture',sessionGuard(){const n=generation;return ()=>n===generation;}},
+  wx:{setClipboardData:()=>{copies++;}},org:{...rosterApi,orgStaff:()=>listing}});
+ page.data.view='api-members';page.data.apiCanManage=true;
+ await page.loadApiMembers();
+ for(const change of [{roleCode:'owner'},{tenantId:'t2'},{userId:'u2'},null]){
+  page.data.staffAccountDelivery=simulatedCard();
+  if(change)post={...post,...change};else generation++;
+  page.copyInitialPassword();page.copyStaffAccount();
+  assert.equal(copies,0);
+  const pending=deferred();listing=pending.promise;
+  const request=page.loadApiMembers();
+  pending.reject({statusCode:403});await request;
+  assert.equal(!!page.data.staffAccountDelivery,false);
+  assert.equal(page.data.apiRoleOptionsForAdd.length,0);
+  assert.equal(page.data.memberRosterStatus,'error');
+  listing=Promise.resolve([]);await page.loadApiMembers();
+  assert.equal(page.data.memberRosterStatus,'ready');
+ }
+ const slow=deferred();listing=slow.promise;
+ const late=page.loadApiMembers();post={...post,roleCode:'boss'};
+ slow.resolve([]);await late;
+ assert.notEqual(page.data.memberRosterStatus,'ready');
+ assert.equal(page.data.apiTeamChoices.length,0);
+});
+
+test('开户响应不得跨身份写回；同一身份弱网可在复核名单后继续交付',async()=>{
+ let post={postId:'p1',orgId:'o1',orgType:'store',roleCode:'boss'};
+ const old=deferred();
+ let opening=old.promise,offline=false,copies=0;
+ const {page}=createPage({auth:{currentApiPost:()=>post},http:{token:()=> 'fixture'},
+  wx:{setClipboardData:()=>{copies++;}},
+  org:{...rosterApi,openStaffAccount:()=>opening,orgTeams:async()=>{if(offline)throw {code:503};return [];}}});
+ page.data.view='api-members';
+ const add=()=>{page.data.form.memberName='示例';page.data.form.memberMobile='13800000000';page.addMember();};
+ await page.loadApiMembers();
+ add();post={...post,roleCode:'owner'};
+ await page.loadApiMembers();
+ old.resolve(simulatedCard());await flush();
+ assert.equal(!!page.data.staffAccountDelivery,false);
+ opening=Promise.resolve(simulatedCard());offline=true;add();await flush();await flush();
+ assert.equal(page.data.memberRosterStatus,'error');
+ page.copyInitialPassword();assert.equal(copies,0);
+ offline=false;await page.loadApiMembers();
+ assert.equal(page.data.memberRosterStatus,'ready');
+ page.copyInitialPassword();assert.equal(copies,1);
+ page.onHide();assert.equal(!!page.data.staffAccountDelivery,false);
 });
 
 test('成员页新身份只展示本次加载的正式账号，读取失败保留原地重试', async () => {
@@ -572,9 +677,10 @@ test('单岗已撤销但复核待确认时保留服务端说明并刷新待核�
   assert.deepEqual(notices, []);
 });
 
-test('账号交付仅在剪贴板成功后提示复制成功', () => {
+test('账号交付仅在剪贴板成功后提示复制成功', async () => {
   const toasts = [], failures = [];
-  const env = createPage({ wx: { setClipboardData: options => options.fail(), showToast: options => toasts.push(options.title) } });
+  const env = createPage({ http:{token:()=> 'fixture'},org:rosterApi,wx: { setClipboardData: options => options.fail(), showToast: options => toasts.push(options.title) } });
+  env.page.data.view='api-members';await env.page.loadApiMembers();
   env.page.fail = message => failures.push(message);
   env.page.data.staffAccountDelivery = { orgName: '南昌高新店', loginName: 'jxnc-gaoxin-wangwu', aliases: ['wangwu'], initialPassword: 'Init123456' };
   env.page.copyStaffAccount();
@@ -590,10 +696,11 @@ test('账号交付仅在剪贴板成功后提示复制成功', () => {
 
 // [2026-12-01 安全整改，审计 raw/05 C-11] 初始密码不再随账号整段进剪贴板：账号复制不含密码，
 // 密码走独立按钮复制并提示即用即清，避免整段账号+密码长期滞留剪贴板被其他应用读取。
-test('初始密码单独复制且不混入账号剪贴板', () => {
+test('初始密码单独复制且不混入账号剪贴板', async () => {
   const toasts = [], failures = [];
   let copied='';
-  const env = createPage({ wx: { setClipboardData: options => {copied=options.data;options.success();}, showToast: options => toasts.push(options.title) } });
+  const env = createPage({ http:{token:()=> 'fixture'},org:rosterApi,wx: { setClipboardData: options => {copied=options.data;options.success();}, showToast: options => toasts.push(options.title) } });
+  env.page.data.view='api-members';await env.page.loadApiMembers();
   env.page.fail = message => failures.push(message);
   env.page.data.staffAccountDelivery = { orgName: '南昌高新店', loginName: 'jxnc-gaoxin-wangwu', initialPassword: 'Init123456' };
   env.page.copyStaffAccount();

@@ -29,14 +29,13 @@ loadOnline(){
   http.get('/platform/profile/mine').then(profile=>{if(current()&&profile&&profile.nickname){this.homeProfileName=profile.nickname;this.setData({'eng.name':profile.nickname});}}).catch(e=>{
     if(current()&&denied(e)){this.clearWorkspaceAccess();this.setData({eng:emptyDesk(),homeError:e.message||e.msg||'当前工作身份无法查看'});}
   });
-  return P.api.projects.page().then(async rows=>{
+  return P.api.projects.overview().then(async summary=>{
     if(!current())return;
-    // 列表服务返回的顺序已是最近更新优先；只为首项构造展示卡。
-    const recent=P.listCards(rows.slice(0,1))[0]||null;
+    const recent=summary.recent?P.listCards([summary.recent])[0]:null;
     this.setData({homeError:'',eng:{
       name:this.homeProfileName||(auth.currentApiPost()||{}).name||'工程同事',date:'',
-      stats:P.homeStats(rows),
-      loaded:true,projectCount:rows.length,
+      stats:P.homeStats([],true,summary),
+      loaded:true,projectCount:summary.total,
       recent:recent?{name:recent.name,stage:recent.statusText,image:recent.image,status:recent.statusText,
         date:recent.actualStart||recent.date||'',progress:recent.progress>=0?recent.progress:null,
         progressKnown:recent.progress>=0,url:recent.url,overdue:0}:null

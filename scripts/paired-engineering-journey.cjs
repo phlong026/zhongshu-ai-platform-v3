@@ -125,7 +125,10 @@ async function main() {
     lines:[{name:'水泥',unit:'袋',quantity:10}],usageAreas:['基础']},key());
   const planId = String(saved.materialPlanId);
   const supply = async () => (await api.materials.summary(projectId,planId)).plans[0].lines[0];
-  const supplyId = String((await supply()).supplyId);
+  const initialSupply = await supply();
+  const supplyId = String(initialSupply.supplyId);
+  const reservesBatch = Object.hasOwn(initialSupply,'ordinaryArrivalLimit');
+  if (reservesBatch) assert.equal(Number(initialSupply.ordinaryArrivalLimit),10);
   await request('finance','POST','/franchise/engineering/supplies/'+supplyId+'/terms',
     {supplier:'验收供应方',unitPrice:'10',freight:'0',basis:'验收采购原单'},key());
 
@@ -135,20 +138,44 @@ async function main() {
   },key());
   const bad = key(), good = key();
   await arrival(4,'REJECTED',bad);
-  await arrival(10,'OK',good);
   let row = await supply();
-  assert.equal(Number(row.received),10);
+  // 新服务为拒收原批预留了 4 袋；旧服务没有预留字段，仍验证历史满额复验防超量。
+  assert.equal(Object.hasOwn(row,'ordinaryArrivalLimit'),reservesBatch);
+  if (reservesBatch) {
+    assert.equal(Number(row.ordinaryArrivalLimit),6);
+    assert.equal(row.reshipReviewRequired,false);
+    await assert.rejects(arrival(10,'OK',good),error=>error.code===1115000001&&/原批次/.test(error.message));
+    row = await supply();
+    assert.equal(Number(row.received),0);
+    assert.equal(row.receipts.length,1);
+    assert.equal(row.receipts[0].transactionNo,bad);
+  }
+  await arrival(reservesBatch ? 5 : 10,'OK',good);
+  row = await supply();
+  assert.equal(Number(row.received),reservesBatch ? 5 : 10);
   assert.equal(row.qualityPending,true);
   const badReceipt = row.receipts.find(item=>item.transactionNo===bad).id;
   const goodReceipt = row.receipts.find(item=>item.transactionNo===good).id;
   const review = () => api.materials.arrival(supplyId,{qualityResolution:{
     receiptId:badReceipt,fileAssetId:fixture.photo,note:'核对原来货并复验'
   }},key());
-  await assert.rejects(review,error=>error.code===1115000004&&/超过计划数量/.test(error.message));
-  assert.equal(Number((await supply()).received),10);
+  if (reservesBatch) {
+    assert.equal(Number(row.ordinaryArrivalLimit),1);
+    await assert.rejects(api.materials.arrivalCorrection(goodReceipt,7,'更正不得挤占待换货原批',key()),
+      error=>error.code===1115000004&&/更正后累计到货超过计划数量.*本批最多6袋/.test(error.message));
+    assert.equal(Number((await supply()).received),5);
+  } else {
+    await assert.rejects(review,error=>error.code===1115000004&&/超过计划数量/.test(error.message));
+    assert.equal(Number((await supply()).received),10);
+  }
   await api.materials.arrivalCorrection(goodReceipt,6,'复核合格批次实际到货六袋',key());
+  row = await supply();
+  assert.equal(Number(row.received),6);
+  assert.equal(row.qualityPending,true);
   await review();
   row = await supply();
+  assert.equal(row.receipts.length,2);
+  assert.equal(row.pendingReships.length,0);
   assert.equal(Number(row.received),10);
   assert.equal(row.qualityPending,false);
 

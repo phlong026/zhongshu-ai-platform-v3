@@ -83,10 +83,11 @@ function toCents(value) {
   const [whole, decimals = ''] = text.split('.');
   return (whole + decimals.padEnd(2, '0')).replace(/^0+(?=\d)/, '');
 }
-/** 下次跟进日期是客户层面的约定：本步已约就用本步的；没约时沿用客户当前还没过期的约定，过期的留空让经办人重新约。 */
+/** 编辑时以客户现约为准（包括已取消）；只读原记录仍保留当时的日期。 */
 function nextFollowOnOf(step = {}, current) {
   const own = date(step.nextFollowOn), existing = date(current), day = today();
-  if (step.code === 'INVITATION' && step.canWrite && own && own < day) return existing >= day ? existing : '';
+  if (step.canWrite && current !== undefined) return existing >= day ? existing : '';
+  if (step.canWrite && own && own < day) return '';
   return own || (existing && existing >= day ? existing : '');
 }
 function form(step = {}, currentNextFollowOn) {

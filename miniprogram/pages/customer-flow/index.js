@@ -192,6 +192,8 @@ Page({
     if (!draft) visitEntry.defaultDate(step, form);
     const noteChoices=model.choices(code,'note')||[], fields=model.fieldRows(code,form);
     this._formRevision = draft ? draft.revision : this.data.workflow.revision;
+    this._expectedFollowOn = draft && draft.expectedFollowOn !== undefined ? draft.expectedFollowOn
+      : this.data.workflow.nextFollowOn === undefined ? undefined : model.date(this.data.workflow.nextFollowOn);
     if (switched || replace || this.data.correcting !== correcting) {
       this._slotPicker = null;
       this._previewRequest = null;
@@ -283,7 +285,7 @@ Page({
     const invitation = this.selectedCode === 'INVITATION'
       ? model.invitationView(this.data.step, this.data.workflow, Date.now(), form) : null;
     const dirty = !invitation?.saved || this.data.correcting;
-    if (dirty) this._drafts[this.selectedCode] = { ...this._drafts[this.selectedCode], form: clone(form), revision: this._formRevision };
+    if (dirty) this._drafts[this.selectedCode] = { ...this._drafts[this.selectedCode], form: clone(form), revision: this._formRevision, expectedFollowOn: this._expectedFollowOn };
     else delete this._drafts[this.selectedCode];
     this.setData({ form, completionIssues:model.completionIssues(this.selectedCode,form,this.data.workflow), quoteMaterials:this.selectedCode==='QUOTATION'?model.quotationMaterials(form,this.data.workflow):null,
       invitation, fields: model.fieldRows(this.selectedCode, form), pickerIndexes:pickerIndexes(this.selectedCode,form,this.data.quoteOptions), readyToFinish: model.readyToFinish(this.selectedCode, form, this.data.workflow), dirty, error: '' });
@@ -524,6 +526,8 @@ Page({
     if (this.data.form.nextFollowOn && this.data.form.nextFollowOn < today()) return this.setData({ error: '下次跟进日期不能早于今天' });
     try {
       const save = model.payload(this.selectedCode, this.data.form, this._formRevision, this.data.workflow);
+      // 客户跟进可独立改约而不改变八步 revision，比较初次显示的日期，不覆盖其他人的改约。
+      if (save.nextFollowOn && this._expectedFollowOn !== undefined) save.expectedNextFollowOn = this._expectedFollowOn;
       const command = { scope: this._scope, code: this.selectedCode, action };
       if (this.data.correcting) {
         const reason = this.data.correctionReason.trim();
@@ -556,7 +560,7 @@ Page({
           throw { code: 409, message: '本步已被更新，请重新核对后保存' };
         }
         if (pending.stage === 'legacyCorrection') {
-          this._drafts[pending.code] = { form: clone(this.data.form), revision: reopened.revision };
+          this._drafts[pending.code] = { form: clone(this.data.form), revision: reopened.revision, expectedFollowOn: this._expectedFollowOn };
           this.applyWorkflow(result);
           pending.stage = 'save'; pending.body = { ...pending.save, revision: reopened.revision }; pending.key = commandKey('workflow-save');
         }
@@ -642,9 +646,8 @@ Page({
     const step = this.data.step;
     if (!this.alive() || !step?.canReopen || this.journeyLocked() || this.data.correcting) return;
     const needsOriginal = step.skipped && this.data.workflow.supportsAtomicCorrection === true;
-    const form = step.code === 'INVITATION'
-      ? model.form({...step,canWrite:true}, this.data.workflow.nextFollowOn) : clone(this.data.form);
-    this._drafts[step.code] = { revision: this.data.workflow.revision, form, correctionReason: '', needsOriginal };
+    const form = model.form({...step,canWrite:true}, this.data.workflow.nextFollowOn);
+    this._drafts[step.code] = { revision: this.data.workflow.revision, form, expectedFollowOn: this._expectedFollowOn, correctionReason: '', needsOriginal };
     this.select(step.code);
   },
   async loadCorrectionForm() {
@@ -657,7 +660,7 @@ Page({
       const source = await api.correctionForm(this.customerId, code);
       if (!active()) return;
       if (source?.revision !== draft.revision) throw { code: 409, message: '原记录已更新，请载入最新记录' };
-      draft.form = model.form({ ...source, code }, this.data.workflow.nextFollowOn);
+      draft.form = model.form({ ...source, code, canWrite:true }, this.data.workflow.nextFollowOn);
       draft.needsOriginal = false;
       this.select(code);
     } catch (error) {
