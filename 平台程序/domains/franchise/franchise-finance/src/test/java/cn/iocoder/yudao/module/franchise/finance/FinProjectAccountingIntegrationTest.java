@@ -295,6 +295,49 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("profitCents",null).containsEntry("incompleteCount",1L);
     }
 
+    @Test void bossPeriodCashAndProfitShareOriginalsAcrossMonthBoundary() throws Exception {
+        long org=finance.orgId(),outside=fixture.store().orgId();
+        var boss=fixture.post(org,"boss",null);
+        directory(boss);
+        String period="2026-03",range="week",asOf="2026-03-01";
+        long in=IdWorker.getId(),later=IdWorker.getId(),old=IdWorker.getId(),foreign=IdWorker.getId();
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,name,amount_cents,source_type,registrar_user_id,received_date) VALUES
+             (?,?,'本周期前月原单',10000,'manual',?,'2026-02-23'),
+             (?,?,'以后入账',5000,'manual',?,'2026-03-02'),
+             (?,?,'周期以前',4000,'manual',?,'2026-02-22'),
+             (?,?,'外店同额',10000,'manual',?,'2026-03-01')
+            """,in,org,finance.userId(),later,org,finance.userId(),old,org,finance.userId(),foreign,outside,finance.userId());
+        long expense=workbench.register(finance,"owner-period-company-cost",new FinWorkbenchService.EntryCommand(
+                "company","payable","周期公司费用","其他费用",1200,LocalDate.of(2026,2,27),"同店费用",null,null,null));
+        long unclassified=workbench.register(finance,"owner-period-unassigned",new FinWorkbenchService.EntryCommand(
+                "company","payable","归属待核","其他费用",900,LocalDate.of(2026,2,28),"同店待核",null,null,null));
+        jdbc.update("UPDATE fr_fin_payable SET category=NULL WHERE id=?",unclassified);
+        assertThatThrownBy(()->cash.overview(finance,period,range,asOf))
+            .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        actor(boss);
+        assertThatThrownBy(()->cash.record(boss,period,"RECEIPT",later,false,range,asOf)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->cash.record(boss,period,"RECEIPT",foreign,false,range,asOf)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->cash.overview(boss,"2026-02",range,asOf)).isInstanceOf(RuntimeException.class);
+        var http=MockMvcBuilders.standaloneSetup(new FinCashOverviewController(cash,currentPost)).build();
+        String url="/franchise/finance/workbench", suffix="?period="+period+"&range="+range+"&asOf="+asOf;
+        var exchange=new ArrayList<Map<String,Object>>();
+        capture(http,exchange,"period",url+"/cash-overview"+suffix,"$.data.month.netCashCents","10000");
+        capture(http,exchange,"period",url+"/cash-entries"+suffix,"$.data.list[0].id",Long.toString(in));
+        capture(http,exchange,"period",url+"/cash-record"+suffix+"&type=RECEIPT&id="+in,"$.data.row.id",Long.toString(in));
+        capture(http,exchange,"period",url+"/profit-review"+suffix,"$.data.list[0].id",Long.toString(unclassified));
+        actor(finance);
+        assertThat(cash.overview(finance,period)).doesNotContainKeys("range","role");
+        actor(boss);
+        jdbc.update("UPDATE fr_fin_payable SET category='其他费用' WHERE id=?",unclassified);
+        var profit=(Map<?,?>)cash.overview(boss,period,range,asOf).get("managementProfit");
+        assertThat(profit.get("profitCents")).isEqualTo("-2100");
+        assertThat(cash.profitReview(boss,period,1,5,range,asOf)).containsEntry("total",0L);
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,expense)).isEqualTo(1200L);
+        var output=System.getProperty("owner.period.cash.output");
+        if(output!=null)Files.writeString(Path.of(output),new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(exchange));
+    }
+
     @Test void legacyCompanyPayablesNeedBothAttributionAndBusinessDate() {
         long bill=payments.registerPayable(finance,"legacy-undated",
                 new FinPaymentService.PayableCommand(finance.orgId(),null,"管理费",2400,"车队","月结"));
