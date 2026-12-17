@@ -421,3 +421,43 @@ test('错月实时响应不能替代目标月，归档后的回看仍只展示�
   await h.page.onShow();assert.equal(h.page.data.brief.degraded,true);
   h.select(1);assert.equal(h.net(),'¥456.00');assert.equal(h.writes,0);
 });
+
+test('简报归档：损坏的构成、趋势、汇总、账龄不能伪装成零，也不能回退实时或另一个版本',async()=>{
+  const period='2026-11';
+  for(const corrupt of [
+    {incomeComposition:[{kind:'manual',cents:'broken'}]},
+    {paidComposition:[{kind:'payment'}]},
+    {paidComposition:[{kind:'payment',cents:false}]},
+    {trend:[{period,incomeCents:' ',paidCents:100,netCents:0}]},
+    {trend:[{period,netCents:'0.5'}]},
+    {trend:[{period,netCents:0},{period,netCents:42}]},
+    {totals:{payableOutstandingCents:[]}},
+    {totals:{net6MonthsCents:'9007199254740993'}},
+    {payableAging:{undated:null}},
+    {verifiedReceivableAging:{notDue:'?'}}
+  ]){
+    const h=briefHarness();
+    h.rows[0].report=JSON.stringify({...JSON.parse(h.rows[0].report),...corrupt});
+    await h.page.onShow();
+    h.select(0);
+    const view=h.page.data.brief;
+    assert.equal(view.degraded,true,JSON.stringify(corrupt));
+    assert.equal(view.metrics.length,0);assert.equal(view.trend.length,0);
+    assert.match(view.degradedText,/待核|核对/);
+    h.select(1);assert.equal(h.net(),'¥456.00');
+    await h.page.showLive();assert.equal(h.net(),'¥799.00');assert.equal(h.writes,0);
+  }
+});
+
+test('简报归档：旧版未留金额显示占位，原始零值和负退回保留',async()=>{
+  const h=briefHarness();
+  h.rows[0].report={trend:[{period:'2026-11',netCents:'0'}],totals:{payableOutstandingCents:0},
+    paidComposition:[{kind:'expense-refund',cents:-1}],receivableAging:{undated:0}};
+  await h.page.onShow();h.select(0);
+  const v=h.page.data.brief;
+  assert.equal(v.degraded,false);assert.equal(h.net(),'¥0.00');
+  assert.equal(v.trend[0].paidText,'—');assert.equal(v.trend[0].incomeText,'—');
+  assert.equal(v.income.totalText,'—');assert.equal(v.paid.totalText,'-¥0.01');
+  assert.equal(v.aging.receivableTotalText,'¥0.00');assert.equal(v.aging.payableTotalText,'—');
+  assert.equal(v.metrics.find(row=>row.key==='payable').value,'¥0.00');
+});

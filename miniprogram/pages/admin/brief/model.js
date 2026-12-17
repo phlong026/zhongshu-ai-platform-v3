@@ -35,15 +35,28 @@ function periodLabel(period) {
   return value.slice(0, 4) + '年' + Number(value.slice(5, 7)) + '月';
 }
 
+function exactCents(value) {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^-?\d+$/.test(value))) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+function sumCents(values) {
+  let sum = 0;
+  for (const value of values) {
+    const cents = exactCents(value);
+    if (cents === null || !Number.isSafeInteger(sum + cents)) return null;
+    sum += cents;
+  }
+  return sum;
+}
+
 /** 分 → 元文本（¥ 前缀、千分位、两位小数；null/非法 → 占位符，负值保留负号） */
 function centsText(cents) {
-  if (cents === null || cents === undefined) return DASH;
-  const n = Number(cents);
-  if (!Number.isFinite(n)) return DASH;
-  return (n < 0 ? '-' : '') + '¥' + (Math.abs(n) / 100).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
+  const n = exactCents(cents);
+  if (n === null) return DASH;
+  const abs = Math.abs(n);
+  return (n < 0 ? '-' : '') + '¥' + Math.floor(abs / 100).toLocaleString('en-US') + '.' + String(abs % 100).padStart(2,'0');
 }
 
 /** 0~1 比率 → 百分比文本（一位小数） */
@@ -108,9 +121,9 @@ function archiveErrorText(err) {
 }
 
 function trendRowText(row, maxCents) {
-  const income = Number(row.incomeCents) || 0;
-  const paid = Number(row.paidCents) || 0;
-  const net = Number(row.netCents) || 0;
+  const income = exactCents(row.incomeCents);
+  const paid = exactCents(row.paidCents);
+  const net = exactCents(row.netCents);
   const width = cents => (maxCents > 0 ? Math.max(0, Math.min(100, Math.round(Math.abs(cents) / maxCents * 100))) : 0);
   const month = validPeriod(row.period) ? Number(String(row.period).slice(5, 7)) + '月' : String(row.period || '');
   return {
@@ -129,10 +142,10 @@ function trendRowText(row, maxCents) {
 /** 收支构成（收入按合计占比；支出含负值，负项不参与占比只展示金额） */
 function compositionBlock(rows, labels, withPercent) {
   const list = Array.isArray(rows) ? rows : [];
-  const total = list.reduce((sum, row) => sum + (Number(row.cents) || 0), 0);
+  const total = Array.isArray(rows) ? sumCents(list.map(row=>row.cents)) : null;
   return {
     rows: list.map((row, index) => {
-      const cents = Number(row.cents) || 0;
+      const cents = exactCents(row.cents);
       const kind = String(row.kind || '');
       return {
         key: kind + '-' + index,
@@ -156,7 +169,10 @@ function agingBlock(receivableAging, payableAging, note) {
     receivableText: centsText(receivable[key]),
     payableText: centsText(payable[key])
   }));
-  const sum = buckets => AGING_ORDER.reduce((total, key) => total + (Number(buckets[key]) || 0), 0);
+  const sum = buckets => {
+    const keys = AGING_ORDER.filter(key => Object.prototype.hasOwnProperty.call(buckets,key));
+    return keys.length ? sumCents(keys.map(key => buckets[key])) : null;
+  };
   return {
     rows,
     note: note ? '应收账龄仅含已核期次。' + note : '',
@@ -260,6 +276,24 @@ function briefView(input) {
   return view;
 }
 
+// Omitted fields in old snapshots stay unknown. A supplied, malformed amount corrupts this version only.
+function readableAmounts(report) {
+  const object = row => row && typeof row === 'object' && !Array.isArray(row);
+  const supplied = (row, keys) => keys.every(key => !Object.prototype.hasOwnProperty.call(row,key) || exactCents(row[key]) !== null);
+  if (!object(report.totals) || !supplied(report.totals, Object.keys(report.totals).filter(key => key.endsWith('Cents')))) return false;
+  if (!report.trend.every(r => object(r) && validPeriod(r.period) && supplied(r,['incomeCents','paidCents','netCents']))
+    || new Set(report.trend.map(r=>r.period)).size !== report.trend.length) return false;
+  for (const key of ['incomeComposition','paidComposition']) {
+    const rows = report[key];
+    if (rows != null && (!Array.isArray(rows) || !rows.every(object) || sumCents(rows.map(row=>row.cents)) === null)) return false;
+  }
+  for (const key of ['receivableAging','verifiedReceivableAging','payableAging']) {
+    const buckets = report[key];
+    if (buckets != null && (!object(buckets) || !supplied(buckets,AGING_ORDER))) return false;
+  }
+  return true;
+}
+
 /** 已归档数据来自所选记录自身，绝不与实时数拼接。JSON 字符串为旧后端合同。 */
 function archivedBrief(input,row) {
   let report = row.report;
@@ -270,15 +304,14 @@ function archivedBrief(input,row) {
   const end = new Date(Date.UTC(Number(period.slice(0,4)), Number(period.slice(5)), 0)).toISOString().slice(0,10);
   const valid = String(row.asOf) === end && Number.isSafeInteger(Number(row.version)) && Number(row.version)>0
     && report && (!report.period || report.period === period) && (!report.asOf || report.asOf === end)
-    && Array.isArray(report.trend) && report.trend.every(r=>r&&typeof r==='object')
-    && report.trend.some(r=>r.period===period) && report.totals && typeof report.totals==='object'
-    && ['incomeComposition','paidComposition'].every(key=>report[key]==null || (Array.isArray(report[key]) && report[key].every(r=>r && typeof r==='object')));
+    && Array.isArray(report.trend) && readableAmounts(report)
+    && report.trend.some(r=>r.period===period);
   const result = briefView({...input, operating:valid ? {...report,asOf:undefined} : null});
   result.mode = 'frozen';
   result.modeText = '已归档 · v' + row.version;
   result.modeNote = valid ? '仅显示归档时保存的金额，不含归档后修订。' : '此版本不可读取，请核对原快照。';
   result.cutoffText = '归档截至 ' + end;
-  result.degradedText = valid ? '' : '原快照缺失或与所选月份不符，不展示实时金额';
+  result.degradedText = valid ? '' : '原快照缺失、月份不符或金额待核，不展示实时金额';
   result.archive = { disabled:true, label:'查看归档中' };
   return result;
 }
