@@ -488,6 +488,7 @@ test('opening from a resolved record carries its stable ID/version and does not 
   await vue.nextTick()
   await flushTimers()
   assert.equal(previews.at(-1).brandId, onboardEntry.brandId)
+  assert.equal(previews.at(-1).customOrgName, onboardEntry.name)
   assert.deepEqual(plain(previews.at(-1).brandIds), [onboardEntry.brandId, '9007199254740994'])
   assert.equal(state.canSubmit.value, true)
   const first = state.submit()
@@ -582,4 +583,85 @@ test('onboarding search labels opened stores, excludes coverage, and clears cont
   assert.equal(state.adminMobile.value, '')
   assert.deepEqual(plain(state.selectedOnboardBrands.value.map((brand) => brand.id)), ['80'])
   assert.equal(state.eligible.value, false)
+})
+
+test('C04 scoped lookup sends the exact brand, rejects stale/foreign records and does not unlock manual on offline/error', async () => {
+  const calls = []
+  const foreign = { ...onboardEntry, id: 'other', brandId: '9007199254740994' }
+  const { state, hooks, events } = loadView('DirectoryAccountForm.vue', {
+    getDirectoryRegions: async () => [region],
+    getDirectoryCandidates: async (keyword, brand) => {
+      calls.push([keyword, brand])
+      if (keyword === 'offline') throw new Error('offline')
+      return [entry, foreign, onboardEntry]
+    }
+  }, { initialRecord: foreign, brandId: onboardEntry.brandId })
+  await hooks.mounted()
+  assert.equal(state.record.value, null)
+  assert.deepEqual(calls[0], ['', onboardEntry.brandId])
+  assert.deepEqual(plain(state.candidates.value.map(r => r.id)), [onboardEntry.id])
+  await state.searchCandidates('武汉')
+  assert.deepEqual(plain(events.at(-1)), ['searched', true])
+  await state.searchCandidates('offline')
+  assert.deepEqual(plain(events.at(-1)), ['searched', false])
+  assert.match(state.searchError.value,/offline/)
+  state.selectRecord('other')
+  assert.equal(state.eligible.value, false)
+})
+
+test('长原档不截断，不使用超长名称预览，确认开户简称后仍提交原档 ID 和版本',async()=>{
+  const original='精'.repeat(128)
+  const item={...onboardEntry,name:original}
+  const previews=[],writes=[]
+  const {state,hooks,flushTimers}=loadView('DirectoryAccountForm.vue',{
+    getDirectoryRegions:async()=>[region],
+    getDirectoryCandidates:async()=>[item],
+    previewFranchise:async payload=>{previews.push(payload);return {orgName:payload.customOrgName,loginName:'test-login'}},
+    onboardFromDirectory:async payload=>{writes.push(payload);return {orgId:'9',aliases:[]}}
+  },{initialRecord:item})
+  await hooks.mounted()
+  state.adminName.value='测试人'
+  state.adminMobile.value='13800000000'
+  await vue.nextTick();await flushTimers()
+  assert.equal(previews.length,0)
+  assert.equal(state.canSubmit.value,false)
+  assert.equal(state.record.value.name,original)
+  state.accountDisplayName.value='测试品牌-武汉旗舰店'
+  await vue.nextTick();await flushTimers()
+  assert.equal(previews.at(-1).customOrgName,'测试品牌-武汉旗舰店')
+  await state.submit()
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].recordId,item.id)
+  assert.equal(writes[0].expectedVersion,7)
+  assert.equal(writes[0].accountDisplayName,'测试品牌-武汉旗舰店')
+  assert.equal(state.record.value.name,original)
+})
+
+test('不同品牌同名，预览提示后可指定可区分的开户名，切换原档清空上一次简称',async()=>{
+  const other={...onboardEntry,id:'other-record',name:'新店'}
+  const previews=[]
+  const {state,hooks,flushTimers}=loadView('DirectoryAccountForm.vue',{
+    getDirectoryRegions:async()=>[region],
+    getDirectoryCandidates:async()=>[onboardEntry,other],
+    previewFranchise:async payload=>{
+      previews.push(payload.customOrgName)
+      if(payload.customOrgName===onboardEntry.name)throw new Error('加盟商不属于当前品牌')
+      return {orgName:payload.customOrgName,loginName:'test-login'}
+    }
+  },{initialRecord:onboardEntry})
+  await hooks.mounted()
+  state.adminName.value='测试人'
+  state.adminMobile.value='13800000000'
+  await vue.nextTick();await flushTimers()
+  assert.equal(state.canSubmit.value,false)
+  assert.match(state.previewError.value,/开户名/)
+  state.accountDisplayName.value='乙品牌-旗舰店'
+  await vue.nextTick();await flushTimers()
+  assert.equal(state.canSubmit.value,true)
+  assert.equal(previews.at(-1),'乙品牌-旗舰店')
+  state.accountDisplayName.value='更正后的开户名'
+  assert.equal(state.canSubmit.value,false,'改名后不沿用上一份预览，即便监听尚未执行')
+  state.selectRecord(other.id)
+  assert.equal(state.accountDisplayName.value,'新店')
+  assert.equal(state.canSubmit.value,false)
 })
