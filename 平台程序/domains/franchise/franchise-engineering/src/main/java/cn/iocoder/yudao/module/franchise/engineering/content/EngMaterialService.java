@@ -168,6 +168,11 @@ public class EngMaterialService {
             throw exception(ENGINEERING_INPUT_INVALID, "请选择未完成的施工节点");
         }
         for (Long photo : photos) planService.requireValidAsset(post, photo, Set.of("ENG_SITE_PHOTO"), "材料图片");
+        // After replay/line validation, before the very first formal purchase; never gate opening, drafts or adjustments.
+        String budget = EngMaterialBudgetService.state(jdbcTemplate,post.orgId(),projectId);
+        if (!Set.of("CONFIRMED","PENDING","LEGACY").contains(budget)) {
+            throw exception(ENGINEERING_INPUT_INVALID,"请先在开工准备或材料页确认材料预算，看不到入口请更新小程序");
+        }
         long planId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
         String usageAreasJson = usageAreas.isEmpty() ? null : JsonUtils.toJsonString(usageAreas);
         for (PlanLine line : lines) {
