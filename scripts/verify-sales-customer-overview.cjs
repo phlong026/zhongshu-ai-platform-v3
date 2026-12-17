@@ -171,3 +171,81 @@ test('真实客户 API + 仅 HTTP 替身：第 201 条前等量换人不拼旧�
   await api.customers.page(1,10);
   assert.deepEqual(calls.at(-1),{pageNo:1,pageSize:10});
 });
+
+test('500 名客户深处返回用同一次前缀链最多请求三次，替换同数名单后保留筛选和可见深度', async t=>{
+  const http=require('../miniprogram/api/http'),api=require('../miniprogram/api/franchise/crm');
+  const page=require('../miniprogram/utils/sales-customers-page')();
+  page.setData=patch=>Object.assign(page.data,patch);
+  Object.assign(page,{__pf:CRM,__post:{tenantId:'8',orgId:'99',roleCode:'sales',postId:'8'},__postKey:'8',__crmApi:api,__http:http});
+  Object.assign(page.data,{tab:'due',keyword:'李'});
+  const rows=Array.from({length:500},(_,i)=>({id:String(i+1),name:'李'+i,status:'REGISTERED'}));
+  let mutateMidway=false;
+  const calls=[],stamp=end=>require('node:crypto').createHash('sha256').update(JSON.stringify(rows.slice(0,end).map(r=>r.id))).digest('hex');
+  t.mock.method(http,'get',async(_,q)=>{
+    calls.push(q);
+    const start=(q.pageNo-1)*q.pageSize;
+    if(mutateMidway&&start===200){mutateMidway=false;rows[2]={...rows[2],id:'1000'};}
+    if(start&&q.previousPrefix!==stamp(start))return {changed:true};
+    return {list:rows.slice(start,start+q.pageSize),prefix:stamp(start+q.pageSize),total:rows.length};
+  });
+  await page.loadPlatformList();
+  for(let i=1;i<10;i++)await page.loadPlatformList(true);
+  const stage=page.data.stageOverview.segments[0].name;
+  Object.assign(page.data,{selectedStage:stage,pageSize:480});
+  page.filterCustomers();page.onHide();calls.length=0;
+  rows[245]={...rows[245],id:'999'};
+  await page.loadPlatformList();
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(q=>q.keyword==='李'&&q.followFilter==='DUE'&&q.pageSize<=200));
+  assert.equal(page.data.customers.length,500);assert.equal(page.__pageNo,10);
+  assert.equal(page.data.selectedStage,stage);assert.equal(page.data.visibleCustomers.length,480);
+  assert.ok(page.data.customers.some(row=>row.id==='999'));
+  assert.ok(!page.data.customers.some(row=>row.id==='246'));
+  mutateMidway=true;await page.loadPlatformList();
+  assert.equal(page.data.customers.length,0);
+  assert.match(page.data.platformError,/名单已变化/);
+  await page.retryPlatform();
+  assert.equal(page.data.selectedStage,stage);assert.equal(page.data.visibleCustomers.length,480);
+  assert.ok(page.data.customers.some(row=>row.id==='1000'));
+});
+
+test('500 名客户返回时旧服务缺少前缀：弃旧后按原筛选完整重读，失败不暴露半份名单',async t=>{
+  const http=require('../miniprogram/api/http'),api=require('../miniprogram/api/franchise/crm');
+  const page=require('../miniprogram/utils/sales-customers-page')();
+  page.setData=patch=>Object.assign(page.data,patch);
+  Object.assign(page,{__pf:CRM,__post:{tenantId:'8',orgId:'99',roleCode:'sales',postId:'8'},__postKey:'8',__crmApi:api,__http:http});
+  Object.assign(page.data,{tab:'due',keyword:'李'});
+  const rows=Array.from({length:500},(_,i)=>({id:String(i+1),name:'李'+i,status:'REGISTERED'}));
+  let legacy=false,failAt=0;
+  const calls=[];
+  t.mock.method(http,'get',async(_,q)=>{
+    calls.push(q);
+    const start=(q.pageNo-1)*q.pageSize;
+    if(legacy&&q.pageNo===failAt)throw {code:503};
+    return {list:rows.slice(start,start+q.pageSize),total:rows.length,...(!legacy?{prefix:'b'.repeat(64)}:{})};
+  });
+  await page.loadPlatformList();
+  for(let i=1;i<10;i++)await page.loadPlatformList(true);
+  const stage=page.data.stageOverview.segments[0].name;
+  Object.assign(page.data,{selectedStage:stage,pageSize:480});
+  page.filterCustomers();page.onHide();calls.length=0;
+  legacy=true;rows[1]={...rows[1],id:'5001'};
+  await page.loadPlatformList();
+  assert.equal(calls[0].stablePrefix,true);
+  assert.equal(calls.length,1);
+  assert.equal(page.data.customers.length,0);
+  assert.equal(page.data.visibleCustomers.length,0);
+  calls.length=0;failAt=6;
+  await page.retryPlatform();
+  assert.equal(calls.length,6);
+  assert.equal(page.data.visibleCustomers.length,0);
+  calls.length=0;failAt=0;
+  await page.retryPlatform();
+  assert.equal(page.data.customers.length,500);assert.equal(page.data.visibleCustomers.length,480);
+  assert.deepEqual(calls.map(q=>q.pageNo),[1,2,3,4,5,6,7,8,9,10]);
+  assert.ok(calls.every(q=>q.keyword==='李'&&q.followFilter==='DUE'&&q.pageSize===50&&!q.stablePrefix&&!q.previousPrefix));
+  assert.equal(page.data.selectedStage,stage);
+  assert.equal(page.__pageNo,10);
+  assert.ok(page.data.customers.some(row=>row.id==='5001'));
+  assert.ok(!page.data.customers.some(row=>row.id==='2'));
+});

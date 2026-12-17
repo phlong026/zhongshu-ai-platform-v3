@@ -35,10 +35,13 @@ function dueRows(response, day) {
   return response.list.map(row => CRM.customerRow(row, { today: day }));
 }
 
+const validWorkId = value => /^[1-9]\d*$/.test(String(value)) && (typeof value === 'string'||Number.isSafeInteger(value));
 function recentWork(works) {
   if (!Array.isArray(works)) throw Error('作品预览暂不可用');
   const work = works[0]; // 老后端忽略 recent 时同样只取第一项。
-  return work ? { id: 'work:' + (work.workId ?? work.id), title: String(work.title || '我的作品'),
+  const id = work?.workId ?? work?.id;
+  if (work && (!validWorkId(id) || work.trashed)) throw Error('作品预览暂不可用');
+  return work ? { id: 'work:' + id, workId: String(id), taskId: work.taskId ?? '', title: String(work.title || '我的作品'),
     badge: '我的作品', image: '/assets/business-video.jpg' } : null;
 }
 
@@ -190,7 +193,27 @@ definition.filterCustomers=function(){this.setData({filteredCustomers:this.filte
 definition.openSalesShortcut=function(e){const url=e.currentTarget.dataset.url;if(url)return require('../../utils/page-navigation').open(url);this.openAction(e);};
 definition.openSalesMetric=function(e){const focus=e.currentTarget.dataset.focus;if(focus==='commission')return require('../../utils/page-navigation').open('/pages/account/index?view=personal-performance');if(['all','due','appointments'].includes(focus))require('../../utils/page-navigation').open('/pages/customers/index?focus='+focus);};
 definition.continueSalesCustomer=function(){if(this.data.recentCustomer)require('../../utils/page-navigation').open('/pages/workflow/index?view=customer&id='+encodeURIComponent(this.data.recentCustomer.id));};
-definition.continueSalesCreation=function(){require('../../utils/page-navigation').open('/pages/creation/index');};
+definition.continueSalesCreation=async function(event){
+  const work=this.data.recentCreation, flight=this.__homeFlight;
+  if(!work||work.id!==event?.currentTarget?.dataset?.id||!flight||!this.data.isSalesHome||flight.openingWork)return;
+  const current=()=>this.__homeFlight===flight&&currentPost()&&flight.scope===JSON.stringify([apiScope(),CRM.today()])
+    &&this.data.recentCreation?.id===work.id;
+  if(!current())return;
+  flight.openingWork=true;
+  try{
+    // The summary carries taskId; the detail confirms this exact work is still accessible.
+    const detail=await contentApi.drafts.work(work.workId);
+    if(!current())return;
+    if(String(detail?.workId)!==work.workId)throw Error('作品已变更');
+    if(work.taskId&&String(work.taskId)!=='0'){
+      if(!validWorkId(work.taskId))throw Error('任务号无效');
+      return require('../../utils/page-navigation').open('/pages/studio/index?view=result&task='+encodeURIComponent(work.taskId));
+    }
+    wx.showModal({title:detail.title||work.title,content:detail.script||'该作品未保存正文',showCancel:false});
+  }catch(_){
+    if(current())wx.showToast({title:'原作品未能打开，请刷新后重试',icon:'none'});
+  }finally{flight.openingWork=false;}
+};
 definition.openBossLink=function(e){const url=e.currentTarget.dataset.url;if(url)require('../../utils/page-navigation').open(url);};
 definition.retryPlatformTodos=function(){PTPage.retry(this);};
 definition.openPlatformTodo=function(e){PTPage.open(this,e);};

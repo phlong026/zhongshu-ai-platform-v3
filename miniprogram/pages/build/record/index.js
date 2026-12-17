@@ -586,10 +586,11 @@ Page({
     const api=require('../../../api/franchise/engineering');
     const cameraPull=view==='cameras'?api.cameras.list(id).then(rows=>({rows})).catch(e=>({rows:[],error:P.errorText(e)})):Promise.resolve({rows:[]});
     const handlersPull=view==='delay'?api.progress.handlers(id):Promise.resolve([]);
-    // 款项、费用和材料页只依赖本页原单，结算汇总由结算等使用它的页面读取。
-    const withSettlement=!['material','materials','payments','collection','expenses'].includes(view);
+    // 仅结算页消费结算汇总；现场留照不依赖几个跨模块的金额接口。
+    const withSettlement=view==='closure';
+    const readView=view==='node'&&['record','site'].includes(this.nodeFocus)?'site-record':view;
     const [bundle,cameraData,handlers,payment,expenses]=await Promise.all([
-      P.loadProject(this.id,withSettlement),cameraPull,handlersPull,Payments.read(this.id,view),expensePull]);
+      P.loadProject(this.id,withSettlement,readView),cameraPull,handlersPull,Payments.read(this.id,view),expensePull]);
     if(!alive())return;
     if(!bundle.detail || String(bundle.detail.id)!==String(id))throw Error('当前工程不存在或无权查看');
     // 读取由后端按请求岗位授权。缓存岗位只用于已有操作入口。
@@ -1359,6 +1360,33 @@ Page({
  cameraVideoError(){this.setData({playbackError:'画面暂时不可用，请核对摄像头网络或更新播放地址',playbackLoading:false});},
  cameraVideoReady(){this.setData({playbackError:'',playbackLoading:false});},
  reloadCameras(){this.refreshOnline(false);},
+ async reloadFollowups(){
+   if(!this.data.followupsUnavailable||this.__historyReload||this.data.busy||this.__inactive||this.__disposed)return;
+   if(!['collection','material'].includes(this.data.view))return;
+   const target=this.__writeTarget, {view,form,plan}=this.data, id=this.id;
+   if(!target||target.scope!==this.recordScope()||target.view!==view||target.project!==id)return;
+   const read=this.__paymentRead;
+   const current=()=>!this.__disposed&&!this.__inactive&&!this.data.busy&&read===this.__paymentRead
+     &&target===this.__writeTarget&&target.scope===this.recordScope()&&id===this.id&&view===this.data.view
+     &&form.stage===this.data.form.stage&&plan?.id===this.data.plan?.id;
+   this.__historyReload=true;
+   try{
+     // Retry history only: rebuilding recordView would clear unsaved adjustments.
+     const rows=await P.loadFollowups(id);
+     if(!current())return;
+     if(!rows){wx.showToast({title:'记录暂未载入，请重试',icon:'none'});return;}
+     const {dunning,materialFollowups}=P.followupRows(rows,this.data.installments);
+     const stage=this.data.installments.find(row=>row.key===form.stage)?.key;
+     this.setData({followupsUnavailable:false,...(view==='collection'
+       ? {dunning:dunning.filter(row=>row.stage===stage)}
+       : {materialFollowups:materialFollowups.filter(row=>row.planId===plan?.id)})});
+   }catch(error){
+     if(!current())return;
+     // Permission or project loss: revoke the old write target instead of restoring its draft.
+     this.__writeTarget=null;
+     this.setData({p:null,hub:null,form:{},fields:[],actions:[],dunning:[],materialFollowups:[],error:P.errorText(error)});
+   }finally{this.__historyReload=false;}
+ },
  reloadProject(){this.__previewClosed=false;return this.refreshOnline(true);},
  home(){Nav.open('/pages/build/home/index');},back(){Nav.back();},
  fail(error){this.setData({error});wx.showToast({title:error,icon:'none'});}
