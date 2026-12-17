@@ -75,6 +75,8 @@ function settlement(value) {
     if (typeof amount !== 'string' || !/^\d{1,19}$/.test(amount)) throw Error('付款核对金额无效');
     result[key + 'Text'] = money(amount);
   }
+  const unpaid = Number(value.unpaidCents);
+  result.canRegister = Number.isSafeInteger(unpaid) && unpaid > 0 && unpaid <= 1e12 && result.overpaidText === '0.00';
   return result;
 }
 function page(value, expectedPage, company, kind) {

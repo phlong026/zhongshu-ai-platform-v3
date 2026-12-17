@@ -31,6 +31,11 @@ function metrics(result, period) {
   const metric = key => {
     const item = Home.metric(key, raw[key], 'owner', result?.oldReceivableView);
     const label = key === 'delivered' && period !== Home.currentPeriod() ? '当月交付' : labels[key] || item.label;
+    if (item.known && key==='materialPayableReview') item.reviewText=item.caption;
+    if (key==='payable' && Number(raw.materialPayableReview?.total)>0) {
+      const pending=Home.metric('materialPayableReview',raw.materialPayableReview,'owner');
+      if(pending.known) item.reviewText='含取消待核 '+raw.materialPayableReview.total+' 笔 · '+pending.value+pending.unit;
+    }
     return {...item, label, unit:!item.known ? '' : ['budgets','handover'].includes(key) ? '单' : key === 'materials' ? '项' : item.unit};
   };
   const business = groups.business.map(metric), engineering = groups.engineering.map(metric);

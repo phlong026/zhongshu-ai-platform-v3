@@ -22,6 +22,7 @@
           <text wx:if="{{stageId&&item.stageId===stageId}}" class="plan-badge">原单对应期次</text>
           <text>{{item.triggerLabel&&item.triggerLabel!==item.label?item.triggerLabel+' · ':''}}{{item.dueDate||'无固定日期'}}</text>
         </view>
+        <view wx:if="{{item.verifiedAsOf}}" class="stage-terms">截至 {{item.verifiedAsOf}} · 净收 ¥{{item.verifiedCollectedText}} · 待收 ¥{{item.verifiedBalanceText}}</view>
         <text wx:if="{{showIds&&item.stageId}}" class="plan-id" selectable>期次 {{item.stageId}}</text>
       </view>
     </view>

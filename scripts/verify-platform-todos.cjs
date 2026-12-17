@@ -325,9 +325,11 @@ ok('nav-sync');
   const template = filename.replace(/\.js$/, '.wxml');
   const realRequire = createRequire(filename);
   let definition;
-  const post = {postId:'7',orgId:'9',orgType:'store',roleCode:'sales'};
+  const storage = new Map();
+  const post = {postId:'7',userId:'17',orgId:'9',orgType:'store',roleCode:'sales'};
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
-    Page: d => definition = d, wx: {showToast(){}},
+    Page: d => definition = d, wx: {showToast(){},getStorageSync:k=>storage.get(k),
+      setStorageSync:(k,v)=>storage.set(k,v),removeStorageSync:k=>storage.delete(k)},
     require: n => n === '../../api/http' ? {token:()=> 'session',sessionGeneration:()=>1}
       : n === '../../api/auth' ? {currentApiPost:()=>post} : realRequire(n)
   }, {filename});
@@ -345,7 +347,7 @@ ok('nav-sync');
         assert.equal(id,'900'); return [{contract:{id:'800',status:contractStatus}, stages:stages(),declarations}];
       }}, quotes:{list:async()=>[]}, stages:{collect(){calls++;throw Error('本测试不提交普通收款');},
         async resubmitCollectionDeclaration(stageId,id,body,key){
-          typed.push({stageId,id,body,key});declarations=declarations.filter(d=>d.id!==id);return {stageStatus:'PENDING_CONFIRMATION'};
+          typed.push({stageId,id,body,key});declarations=declarations.filter(d=>d.id!==id);return {stageStatus:'PENDING_CONFIRMATION',declarationId:'112'};
         }}}
     };
     p.onLoad(Object.fromEntries(new URL('https://isolated.test'+url).searchParams)); p.onShow(); await flush(); return p;

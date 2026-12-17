@@ -26,14 +26,18 @@ const ENUM = { CONFIRMED: '确认到店', PENDING: '待确认', DECLINED: '暂�
   CUSTOMER: '客户退款', EXPENSE: '支出退回', COMPANY: '公司资金', PERSONAL: '个人垫付', ADVANCE: '垫付款', EXTERNAL_CUSTOM: '外部定制' };
 const text = value => value == null || value === '' ? '—' : ['string', 'number', 'boolean'].includes(typeof value) ? String(value) : '—';
 const status = value => STATUS[value] || text(value);
-const date = value => text(value).replace('T', ' ').replace(/\.\d+(Z)?$/, '$1');
+const DATE_FIELDS = new Set(['date', 'dueDate', 'createTime', 'nextVisitDate', 'lastFollowAt', 'appointmentAt', 'nextContactOn',
+  'signedDate', 'actualStartAt', 'deliveredAt', 'settledAt', 'archivedAt']);
+const ENUM_FIELDS = new Set(['invitationResult', 'selectionMode', 'sourceType', 'fundingType', 'refundDirection']);
+const date = value => text(value).replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?(Z|[+-]\d{2}:\d{2})?$/, '$1 $2$3');
 const workflowTime = value => require('../../utils/platform-messages').formatTime(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
 const brand = row => row.brandState === 'AMBIGUOUS' ? '品牌归属待核对' : row.brandState === 'UNASSIGNED' ? '未关联品牌' : text(row.brandName);
 const title = kind => SECTIONS.concat(FINANCE).find(item => item.key === kind)?.label || '总部详情';
 function fields(row, names) {
   return Object.entries(names).filter(([key]) => row[key] !== null && row[key] !== undefined && row[key] !== '').map(([key, label]) => ({
     label, value: key.endsWith('Cents') ? money(row[key]) : typeof row[key] === 'boolean' ? row[key] ? '是' : '否'
-      : key === 'customDirection' || SITE_OBSERVATIONS[key] ? text(row[key]) : key === 'status' ? status(row[key]) : ENUM[row[key]] || date(row[key])
+      : key === 'status' ? status(row[key]) : DATE_FIELDS.has(key) ? date(row[key])
+      : ENUM_FIELDS.has(key) && Object.prototype.hasOwnProperty.call(ENUM, row[key]) ? ENUM[row[key]] : text(row[key])
   }));
 }
 const measurementObservations = row => fields(row, SITE_OBSERVATIONS);
@@ -50,9 +54,11 @@ function page(value, expectedPage, readonly = true) {
       || readonly && (value.readOnly !== true || value.pageNo !== expectedPage)) throw Error('分页数据不完整，请刷新重试');
   return value;
 }
+const financeStatus = (kind,row) => kind==='payables' && row.materialReviewPending===true
+  ? '材料取消待核 · '+status(row.status) : status(row.status);
 function card(kind, row) {
   const result = { id: api.id(row.id), name: text(row.name), companyId: api.id(row.companyId), companyName: text(row.companyName),
-    brandName: brand(row), status: status(row.status), amount: '', lines: [] };
+    brandName: brand(row), status: financeStatus(kind,row), amount: '', lines: [] };
   if (kind === 'customers') {
     result.lines = [row.phone && '电话 ' + row.phone, row.ownerName && '跟进人 ' + row.ownerName, row.nextVisitDate && '下次联系 ' + date(row.nextVisitDate)].filter(Boolean);
     const workflow = row.workflow || {};
@@ -133,7 +139,7 @@ function project(row, register) {
 }
 function finance(kind, row, register) {
   if (row.readOnly !== true) throw Error('当前财务记录不是总部只读视图');
-  return { id: api.id(row.id), name: text(row.name), companyId: api.id(row.companyId), companyName: text(row.companyName), brandName: brand(row), status: status(row.status),
+  return { id: api.id(row.id), name: text(row.name), companyId: api.id(row.companyId), companyName: text(row.companyName), brandName: brand(row), status: financeStatus(kind,row),
     fields: fields(row, FINANCE_FIELDS), files: kind !== 'payables' && row.assetId ? [register({ type: 'finance', kind, id: api.id(row.id), assetId: api.id(row.assetId) }, '登记凭证')] : [] };
 }
 function books(rows) {
@@ -172,11 +178,18 @@ function accounting(value,scope) {
 }
 function ledger(value,scope) {
   if (!value || !value.summary || !Array.isArray(value.entries)) throw Error('账本数据不完整');
-  const names = { received_cents: '已收款', paid_cents: '已付款', refunded_cents: '客户退款', expense_refunded_cents: '支出退回', committed_cents: '应付总额', outstanding_cents: '待付款', receivable_cents: '待收款' };
-  const types = { RECEIPT: '收款', PAYABLE: '应付', PAYMENT: '付款', ADVANCE: '垫付', REFUND: '客户退款', EXPENSE_REFUND: '支出退回' };
+  const names = { received_cents: '已收款', paid_cents: '已付款', refunded_cents: '客户退款', expense_refunded_cents: '支出退回', committed_cents: '已确认成本' };
+  const Commitments = require('../../utils/ledger-commitments');
+  const split=Commitments.payableRows(value.summary);
+  const summary=Object.entries(names).map(([key,label])=>({label,value:money(value.summary[key],{na:'—'})}));
+  const expanded=scope==='company'?[]:[Commitments.receivable(value.summary,value.accounting,scope)];
+  expanded.push(...split);
+  summary.push(...expanded.map(row=>({label:row.label,value:row.value==='—'?'—':'¥ '+row.value})));
+  if (!split.length) summary.push({label:'待付（旧口径）',value:money(value.summary.outstanding_cents,{na:'—'})});
+  const types = { ALLOCATED_COST:'分入费用', CONFIRMED_ENGINEERING_COST:'已确认工程费用 · 待挂账', RECEIPT: '收款', PAYABLE: '应付', PAYMENT: '付款', ADVANCE: '垫付', REFUND: '客户退款', EXPENSE_REFUND: '支出退回' };
   const kinds = { RECEIPT: 'receipts', PAYABLE: 'payables', PAYMENT: 'payments', ADVANCE: 'payments', REFUND: 'refunds', EXPENSE_REFUND: 'refunds' };
-  return { accounting:accounting(value.accounting,scope), summary: Object.entries(names).map(([key, label]) => ({ label, value: money(value.summary[key]) })), truncated: value.truncated === true,
+  return { accounting:accounting(value.accounting,scope), summary, balanceNotice:split[0]?.notice, truncated: value.truncated === true,
     entries: value.entries.map((row, index) => ({ id: api.id(row.id), key: row.type + ':' + row.id + ':' + index, kind: kinds[row.type] || '', type: types[row.type] || text(row.type),
-      name: text(row.name), date: date(row.date), amount: money(row.amount_cents), status: status(row.status), note: row.note || '', counterparty: row.counterparty || '' })) };
+      name: text(row.name), date: date(row.date), amount: money(row.amount_cents), status: Commitments.holdLabel(row.payable_hold) || status(row.status), note: row.note || '', counterparty: row.counterparty || '' })) };
 }
 module.exports = { SECTIONS, FINANCE, STEP_NAMES, context, page, card, customer, records, documents, siteRecords, project, finance, books, ledger, title, text, money, measurementObservations };

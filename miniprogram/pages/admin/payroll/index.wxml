@@ -27,9 +27,9 @@
         <block wx:if="{{settlement}}"><view class="accounting-metrics"><view><text>{{detail.assessment?'本月应付':'当前应发'}}</text><text>¥ {{settlement.dueText}}</text></view><view><text>实际已发</text><text>¥ {{settlement.paidText}}</text></view><view><text>未发</text><text>¥ {{settlement.unpaidText}}</text></view></view>
           <text class="accounting-muted">已核实公司付款 {{settlement.paymentCount}} 笔，合计 ¥{{settlement.grossText}}，支出退回 ¥{{settlement.refundedText}}。</text>
           <button wx:if="{{context.canWrite&&settlement.latestPaymentId}}" class="accounting-link" bindtap="openPaymentSource">查看最近一笔付款原单</button>
-          <text wx:if="{{settlement.overpaidText!=='0.00'}}" class="accounting-error">超过当前应发 ¥{{settlement.overpaidText}}</text>
+          <text wx:if="{{settlement.overpaidText!=='0.00'}}" class="accounting-error">多发待核 ¥{{settlement.overpaidText}}，请财务核对付款原单。</text>
           <text class="accounting-muted">仅含该岗位本月关联原单，历史付款请查原账。</text>
-          <button wx:if="{{context.canWrite&&detail.id===settlement.currentRecordId&&(!detail.assessment||(review.status==='APPROVED'&&settlement.unpaidText!=='0.00'))}}" class="accounting-link" bindtap="openPayment">登记薪酬付款</button>
+          <button wx:if="{{context.canWrite&&detail.id===settlement.currentRecordId&&settlement.canRegister&&(!detail.assessment||review.status==='APPROVED')}}" class="accounting-link" bindtap="openPayment">登记薪酬付款</button>
         </block><block wx:else><text class="accounting-muted">{{settlementError||'正在核对付款原单…'}}</text><button wx:if="{{settlementError}}" class="accounting-link" bindtap="loadSettlement">重新核对原单</button></block>
       </view>
       <view wx:if="{{detail.rule}}" class="accounting-card"><text class="accounting-title">本版本引用的规则 V{{detail.rule.version}}</text><template is="ruleText" data="{{rule:detail.rule}}"/></view>
