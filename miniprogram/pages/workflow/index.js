@@ -520,8 +520,9 @@ Page({
    });
   }});
  },
- // S1-14 回款办理（R11 collect）：PENDING 期款弹层表单，业务岗（collect={sales,sales-lead,boss}）办理，写通 B1 账簿
+ // 业务岗只申报，实收以财务核实为准。
  platCollect(e){
+  if(this.data.busy)return;
   if(!this.data.canCollect)return this.fail('当前岗位不能办理回款');
   const stageId=e.currentTarget.dataset.stageId;
   if(!stageId)return this.fail('期款标识缺失，请刷新后重试');
@@ -535,13 +536,18 @@ Page({
   const candidates=this.todoDeclaration?[this.data.todoCollectionReturn]:(this.data.salesContracts||[]).flatMap(c=>c.declarations||[]);
   const returned=candidates.find(d=>d?.id===declarationId&&d.stageId===String(stageId)&&d.status==='RETURNED');
   if(declarationId&&!returned)return this.setData({modal:'',contractError:'这笔退回申报已变动，请刷新后核对。'});
-  return this.setData({modal:'collect',error:'',contractError:'',collectStageId:stageId,collectReplacementId:returned?.id||'',
+  const recovery=require('./declaration-recovery');
+  let saved;
+  try{saved=recovery.slot(this,wx,stageId,returned?.id).read();}
+  catch(_){return this.setData({modal:'',contractError:'无法读取原申报，请刷新身份并检查本机存储后重试。',todoCollectionError:'无法读取原申报，请刷新后核对。'});}
+  this.__collectKey=saved?.key||'';
+  return this.setData({modal:'collect',collectPending:!!saved,error:saved?'上次申报结果待核对，未受理时才会按原资料重试。':'',contractError:'',collectStageId:stageId,collectReplacementId:returned?.id||'',
    collectStageText:(ctx.stageText||'期款')+' · 剩余可收 ¥'+(ctx.balanceText||ctx.amountText||'0'),
-   collectForm:{method:returned?.method||'bank',accountName:returned?.accountName||'',transactionNo:returned?.transactionNo||'',receivedDate:returned?.date||PF.today(),amount:returned?.amountText||(ctx.balanceText||ctx.amountText||'')}});
+   collectForm:saved?recovery.form(saved):{method:returned?.method||'bank',accountName:returned?.accountName||'',transactionNo:returned?.transactionNo||'',receivedDate:returned?.date||PF.today(),amount:returned?.amountText||(ctx.balanceText||ctx.amountText||'')}});
  },
- platCollectInput(e){const key=e.currentTarget.dataset.key;this.setData({['collectForm.'+key]:e.detail.value,error:''});},
- platCollectPick(e){const values=['bank','cash'];this.setData({['collectForm.method']:values[Number(e.detail.value)]||'bank',error:''});},
- platCollectSubmit(){
+ platCollectInput(e){if(this.data.busy||this.data.collectPending)return;const key=e.currentTarget.dataset.key;this.setData({['collectForm.'+key]:e.detail.value,error:''});},
+ platCollectPick(e){if(this.data.busy||this.data.collectPending)return;const values=['bank','cash'];this.setData({['collectForm.method']:values[Number(e.detail.value)]||'bank',error:''});},
+ async platCollectSubmit(){
   if(this.data.busy||this.data.modal!=='collect')return;
   const form=this.data.collectForm||{},stageId=this.data.collectStageId,replacementId=this.data.collectReplacementId;
   const fail=msg=>this.setData({error:msg});
@@ -556,29 +562,60 @@ Page({
   }
   const err=PF.collectError(form);
   if(err)return fail(err);
-  const action=replacementId?'collection-resubmit':'collect';
-  const target=replacementId?String(stageId)+':'+replacementId:stageId;
-  const key=this.platformCommandFor(action,target);
-  const gen=this.__loadGen=(this.__loadGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
-  this.setData({busy:true,error:''});
-  // 旧服务端不认识明确重提入口时失败，不改走普通申报，以免旧逻辑误关闭其他退回单。
+  const recovery=require('./declaration-recovery');
   const stages=this.platformSalesApi().stages;
-  const body={amountCents:PF.toCents(form.amount),method:form.method,accountName:(form.accountName||'').trim()||undefined,transactionNo:(form.transactionNo||'').trim()||undefined,receivedDate:form.receivedDate||undefined};
-  const request=replacementId?stages.resubmitCollectionDeclaration(stageId,replacementId,body,key):stages.collect(stageId,body,key);
-  return request.then((result)=>{
-   if(this.stale(gen,sessionGen,postKey))return;
-   this.platformDropCommandFor(action,target);this.setData({busy:false,modal:'',error:''});
-   wx.showToast({title:result&&result.stageStatus==='PENDING_CONFIRMATION'?'已提交，待财务核实':'已核实回款',icon:'none'});
-   this.loadPlatformContract();
-  }).catch(err2=>{
-   if(this.handle401(err2,sessionGen))return;
-   if(this.stale(gen,sessionGen,postKey))return;
+  let slot,entry;
+  try{
+   slot=recovery.slot(this,wx,stageId,replacementId);
+   entry=slot.read();
+   if((entry?.key||'')!==this.__collectKey)return fail('原申报已变化，请关闭后重新打开核对。');
+   if(!entry){
+    const key=PF.commandKey(replacementId?'collection-resubmit':'collect');
+    entry=slot.save(key,{amountCents:PF.toCents(form.amount),method:form.method,accountName:(form.accountName||'').trim()||undefined,
+     transactionNo:(form.transactionNo||'').trim()||undefined,receivedDate:form.receivedDate});
+   }
+  }catch(_){return fail('无法保存或读取原申报，请检查登录身份和本机存储；未发送。');}
+  const gen=this.__loadGen=(this.__loadGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
+  const stale=()=>this.stale(gen,sessionGen,postKey);
+  const {body,key}=entry;
+  let checking=!!this.__collectKey;
+  this.__collectKey=key;
+  this.setData({busy:true,collectPending:true,error:''});
+  let title;
+  try{
+   if(checking){
+    const receipt=await stages.declarationResult(stageId,key);
+    if(stale())return;
+    title=recovery.resultMessage(receipt);
+    if(!title){
+     if(receipt?.state!=='NOT_REGISTERED'||receipt.declarationId!=null||receipt.receiptId!=null||receipt.id!=null||
+       recovery.slot(this,wx,stageId,replacementId).read()?.key!==key)throw Error('unverified');
+     checking=false;
+    }
+   }
+   if(!title){
+    // 原单重提不可降级为新申报；同额现金只能在上一笔已明确后使用新键。
+    const result=await (replacementId?stages.resubmitCollectionDeclaration(stageId,replacementId,body,key):stages.collect(stageId,body,key));
+    if(stale())return;
+    if(result?.stageStatus==='PENDING_CONFIRMATION')title=recovery.resultMessage({state:'PENDING',declarationId:result.declarationId});
+    if(!title)throw Error('unverified');
+   }
+   slot.clear(key);
+  }catch(error){
+   if(this.handle401(error,sessionGen)||stale())return;
    this.setData({busy:false});
-   if((err2&&err2.code)!==-1)this.platformDropCommandFor(action,target);
-   if(replacementId&&(Number(err2?.statusCode)===404||Number(err2?.code)===404))
+   if(checking||!recovery.rejected(error))return fail('申报结果待核对，请按原资料核对重试，不要另建一笔。');
+   try{slot.clear(key);}catch(_){return fail('未能清除原请求，请核对原单。');}
+   this.__collectKey='';
+   this.setData({collectPending:false});
+   if(replacementId&&(Number(error?.statusCode)===404||Number(error?.code)===404))
     return fail('暂无法按原单重新申报，请稍后重试，不要另建一笔。');
-   fail(PF.errorMessageSales(err2));
-  });
+   return fail(PF.errorMessageSales(error));
+  }
+  this.__collectKey='';
+  this.setData({busy:false,modal:'',collectPending:false,error:''});
+  wx.showToast({title,icon:'none'});
+  this.loadPlatformContract();
  },
  loadPlatformDelivery(){
   const PFc=this.__pf;
@@ -694,6 +731,8 @@ Page({
    this.setData({role:Job.roles[post.roleCode]||post.roleCode,isBossView:['boss','owner'].includes(post.roleCode),saleWrite:PF.can(post,'saleWrite')});
   }
   if(!post||PF.pageMode(http.token(),post)!=='api')return;
+  // Foregrounding the same form must not invalidate the only in-flight claim's callback.
+  if(this.data.modal==='collect'&&this.data.busy&&this.__collectKey)return;
   const v=this.data.view;
   if(v==='customers')this.loadPlatformList();
   else if(v==='budget')this.loadPlatformBudget();
