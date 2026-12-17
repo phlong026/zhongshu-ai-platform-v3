@@ -54,15 +54,16 @@ module.exports=()=>({
   if(append&&retry)append=false;
   if(this.__listFlight&&this.__listFlight.query===query&&this.__listFlight.append===append&&this.__listFlight.gen===this.__loadGen)return this.__listFlight.promise;
   const gen=this.__loadGen=(this.__loadGen||0)+1,retain=this.__loadedQuery===query;
-  const lastPage=append?(this.__pageNo||0)+1:retain||retry?.compact?Math.max(1,this.__pageNo||1,retry?.lastPage||1):1;
+  const lastPage=append?(this.__pageNo||0)+1:retain||retry?.compact||retry?.legacy?Math.max(1,this.__pageNo||1,retry?.lastPage||1):1;
   const displaySize=append?this.data.pageSize+10:retry?.displaySize??this.data.pageSize;
   const windowed=lastPage<=MAX_WINDOW_PAGES,mergeAppend=append&&!windowed;
   const firstPage=mergeAppend?lastPage:1;
   const flight={query,gen,append,promise:null};this.__listFlight=flight;
   if(!append&&!retain)this.__loadedQuery='';
   if(!append||windowed)this.setData(retain?{platformStatus:'ready',platformRefreshing:true,platformError:'',authError:false}:{platformStatus:'loading',platformRefreshing:false,platformError:'',authError:false,customers:[],visibleCustomers:[],filteredCustomers:[],selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,hasMore:false,emptyText:'正在加载客户…'});
-  const drift={},prefixChanged={};
-  const compact=!!retry?.compact||retain&&!append&&!windowed&&!!this.__prefix;
+  const drift={},prefixChanged={},prefixMissing={};
+  const legacy=!!retry?.legacy;
+  const compact=!legacy&&(!!retry?.compact||retain&&!append&&!windowed&&!!this.__prefix);
   flight.promise=(async()=>{
    const ids=new Set(mergeAppend?this.data.customers.map(row=>String(row.id)):[]);
    let list=[],total=0,loadedPage=firstPage,lastCount=0,expectedTotal=mergeAppend?this.__total:null,prefix=mergeAppend?this.__prefix:null;
@@ -74,9 +75,11 @@ module.exports=()=>({
     const width=windowed?lastPage:compact?(remaining>=4?4:remaining>=2?2:1):1;
     const pageNo=(block-1)/width+1,batchSize=width*SERVER_PAGE_SIZE;
     block+=width;
-    const res=await this.__crmApi.customers.page(pageNo,batchSize,keyword||undefined,tab==='all'?undefined:tab.toUpperCase(),true,prefix);
+    const res=await this.__crmApi.customers.page(pageNo,batchSize,keyword||undefined,tab==='all'?undefined:tab.toUpperCase(),!legacy,prefix);
     if(this.stale(gen,sessionGen,postKey))return;
-    if(res?.changed||((prefix||compact)&&!res?.prefix))throw prefixChanged;
+    if(res?.changed)throw prefixChanged;
+    if((prefix||compact)&&!res?.prefix)throw prefixMissing;
+    if(legacy&&(!Array.isArray(res?.list)||!Number.isSafeInteger(res.total)||res.total<0))throw drift;
     prefix=res?.prefix||null;
     const rows=res&&res.list||[];
     total=typeof(res&&res.total)==='number'?res.total:ids.size+rows.length;
@@ -86,7 +89,7 @@ module.exports=()=>({
      const id=String(row.id);if(ids.has(id))throw drift;ids.add(id);
     }
     list=list.concat(rows);lastCount=rows.length;loadedPage=Math.max(1,Math.ceil(ids.size/SERVER_PAGE_SIZE));
-    if((windowed||compact)&&typeof res?.total==='number'&&ids.size!==Math.min(total,pageNo*batchSize))throw drift;
+    if((windowed||compact||legacy)&&typeof res?.total==='number'&&ids.size!==Math.min(total,pageNo*batchSize))throw drift;
     if(!rows.length||pageNo*batchSize>=total){
      if(typeof res?.total==='number'&&ids.size!==total)throw drift;
      break;
@@ -107,14 +110,18 @@ module.exports=()=>({
   }).catch(err=>{
    if(this.handle401(err,sessionGen))return;
    if(this.stale(gen,sessionGen,postKey))return;
-   if(err===prefixChanged){
-    this.__prefixRetry={query,stage:this.data.selectedStage};
-    this.__prefix=null;this.__pageNo=0;this.__loadedQuery='';this.__listRetry=compact?{query,lastPage,displaySize,compact}:null;this.__serverHasMore=false;
-    this.setData({platformStatus:'degraded',platformRefreshing:false,platformError:'客户名单已变化，请重试',pageSize:10,selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,customers:[],filteredCustomers:[],visibleCustomers:[],tabs:[],hasMore:false});
+   if(err===prefixChanged||err===prefixMissing){
+    this.__prefixRetry={query,stage:this.__prefixRetry?.stage||this.data.selectedStage};
+    this.__prefix=null;this.__pageNo=0;this.__loadedQuery='';this.__serverHasMore=false;
+    // A deployment rollback may no longer provide a prefix. Discard every old row;
+    // the next explicit retry replays all original 50-item pages into a private list.
+    this.__listRetry=err===prefixMissing?{query,lastPage,displaySize,legacy:true}
+      :compact?{query,lastPage,displaySize,compact}:null;
+    this.setData({platformStatus:'degraded',platformRefreshing:false,platformError:err===prefixMissing?'名单暂时无法校验，请重试':'客户名单已变化，请重试',pageSize:10,selectedStage:'',stageOverview:EMPTY_STAGE_OVERVIEW,customers:[],filteredCustomers:[],visibleCustomers:[],tabs:[],hasMore:false});
     return;
    }
    if(err===drift){
-    this.__listRetry={query,lastPage,displaySize,compact};
+    this.__listRetry={query,lastPage,displaySize,compact,legacy};
     this.setData({platformStatus:retain?'ready':'degraded',platformRefreshing:false,platformError:'客户名单正在变化，请重试'});
     return;
    }
