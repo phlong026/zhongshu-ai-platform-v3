@@ -5,9 +5,11 @@
   <view class="detail-heading">
    <text wx:if="{{!ownerMode}}" class="metric-title">{{title}}</text>
    <button wx:if="{{noteText}}" class="definition-trigger" bindtap="openDefinition" aria-label="查看{{title}}统计口径">口径<text class="definition-icon">?</text></button>
-   <picker wx:if="{{monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
+   <picker wx:if="{{historicalLimit&&monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" end="{{historicalLimit}}" bindchange="month" aria-label="查看历史月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
+   <picker wx:elif="{{monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
    <text wx:elif="{{ready&&!ownerMode}}" class="muted">当前</text>
   </view>
+  <text wx:if="{{intervalLabel}}" class="detail-note">统计期间：{{intervalLabel}}</text>
   <view wx:if="{{metric.oldReceivableView}}" class="muted">{{metric.caption}}</view>
   <view wx:if="{{metric.reviewCount}}" class="muted">{{metric.caption}}，按项目和原约定期次去重。待核金额未计入，请财务核对原收据。</view>
   <view class="detail-number {{metric.value.length>12?'compact-number':''}}"><text class="number-value">{{metric.value||'—'}}</text><text class="number-unit">{{metric.unit}}</text></view>
@@ -33,7 +35,7 @@
   </view>
  </view>
  <view wx:else class="records"><view wx:for="{{rows}}" wx:key="key" class="record"><view class="record-head"><text>{{item.title}}</text><text wx:if="{{item.amountText&&item.amountText!=='0'}}" class="amount">¥{{item.amountText}}</text></view><text class="record-subtitle">{{item.subtitle}}</text><text wx:if="{{key==='projectDueReview'}}" class="record-subtitle">合同与工程归属待核对</text><text wx:if="{{item.source_type==='project-receivable'}}" class="record-subtitle">工程原约定</text><text wx:if="{{item.source_type==='receivable'}}" class="record-subtitle">财务合同期次</text><view class="record-bottom"><text>{{item.dateSource}}{{item.date?(item.dateSource?' · ':'')+item.date:item.dateSource?'':monthly?'实际日期待核':'无约定日期'}}</text><button wx:if="{{item.url}}" data-key="{{item.key}}" bindtap="open">{{item.action}}<image src="/assets/creation-chevron.png"/></button></view></view></view>
- <view wx:if="{{loading}}" class="empty">正在加载明细…</view><view wx:elif="{{ready&&!rows.length&&!error}}" class="empty">{{metric.oldReceivableView?'暂无法核实此类待收':metric.reviewCount?'暂无可列出的已核待收':monthly?'该月份暂无对应业务记录':'当前暂无此类未结事项'}}</view><button wx:if="{{more&&!loading&&!error&&!stale}}" class="more" bindtap="more">加载更多</button>
+ <view wx:if="{{loading}}" class="empty">正在加载明细…</view><view wx:elif="{{ready&&!rows.length&&!error}}" class="empty">{{metric.oldReceivableView?'暂无法核实此类待收':metric.reviewCount?'暂无可列出的已核待收':monthly?(intervalLabel?'该期间暂无对应业务记录':'该月份暂无对应业务记录'):'当前暂无此类未结事项'}}</view><button wx:if="{{more&&!loading&&!error&&!stale}}" class="more" bindtap="more">加载更多</button>
 </view>
 <view wx:if="{{showDefinition&&noteText}}" class="overlay" catchtap="closeDefinition" catchtouchmove="noop">
  <view class="budget-sheet definition-sheet" catchtap="noop" aria-role="dialog" aria-label="{{title}}统计口径">
