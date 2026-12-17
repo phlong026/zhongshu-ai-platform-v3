@@ -232,7 +232,10 @@ public class EngClosureService {
             planService.requireValidAsset(post, cmd.assetId(),
                     Set.of("ENG_SITE_PHOTO", "ENG_DRAWING", "FIN_VOUCHER", "CONTRACT_ATTACHMENT"), "结算");
         }
-        LocalDate date = cmd.date() == null ? LocalDate.now() : cmd.date();
+        LocalDate date = EngGuard.actualDate(cmd.date(), "结算日期不能晚于今天");
+        if (date.isBefore(closure.getDeliveredAt())) {
+            throw exception(ENGINEERING_INPUT_INVALID, "结算日期不能早于交付日期");
+        }
         closures.updateById(new FrEngClosureDO().setId(closure.getId())
                 .setSettledAt(date).setSettleNote(StrUtil.trim(cmd.note()))
                 .setSettleAssetId(cmd.assetId()).setSettledBy(post.userId()));

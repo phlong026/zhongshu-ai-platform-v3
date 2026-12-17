@@ -97,7 +97,11 @@ public class EngPlanService {
      */
     public record PrepareCommand(BigDecimal total, BigDecimal signAfter, BigDecimal baseDone, BigDecimal capDone,
                                  Long contractAssetId, String note, String workers, List<NodeInput> nodes,
-                                 Integer paymentPlanVersion) {
+                                 Integer paymentPlanVersion, boolean clearWorkers) {
+        public PrepareCommand(BigDecimal total,BigDecimal signAfter,BigDecimal baseDone,BigDecimal capDone,
+                              Long asset,String note,String workers,List<NodeInput> nodes,Integer version) {
+            this(total,signAfter,baseDone,capDone,asset,note,workers,nodes,version,false);
+        }
         public PrepareCommand(BigDecimal total,BigDecimal signAfter,BigDecimal baseDone,BigDecimal capDone,
                               Long asset,String note,String workers,List<NodeInput> nodes) {
             this(total,signAfter,baseDone,capDone,asset,note,workers,nodes,null);
@@ -197,6 +201,17 @@ public class EngPlanService {
         if (StrUtil.isBlank(cmd.note()) || cmd.note().length() > 1000) {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写开工准备记录");
         }
+        // 兼容旧空串和省略字段。清空只能由单独指令表达；不能把纯分隔符解析成清空。
+        List<String> crew = null;
+        if (cmd.clearWorkers()) {
+            if (StrUtil.isNotBlank(cmd.workers()))
+                throw exception(ENGINEERING_INPUT_INVALID, "请确认要清空还是更新施工班组");
+            crew = List.of();
+        } else if (StrUtil.isNotBlank(cmd.workers())) {
+            crew = java.util.Arrays.stream(cmd.workers().split("[,，、\\s]+"))
+                    .map(String::strip).filter(StrUtil::isNotBlank).toList();
+            if (crew.isEmpty()) throw exception(ENGINEERING_INPUT_INVALID, "请填写施工班组名称");
+        }
         // M07-T03/I04：合同凭据资产域侧校验（本组织+ACCEPTED+工程/合同类型）
         requireValidAsset(post, contractAssetId,
                 java.util.Set.of("ENG_DRAWING", "ENG_SITE_PHOTO", "CONTRACT_ATTACHMENT"), "开工合同");
@@ -222,10 +237,8 @@ public class EngPlanService {
                 .setPreparedNote(cmd.note())
                 .setPreparedAt(java.time.OffsetDateTime.now()));
         // prepared_workers JSONB 走 JdbcTemplate CAST（红线：jsonb 列禁 MyBatis-Plus 直写）
-        if (cmd.workers() != null && !cmd.workers().isBlank()) {
-            String workersJson = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(
-                    java.util.Arrays.stream(cmd.workers().split("[,，、\\s]+"))
-                            .map(String::trim).filter(w -> !w.isEmpty()).toList());
+        if (crew != null) {
+            String workersJson = JsonUtils.toJsonString(crew);
             jdbcTemplate.update("UPDATE fr_eng_project SET prepared_workers = CAST(? AS jsonb) "
                     + "WHERE id = ? AND company_id = ?", workersJson, projectId, post.orgId());
         }
@@ -262,6 +275,7 @@ public class EngPlanService {
         m.put("note", cmd.note());
         if(cmd.paymentPlanVersion()!=null) m.put("paymentPlanVersion",cmd.paymentPlanVersion());
         if(cmd.workers()!=null) m.put("workers",cmd.workers());
+        if(cmd.clearWorkers()) m.put("clearWorkers",true);
         if(cmd.nodes()!=null) m.put("nodes",cmd.nodes());
         return m;
     }

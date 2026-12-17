@@ -3094,6 +3094,13 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                 ownerEvidence, validEvidence, "交付");
         var revised = new EngClosureService.DeliverCommand(delivery.date(), delivery.recipient(),
                 ownerEvidence, validEvidence, "改写交付备注");
+        for (var invalidDate : List.of(delivery.date().minusDays(1), EngGuard.actualDate(null).plusDays(1))) {
+            var badDate = new EngClosureService.SettleCommand(invalidDate, "核对结算", validEvidence);
+            assertThatThrownBy(() -> as(engineer, () -> closuresService.settle(engineer, projectId, badDate, idem())))
+                    .isInstanceOf(ServiceException.class).hasMessageContaining("结算日期");
+            assertThat(jdbc.queryForObject("SELECT settled_at FROM fr_eng_closure WHERE project_id=?",
+                    java.time.LocalDate.class, projectId)).isNull();
+        }
         var settlement = new EngClosureService.SettleCommand(delivery.date(), "核对结算", validEvidence);
         var invalidEvidence = new EngClosureService.SettleCommand(delivery.date(), "核对结算", fakeId);
         cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError(
@@ -3337,6 +3344,78 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void projectProjectionKeepsScopedSummaryAndDetectsChangesBelowFirstPage() throws Exception {
+        var other=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
+        var outside=fixture.store();
+        long base=IDS.addAndGet(220);
+        jdbc.update("""
+            INSERT INTO fr_eng_project(id,company_id,source_type,manager_user_id,assigned_engineer_user_id,
+              name,author_user_id,update_time)
+            SELECT ?+n,?,'MANUAL',?,CASE WHEN n<=199 THEN ? END,'项目100%-'||n,?,
+                now()+n*interval '1 second'
+            FROM generate_series(1,200) AS n
+            """,base,store.orgId(),other.userId(),engineer.userId(),other.userId());
+        jdbc.update("""
+            INSERT INTO fr_eng_project(id,company_id,source_type,manager_user_id,name,author_user_id,update_time)
+            VALUES(?,?,'MANUAL',?,'跨公司不可见',?,now()+interval '1 day')
+            """,base+201,outside.orgId(),engineer.userId(),engineer.userId());
+        currentPost.use(engineer);
+        var controller=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngProjectController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"currentPost",currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller,"projects",projectService);
+        var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var home=projectResponse(mvc,"home",1,false,null);
+        assertThat(home.path("total").asInt()).isEqualTo(200);
+        assertThat(home.path("pending").asInt()).isEqualTo(200);
+        assertThat(home.path("recent").path("id").asLong()).isEqualTo(base+199);
+        assertThat(home.path("recent").has("customer")).isFalse();
+        assertThat(home.path("recent").has("contractTotalCents")).isFalse();
+        assertThat(projectResponse(mvc,null,1,false,null).isArray()).isTrue();
+
+        var first=projectResponse(mvc,"cards",1,false,null);
+        var second=projectResponse(mvc,"cards",2,false,null);
+        var fourth=projectResponse(mvc,"cards",4,false,null);
+        assertThat(first.path("items")).hasSize(50);
+        assertThat(first.path("hasMore").asBoolean()).isTrue();
+        assertThat(second.path("previous").asText()).isEqualTo(first.path("revision").asText());
+        assertThat(fourth.path("items")).hasSize(50);
+        assertThat(fourth.path("hasMore").asBoolean()).isFalse();
+        assertThat(fourth.path("items").get(49).path("id").asLong()).isEqualTo(projectId);
+        var probe=projectResponse(mvc,"cards",4,true,null);
+        assertThat(probe.path("items").size()).isZero();
+        assertThat(probe.path("revision").asText()).hasSize(64).isEqualTo(fourth.path("revision").asText());
+        var filtered=projectResponse(mvc,"cards",4,false,"100%");
+        assertThat(filtered.path("items")).hasSize(49);
+        assertThat(filtered.path("revision").asText()).isNotEqualTo(probe.path("revision").asText());
+        // Node-only changes need not advance a project's update_time.
+        jdbc.update("UPDATE fr_eng_plan_node SET status='DONE' WHERE id=?",nodeId);
+        var progress=projectResponse(mvc,"cards",4,true,null);
+        assertThat(progress.path("revision").asText()).isNotEqualTo(probe.path("revision").asText());
+        assertThat(projectResponse(mvc,"cards",4,false,null).path("items").get(49).path("completedNodes").asInt()).isOne();
+        jdbc.update("UPDATE fr_eng_project SET name='已更名' WHERE id=?",base+151);
+        assertThat(projectResponse(mvc,"cards",2,false,null).path("previous").asText())
+            .isNotEqualTo(first.path("revision").asText());
+        jdbc.update("UPDATE fr_eng_project SET assigned_engineer_user_id=NULL WHERE id=?",base+199);
+        assertThat(projectResponse(mvc,"home",1,false,null).path("total").asInt()).isEqualTo(199);
+        currentPost.use(ledgerFinance);
+        assertThat(projectResponse(mvc,"home",1,false,null).path("total").asInt()).isEqualTo(201);
+        jdbc.update("DELETE FROM fr_eng_project WHERE id>? AND id<=? AND company_id IN (?,?)",
+                base,base+201,store.orgId(),outside.orgId());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode projectResponse(org.springframework.test.web.servlet.MockMvc mvc,
+            String projection,int page,boolean probe,String keyword) throws Exception {
+        var request=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/franchise/engineering/projects")
+                .param("page",String.valueOf(page)).param("pageSize","50");
+        if(projection!=null)request.param("projection",projection);
+        if(probe)request.param("probe","true");
+        if(keyword!=null)request.param("keyword",keyword);
+        var response=mvc.perform(request).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.getContentAsByteArray()).path("data");
+    }
+
+    @Test
     void largeOrganizationListFiltersManagerAndAssignedEngineerBeforeReturningRows() {
         var another=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
         var otherStore=fixture.store();
@@ -3523,6 +3602,69 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         jdbc.update("INSERT INTO eng_test_asset (id, asset_type, accepted, org_id) VALUES (?, ?, ?, ?)",
                 id, type, accepted, orgId);
         return id;
+    }
+
+    @Test
+    void b03UneditedCrewSurvivesLaterNoteAndSeparatorsCannotClearIt() {
+        var seed = startCmd(insertAsset("CONTRACT_ATTACHMENT", true, store.orgId()));
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "plans", planService);
+        var body = new java.util.HashMap<String,Object>(Map.of("total",seed.total(),"signAfter",seed.signAfter(),
+                "baseDone",seed.baseDone(),"capDone",seed.capDone(),"contractAssetId",seed.contractAssetId(),
+                "note","原备注","workers","木工班"));
+        var snapshot = (java.util.function.Supplier<String>) () -> jdbc.queryForObject(
+                "SELECT prepared_note || ':' || prepared_workers::text FROM fr_eng_project WHERE company_id=? AND id=?",
+                String.class, store.orgId(), projectId);
+        as(engineer, () -> controller.prepare(projectId,body,idem()));
+        var noteOnly = new java.util.HashMap<>(body);
+        noteOnly.remove("workers");
+        noteOnly.put("note","只改备注");
+        body.put("workers","钢筋班");
+        as(engineer, () -> controller.prepare(projectId,body,idem()));
+        as(engineer, () -> controller.prepare(projectId,noteOnly,idem()));
+        assertThat(snapshot.get()).isEqualTo("只改备注:[\"钢筋班\"]");
+        body.put("note","不应保存");
+        for (String invalid : List.of("、，,", "　 、 ")) {
+            body.put("workers",invalid);
+            assertError(() -> as(engineer, () -> controller.prepare(projectId,body,idem())), ENGINEERING_INPUT_INVALID);
+            assertThat(snapshot.get()).isEqualTo("只改备注:[\"钢筋班\"]");
+        }
+        body.put("workers","木工班");
+        body.put("clearWorkers",true);
+        assertError(() -> as(engineer, () -> controller.prepare(projectId,body,idem())), ENGINEERING_INPUT_INVALID);
+        assertThat(snapshot.get()).isEqualTo("只改备注:[\"钢筋班\"]");
+    }
+
+    @Test
+    void b03PrepareRetainsOmittedCrewAndClearsOnlyOnExplicitEdit() {
+        var seed = startCmd(insertAsset("CONTRACT_ATTACHMENT", true, store.orgId()));
+        var controller = new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "plans", planService);
+        var readCrew = (java.util.function.Supplier<String>) () -> jdbc.queryForObject(
+                "SELECT prepared_workers::text FROM fr_eng_project WHERE company_id=? AND id=?",
+                String.class, store.orgId(), projectId);
+        var body = new java.util.HashMap<String,Object>(Map.of("total",seed.total(),"signAfter",seed.signAfter(),
+                "baseDone",seed.baseDone(),"capDone",seed.capDone(),"contractAssetId",seed.contractAssetId(),
+                "note","场地就绪"));
+        var oldEmpty = new EngPlanService.PrepareCommand(seed.total(), seed.signAfter(), seed.baseDone(),
+                seed.capDone(), seed.contractAssetId(), "场地就绪", "", List.of());
+        String legacyKey=idem();
+        as(engineer, () -> planService.prepare(engineer,projectId,oldEmpty,legacyKey));
+        body.put("workers","木工班、钢筋班");
+        as(engineer, () -> controller.prepare(projectId,body,idem()));
+        body.remove("workers");
+        as(engineer, () -> controller.prepare(projectId,body,idem()));
+        body.put("workers","");
+        as(engineer, () -> controller.prepare(projectId,body,legacyKey));
+        as(engineer, () -> controller.prepare(projectId,body,idem()));
+        assertThat(readCrew.get()).isEqualTo("[\"木工班\", \"钢筋班\"]");
+        body.put("clearWorkers",true);
+        assertError(() -> as(engineer, () -> controller.prepare(projectId,body,legacyKey)),IDEMPOTENCY_KEY_REUSED);
+        assertThat(readCrew.get()).isEqualTo("[\"木工班\", \"钢筋班\"]");
+        as(engineer, () -> controller.prepare(projectId,body,idem()));
+        assertThat(readCrew.get()).isEqualTo("[]");
     }
 
     private EngPlanService.PrepareCommand startCmd(long assetId) {
