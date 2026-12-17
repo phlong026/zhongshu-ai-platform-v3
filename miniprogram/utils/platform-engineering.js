@@ -362,7 +362,7 @@ function projectView(detail) {
 module.exports = {
   api, online, dateOf, timestampDate, actorName, centsText, statusView, statusMatches, homeStats, nodeRows, activeNode, nodeStatusView,
   stagesView, plansView, cancelledMaterialPlan, projectMaterials, settleView, errorText, projectView,
-  uploadVoucher, loadProject, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
+  uploadVoucher, loadProject, loadFollowups, followupRows, pageData, recordView, perform, listCards, VOUCHER_ACTIONS, threeStageSumError, startPlanReady, fundsSummary,
   idemFingerprint, materialPlanPayload, materialLineIssue, emptyArrival
 };
 
@@ -377,15 +377,36 @@ function uploadVoucher(filePath, assetType, options) {
   return api.uploadVoucher(filePath, assetType, options);
 }
 
+async function loadFollowups(id) {
+  try {
+    const rows = await api.collections.followups(id);
+    return Array.isArray(rows) && rows.every(row => row && typeof row.kind === 'string') ? rows : null;
+  } catch (error) {
+    if (error?.silent || error?.postInvalid || [401,403,404,1115000000].includes(Number(error?.code ?? error?.statusCode))) throw error;
+    return null;
+  }
+}
+
+function followupRows(followups, installments) {
+  return {
+    dunning: followups.filter(f => f.kind === 'COLLECTION').map(f => ({
+      id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',
+      date: timestampDate(f.createTime), // createTime 毫秒数字主形态（数字调 slice 曾整页崩）
+      promiseDate: dateOf(f.promiseDate), note: f.note || ''
+    })).reverse(),
+    materialFollowups: followups.filter(f => f.kind === 'MATERIAL').map(f => ({
+      id: String(f.id == null ? '' : f.id), planId: String(f.materialPlanId || ''), date: timestampDate(f.createTime),
+      promiseDate: dateOf(f.promiseDate), note: f.note || ''
+    })).reverse()
+  };
+}
+
 async function loadProject(id, withSettlement = true, view = '') {
   // Only the dedicated photo/record entry skips financial and materials reads.
   // Node completion and reopening still require the original gate data.
   const siteOnly = view === 'site-record';
   const needsHistory = !view || view === 'collection' || view === 'material';
-  const history = needsHistory ? api.collections.followups(id).catch(error => {
-    if (error?.silent || error?.postInvalid || [401,403,404,1115000000].includes(Number(error?.code))) throw error;
-    return null;
-  }) : [];
+  const history = needsHistory ? loadFollowups(id) : [];
   const [detail, collections, materials, settle, followups] = await Promise.all([
     api.projects.get(id), siteOnly ? {} : api.collections.page(id), siteOnly ? {} : api.materials.summary(id),
     withSettlement ? api.closure.settleSummary(id) : {}, history
@@ -415,15 +436,7 @@ function pageData(bundle) {
     p, installments, oldReceivableView:installments.some(row=>row.oldReceivableView),
     plans: plansView({...bundle.materials, plans: projectMaterials(bundle.materials, d.id)}, d.id),
     settle: settleView(bundle.settle || {}),
-    dunning: (bundle.followups || []).filter(f => f.kind === 'COLLECTION').map(f => ({
-      id: String(f.id == null ? '' : f.id), stage: String(f.stage || ''), label: installments.find(i=>i.key===f.stage)?.name || f.stage || '',
-      date: timestampDate(f.createTime), // createTime 毫秒数字主形态（数字调 slice 曾整页崩）
-      promiseDate: dateOf(f.promiseDate), note: f.note || ''
-    })).reverse(),
-    materialFollowups: (bundle.followups || []).filter(f => f.kind === 'MATERIAL').map(f => ({
-      id: String(f.id == null ? '' : f.id), planId: String(f.materialPlanId || ''), date: timestampDate(f.createTime),
-      promiseDate: dateOf(f.promiseDate), note: f.note || ''
-    })).reverse()
+    ...followupRows(bundle.followups || [], installments)
   };
 }
 
