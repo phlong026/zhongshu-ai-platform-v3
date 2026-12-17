@@ -8,6 +8,38 @@ const statuses={'在建':'IN_PROGRESS','待开工':'PENDING_START','待交付':'
 const {routeValue}=require('../../../utils/view-container');
 const scope=require('../workspace-scope');
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002].includes(Number(code)));
+// 同一次读取仅在各页前缀一致时替换当前视图。遇到重排、换服务版本，最多从头重试一次。
+async function readWindow(status,keyword,last,prior,alive,flight){
+ const read=(page,probe=false)=>P.api.projects.pageChunk(status,keyword,page,pageSize,'cards',probe);
+ const valid=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+ if(prior.probe&&prior.revision){
+  const check=await read(last,true);
+  if(!alive())return;
+  if(check?.revision===prior.revision&&check.hasMore===prior.more&&Array.isArray(check.items)&&!check.items.length)return {unchanged:true,rows:prior.rows,page:last,more:prior.more,revision:prior.revision};
+  flight.invalidated=true;
+ }
+ for(let attempt=0;attempt<2;attempt++){
+  const append=prior.append&&!attempt;
+  const rows=append?prior.rows.slice():[],seen=new Set(rows.map(row=>String(row.id)));
+  let revision=append?prior.revision:'';
+  for(let page=append?last:1;page<=last;page++){
+   const result=await read(page);
+   if(!alive())return;
+   const legacy=Array.isArray(result),batch=legacy?result:result?.items;
+   if(!Array.isArray(batch)||batch.length>pageSize||!legacy&&(!valid(result.revision)||typeof result.hasMore!=='boolean'
+      ||result.hasMore&&batch.length!==pageSize))throw Error('项目列表不完整，请刷新重试');
+   if(page>1&&(legacy?!!revision:!revision||result.previous!==revision))break;
+   revision=legacy?'':result.revision;
+   const before=rows.length;
+   for(const row of batch)if(!seen.has(String(row.id))){seen.add(String(row.id));rows.push(row);}
+   if(!legacy&&rows.length-before!==batch.length)break;
+   const more=legacy?batch.length===pageSize&&rows.length>before:result.hasMore;
+   if(!more||page===last)return {rows,page,more,revision};
+  }
+  flight.invalidated=true;
+ }
+ throw Error('项目列表已变化，请刷新重试');
+}
 module.exports={
  data:{ allowed:false,canCreate:false,readOnly:true,hasMoreProjects:false,allCount:0,taskCount:0,moreSelected:false,platEng:false,projectRequestPending:false,navigationIndex:8,filter:'全部',keyword:'',destination:'',selectedLabel:'',mode:'',cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],error:'',loading:true,filters:['全部','在建','待交付'],creating:false,createForm:createForm(),filingRows:[],filingSelected:null,filingMode:'',filingKeyword:'',busy:false},
  applyProjectEntry(o={}){
@@ -16,7 +48,7 @@ module.exports={
   const mode=o.mode==='tasks'||(o.mode==='filing'&&!destination)?o.mode:'';
   this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
  },
- showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
+ showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
  hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
@@ -193,20 +225,14 @@ module.exports={
    // Read only the saved filter's previous depth, including rows below
    // a page-end anchor so the native viewport cannot clamp the target.
    const resume=!sameQuery&&this.data.expandedProjects&&this.__workspaceScroll?.[this.workspaceKey()];
-   const first=append?(this.__projectPage||1)+1:1;
-   const last=append?first:sameQuery?this.__projectPage||1:resume?.pages||1;
-   const rows=append?(this.__platRows||[]).slice():[],seen=new Set(rows.map(r=>String(r.id)));
-   let loadedPage=first,hasMoreProjects=false;
-   // Restore all previously loaded pages before replacing a visible snapshot.
-   for(let page=first;page<=last;page++){
-    const batch=await P.api.projects.pageChunk(status,keyword,page,pageSize);
-    if(!alive())return;
-    let fresh=0;
-    batch.forEach(row=>{if(!seen.has(String(row.id))){seen.add(String(row.id));rows.push(row);fresh++;}});
-    loadedPage=page;hasMoreProjects=batch.length===pageSize&&fresh>0;
-    if(!hasMoreProjects)break;
-   }
-   this.__platRows=rows;this.__projectPage=loadedPage;this.__projectQuery=query;
+   const last=append?(this.__projectPage||1)+1:sameQuery?this.__projectPage||1:resume?.pages||1;
+   const window=await readWindow(status,keyword,last,{
+    append,rows:this.__platRows||[],probe:!append&&sameQuery&&this.data.allowed,revision:this.__projectRevision||'',more:this.data.hasMoreProjects
+   },alive,flight);
+   if(!alive()||!window)return;
+   if(quiet&&window.unchanged){this.__skipProjectTick=true;return;}
+   const hasMoreProjects=window.more;
+   this.__platRows=window.rows;this.__projectPage=window.page;this.__projectQuery=query;this.__projectRevision=window.revision;
    if(quiet){
     const moreChanged=hasMoreProjects!==this.data.hasMoreProjects;
     const changed=this.applyProjectFilters({hasMoreProjects},flight.touch);
@@ -233,6 +259,11 @@ module.exports={
    if(!alive())return;
    const msg=P.errorText(e&&e.data?e.data:e);
    const unauthorized=denied(e);
+   if(flight.invalidated&&!unauthorized){
+    // 已明确旧列表过期（例如项目被移交），失败不可继续展示旧岗位数据。
+    this.__platRows=[];this.__projectRevision='';this.__projectQuery='';this.__projectPage=0;
+    this.applyProjectFilters({hasMoreProjects:false,error:msg,loading:false},flight.touch);return;
+   }
    if(quiet&&!unauthorized)return;
    if(!unauthorized&&(next||this.data.allowed)){this.setData({error:msg,loading:false});return;}
    if(unauthorized){this.clearWorkspaceAccess();this.setData({error:msg});return;}

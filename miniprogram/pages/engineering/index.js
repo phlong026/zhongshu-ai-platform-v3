@@ -26,10 +26,9 @@ const P = require('../../utils/platform-engineering');
 if (!P.online()) return;
 const http=require('../../api/http'),alive=http.requestGuard('engineeringOverview');
 http.get('/platform/profile/mine').then(profile=>{if(alive()&&profile&&profile.nickname)this.setData({homeName:profile.nickname});}).catch(()=>{});
-P.api.projects.page().then(rows => {
+P.api.projects.overview().then(({total,active,pending,delivery}) => {
 if(!alive())return;
-const count = rows.length, active = rows.filter(r => r.status === 'IN_PROGRESS').length;
-this.setData({ projectCount: count, activeCount: active, pendingCount:rows.filter(r=>r.status==='PENDING_START').length, deliveryCount:rows.filter(r=>r.status==='READY_DELIVER').length, todoCount: count });
+this.setData({ projectCount:total, activeCount:active, pendingCount:pending, deliveryCount:delivery, todoCount:total });
 }).catch(() => {});
 },
 openAction(e) {
