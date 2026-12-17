@@ -40,7 +40,7 @@ public class PerfChannelJourneyService {
             SELECT w.customer_id,s.occurred_on date,w.id source_id,'introduction' source_type
             FROM fr_customer_workflow_step s JOIN fr_customer_workflow w
               ON w.id=s.workflow_id AND w.company_id=s.company_id AND w.tenant_id=s.tenant_id
-            WHERE s.company_id=(SELECT org FROM cfg) AND s.step_code='INTRODUCTION' AND s.occurred_on IS NOT NULL
+            WHERE s.company_id=(SELECT org FROM cfg) AND s.step_code='INTRODUCTION' AND s.status='COMPLETED' AND s.occurred_on IS NOT NULL
             UNION ALL
             SELECT f.customer_id,f.occurred_on,f.id,'visit'
             FROM fr_customer_follow f WHERE f.company_id=(SELECT org FROM cfg) AND f.contact_kind='VISIT' AND f.occurred_on IS NOT NULL
@@ -125,7 +125,7 @@ public class PerfChannelJourneyService {
                 """;
             case "introduction" -> """
                 SELECT step_code AS kind,status,note,occurred_on::text AS "occurredOn"
-                FROM fr_customer_workflow_step WHERE company_id=? AND workflow_id=? AND step_code='INTRODUCTION'
+                FROM fr_customer_workflow_step WHERE company_id=? AND workflow_id=? AND step_code='INTRODUCTION' AND status='COMPLETED' AND occurred_on IS NOT NULL
                 """;
             case "visit" -> """
                 SELECT contact_kind AS kind,note,occurred_on::text AS "occurredOn"

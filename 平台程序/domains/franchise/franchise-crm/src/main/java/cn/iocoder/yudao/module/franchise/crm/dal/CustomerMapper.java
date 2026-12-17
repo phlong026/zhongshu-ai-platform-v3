@@ -89,7 +89,7 @@ public interface CustomerMapper extends BaseMapperX<CustomerDO> {
                 case DUE -> query.apply("NOT " + LOST + " AND NOT " + PAUSED).and(q -> q.isNull(CustomerDO::getLastFollowAt)
                         .or().le(CustomerDO::getNextVisitDate, today)).orderByAsc(CustomerDO::getNextVisitDate);
                 case APPOINTMENTS -> query.apply("NOT " + LOST).gt(CustomerDO::getNextVisitDate, today).orderByAsc(CustomerDO::getNextVisitDate);
-                // 已到店：店面讲解或旧实际接待具有发生日期；空草稿不代表实际到店，资料是否补齐不改变已记录的事实。
+                // 已到店：已确认到店的店面讲解，或有发生日期的历史接待。带日期的暂存不算到店。
                 // 两个“到过店”的条件必须括在一起，否则 OR 后半段会绕过可见范围和“未流失”。
                 case VISITED -> query.apply("NOT " + LOST).and(q -> q
                         .exists("SELECT 1 FROM fr_customer_follow f WHERE f.customer_id = fr_customer.id"
@@ -107,7 +107,7 @@ public interface CustomerMapper extends BaseMapperX<CustomerDO> {
     /** 与首页实际接待采用同一事实条件；列表看全部历史，首页另按发生日期取月窗。 */
     String VISITED_STEP = "EXISTS (SELECT 1 FROM fr_customer_workflow_step s JOIN fr_customer_workflow w ON w.id = s.workflow_id"
             + " AND w.company_id = s.company_id WHERE w.customer_id = fr_customer.id AND w.company_id = fr_customer.company_id"
-            + " AND s.step_code = 'INTRODUCTION' AND s.occurred_on IS NOT NULL)";
+            + " AND s.step_code = 'INTRODUCTION' AND s.status = 'COMPLETED' AND s.occurred_on IS NOT NULL)";
     /** 流程已暂停（暂缓）：保留原再联系日期，但不自动回到待跟进或进入到期催办。 */
     String PAUSED = "EXISTS (SELECT 1 FROM fr_customer_workflow w WHERE w.customer_id = fr_customer.id"
             + " AND w.company_id = fr_customer.company_id AND w.status = 'PAUSED')";

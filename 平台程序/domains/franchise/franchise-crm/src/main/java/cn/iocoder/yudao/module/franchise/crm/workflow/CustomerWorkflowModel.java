@@ -30,7 +30,14 @@ public final class CustomerWorkflowModel {
     public record Attachment(String assetId, String title) { }
     /** nextFollowOn 是这条记录约定的下次跟进日期；升级前的小程序不携带，第 1 步只有 nextContactOn。 */
     public record SaveCommand(long revision, LocalDate occurredOn, String note,
-                              Map<String, Object> fields, List<Attachment> attachments, LocalDate nextFollowOn) {
+                              Map<String, Object> fields, List<Attachment> attachments, LocalDate nextFollowOn,
+                              @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                              String expectedNextFollowOn) {
+        /** 老版本没有客户约定基线；新版本空串表示页面载入时没有约定。 */
+        public SaveCommand(long revision, LocalDate occurredOn, String note,
+                           Map<String, Object> fields, List<Attachment> attachments, LocalDate nextFollowOn) {
+            this(revision, occurredOn, note, fields, attachments, nextFollowOn, null);
+        }
         public SaveCommand(long revision, LocalDate occurredOn, String note,
                            Map<String, Object> fields, List<Attachment> attachments) {
             this(revision, occurredOn, note, fields, attachments, null);

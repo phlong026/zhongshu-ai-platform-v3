@@ -201,6 +201,17 @@ public class EngPlanService {
         if (StrUtil.isBlank(cmd.note()) || cmd.note().length() > 1000) {
             throw exception(ENGINEERING_INPUT_INVALID, "请填写开工准备记录");
         }
+        // 兼容旧空串和省略字段。清空只能由单独指令表达；不能把纯分隔符解析成清空。
+        List<String> crew = null;
+        if (cmd.clearWorkers()) {
+            if (StrUtil.isNotBlank(cmd.workers()))
+                throw exception(ENGINEERING_INPUT_INVALID, "请确认要清空还是更新施工班组");
+            crew = List.of();
+        } else if (StrUtil.isNotBlank(cmd.workers())) {
+            crew = java.util.Arrays.stream(cmd.workers().split("[,，、\\s]+"))
+                    .map(String::strip).filter(StrUtil::isNotBlank).toList();
+            if (crew.isEmpty()) throw exception(ENGINEERING_INPUT_INVALID, "请填写施工班组名称");
+        }
         // M07-T03/I04：合同凭据资产域侧校验（本组织+ACCEPTED+工程/合同类型）
         requireValidAsset(post, contractAssetId,
                 java.util.Set.of("ENG_DRAWING", "ENG_SITE_PHOTO", "CONTRACT_ATTACHMENT"), "开工合同");
@@ -226,13 +237,8 @@ public class EngPlanService {
                 .setPreparedNote(cmd.note())
                 .setPreparedAt(java.time.OffsetDateTime.now()));
         // prepared_workers JSONB 走 JdbcTemplate CAST（红线：jsonb 列禁 MyBatis-Plus 直写）
-        // null = 原样保留，显式清空映射为空数组。旧客户端默认发空字符串，由入口转换为不改。
-        if (cmd.clearWorkers() && StrUtil.isNotBlank(cmd.workers()))
-            throw exception(ENGINEERING_INPUT_INVALID, "请确认要清空还是更新施工班组");
-        if (cmd.clearWorkers() || StrUtil.isNotBlank(cmd.workers())) {
-            String workersJson = cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(
-                    java.util.Arrays.stream(StrUtil.nullToEmpty(cmd.workers()).split("[,，、\\s]+"))
-                            .map(String::trim).filter(w -> !w.isEmpty()).toList());
+        if (crew != null) {
+            String workersJson = JsonUtils.toJsonString(crew);
             jdbcTemplate.update("UPDATE fr_eng_project SET prepared_workers = CAST(? AS jsonb) "
                     + "WHERE id = ? AND company_id = ?", workersJson, projectId, post.orgId());
         }
