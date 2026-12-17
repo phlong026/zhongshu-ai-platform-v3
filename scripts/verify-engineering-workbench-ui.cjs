@@ -1898,3 +1898,46 @@ test('P5: 已知项目权限范围变化，首次重读失败也不能留旧卡�
   await page.refreshOnline();
   assert.equal(page.data.cards,before);
 });
+
+test('P5: 静默探测已确认失效，加载更多抢占后重读失败仍清空旧行，迟到响应不能复活',async()=>{
+  const h=await setup();
+  const old=wx.request;
+  const source=Array.from({length:50},(_,i)=>({...rows[0],id:String(i+1)}));
+  const calls=[];
+  let mode='first',held;
+  wx.request=options=>{
+    if(!options.url.endsWith('/franchise/engineering/projects'))return old(options);
+    calls.push(options.data);
+    const success=data=>options.success({statusCode:200,data:{code:0,data}});
+    if(mode==='first')return setImmediate(()=>success({revision:'a'.repeat(64),items:source,hasMore:true}));
+    if(mode==='malformed')return setImmediate(()=>success({}));
+    if(mode==='unknown'||mode==='supersede')return setImmediate(()=>options.success({statusCode:503,data:{code:503,msg:'暂时无法读取'}}));
+    if(options.data.probe)return setImmediate(()=>success({revision:'b'.repeat(64),items:[],hasMore:false}));
+    if(mode==='hold'){held=success;return;}
+    return setImmediate(()=>success({revision:'c'.repeat(64),items:rows,hasMore:false}));
+  };
+  await h.open('/pages/build/projects/index');
+  const page=current();
+  mode='unknown';await page.refreshOnline(false,true);
+  mode='malformed';await page.refreshOnline(false,true);
+  assert.equal(page.data.cards.length,50,'首次探测网络错误，不等于已知范围变化');
+  assert.equal(page.data.error,'');
+  mode='hold';
+  const quiet=page.refreshOnline(false,true);await flush();
+  assert.ok(held,'静默读取已进入新版本的首屏');
+  page.open({currentTarget:{dataset:{id:page.data.cards[0].id}}});
+  await flush();assert.equal(current(),page,'新版本尚未到达，旧项目不可点开');
+  mode='supersede';await page.loadNextProjects();
+  assert.equal(page.data.cards.length,0,'不能继续点击已从当前权限范围移除的旧项目');
+  assert.deepEqual(page.data.visibleCards,[]);
+  assert.deepEqual(page.__platRows,[]);
+  assert.equal(page.data.hasMoreProjects,false);
+  assert.equal(page.data.projectRequestPending,false);
+  assert.ok(page.data.error);
+  assert.equal(calls.at(-1).page,1,'已知旧前缀失效时不得继续追加');
+  held({revision:'b'.repeat(64),items:rows.slice(1),hasMore:false});await quiet;
+  assert.deepEqual(page.data.cards,[]);
+  mode='retry';await page.refreshOnline();
+  assert.equal(page.data.cards.length,3);
+  assert.equal(page.data.error,'');
+});

@@ -9,14 +9,15 @@ const {routeValue}=require('../../../utils/view-container');
 const scope=require('../workspace-scope');
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 // 同一次读取仅在各页前缀一致时替换当前视图。遇到重排、换服务版本，最多从头重试一次。
-async function readWindow(status,keyword,last,prior,alive,flight){
+async function readWindow(status,keyword,last,prior,alive,invalidate){
  const read=(page,probe=false)=>P.api.projects.pageChunk(status,keyword,page,pageSize,'cards',probe);
  const valid=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
  if(prior.probe&&prior.revision){
   const check=await read(last,true);
   if(!alive())return;
-  if(check?.revision===prior.revision&&check.hasMore===prior.more&&Array.isArray(check.items)&&!check.items.length)return {unchanged:true,rows:prior.rows,page:last,more:prior.more,revision:prior.revision};
-  flight.invalidated=true;
+  if(!Array.isArray(check)&&(!valid(check?.revision)||typeof check.hasMore!=='boolean'||!Array.isArray(check.items)||check.items.length))throw Error('项目版本校验失败，请刷新重试');
+  if(check?.revision===prior.revision&&check.hasMore===prior.more)return {unchanged:true,rows:prior.rows,page:last,more:prior.more,revision:prior.revision};
+  invalidate();
  }
  for(let attempt=0;attempt<2;attempt++){
   const append=prior.append&&!attempt;
@@ -36,7 +37,7 @@ async function readWindow(status,keyword,last,prior,alive,flight){
    const more=legacy?batch.length===pageSize&&rows.length>before:result.hasMore;
    if(!more||page===last)return {rows,page,more,revision};
   }
-  flight.invalidated=true;
+  invalidate();
  }
  throw Error('项目列表已变化，请刷新重试');
 }
@@ -48,7 +49,7 @@ module.exports={
   const mode=o.mode==='tasks'||(o.mode==='filing'&&!destination)?o.mode:'';
   this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
  },
- showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
+ showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
  hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
@@ -130,7 +131,9 @@ module.exports={
  },
  loadNextProjects(){if(this.data.hasMoreProjects)return this.refreshOnline(true);},
  toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
- open(e){const d=e.currentTarget.dataset;if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
+ open(e){
+  if(this.__projectStale){if(!this.__projectFlight)return this.refresh();return;}
+  const d=e.currentTarget.dataset;if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
   const view=({prepare:'opening',schedule:'project',documents:'documents',payments:'payments',site:'site',inspection:'inspection',node:'inspection',materials:'materials'})[d.view||this.data.destination]||'overview';
   navigate({url:'/pages/build/record/index?id='+encodeURIComponent(String(p.id))+'&view='+view});},
  openCreate(){
@@ -221,18 +224,19 @@ module.exports={
   const flight={scope:identity,quiet,touch:this.__scrollTouch};this.__projectFlight=flight;if(!quiet)this.setData({projectRequestPending:true});
   try{
    const keyword=this.data.keyword.trim(),status=statuses[this.data.filter],query=JSON.stringify([status||'',keyword]);
-   const sameQuery=this.__projectQuery===query,append=next&&sameQuery;
+   // 失效属于已显示的列表，不属于某次请求。加载更多抢占静默刷新时，不能再试用旧前缀。
+   const sameQuery=this.__projectQuery===query,append=next&&sameQuery&&!this.__projectStale;
    // Read only the saved filter's previous depth, including rows below
    // a page-end anchor so the native viewport cannot clamp the target.
    const resume=!sameQuery&&this.data.expandedProjects&&this.__workspaceScroll?.[this.workspaceKey()];
    const last=append?(this.__projectPage||1)+1:sameQuery?this.__projectPage||1:resume?.pages||1;
    const window=await readWindow(status,keyword,last,{
-    append,rows:this.__platRows||[],probe:!append&&sameQuery&&this.data.allowed,revision:this.__projectRevision||'',more:this.data.hasMoreProjects
-   },alive,flight);
+    append,rows:this.__platRows||[],probe:!append&&sameQuery&&!this.__projectStale&&this.data.allowed,revision:this.__projectRevision||'',more:this.data.hasMoreProjects
+   },alive,()=>{this.__projectStale=true;});
    if(!alive()||!window)return;
    if(quiet&&window.unchanged){this.__skipProjectTick=true;return;}
    const hasMoreProjects=window.more;
-   this.__platRows=window.rows;this.__projectPage=window.page;this.__projectQuery=query;this.__projectRevision=window.revision;
+   this.__projectStale=false;this.__platRows=window.rows;this.__projectPage=window.page;this.__projectQuery=query;this.__projectRevision=window.revision;
    if(quiet){
     const moreChanged=hasMoreProjects!==this.data.hasMoreProjects;
     const changed=this.applyProjectFilters({hasMoreProjects},flight.touch);
@@ -259,9 +263,9 @@ module.exports={
    if(!alive())return;
    const msg=P.errorText(e&&e.data?e.data:e);
    const unauthorized=denied(e);
-   if(flight.invalidated&&!unauthorized){
+   if(this.__projectStale&&!unauthorized){
     // 已明确旧列表过期（例如项目被移交），失败不可继续展示旧岗位数据。
-    this.__platRows=[];this.__projectRevision='';this.__projectQuery='';this.__projectPage=0;
+    this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.__projectQuery='';this.__projectPage=0;
     this.applyProjectFilters({hasMoreProjects:false,error:msg,loading:false},flight.touch);return;
    }
    if(quiet&&!unauthorized)return;
@@ -272,7 +276,11 @@ module.exports={
    this.setData({error:msg,cards:[],visibleCards:[],incoming:[],tasks:[],allCount:0,hasMoreProjects:false,taskCount:0,loading:false});
    wx.showToast({title:msg,icon:'none'});
   }finally{
-   if(this.__projectFlight===flight){this.__projectFlight=null;if(!quiet&&!this.__disposed&&scope()===identity)this.setData({projectRequestPending:false});}
+   if(this.__projectFlight===flight){
+    if(this.__projectStale)this.__projectsVisited=false;
+    this.__projectFlight=null;
+    if(!quiet&&!this.__disposed&&scope()===identity)this.setData({projectRequestPending:false});
+   }
   }
  },
  async submitCreateOnline(){ // API 态新建（查重 1_115_000_008 → 文案提示）
