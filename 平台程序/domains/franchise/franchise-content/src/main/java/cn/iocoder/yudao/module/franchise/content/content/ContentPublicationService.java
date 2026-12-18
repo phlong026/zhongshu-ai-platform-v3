@@ -176,10 +176,17 @@ public class ContentPublicationService {
 
     /** Published record playback is visible within the same organization, matching the publication list scope. */
     public FrContentPublicationDO requirePublishedInCompany(long companyId, long publicationId) {
-        FrContentPublicationDO row = publications.selectById(publicationId);
-        if (row == null || row.getCompanyId() != companyId || !"published".equals(row.getStatus())) {
+        FrContentPublicationDO row = requireInCompany(companyId,publicationId);
+        if (!"published".equals(row.getStatus())) {
             throw exception(WORK_INVALID);
         }
+        return row;
+    }
+
+    /** Same organization and QUERY permission as the list, but never materialize other publications. */
+    public FrContentPublicationDO requireInCompany(long companyId,long publicationId) {
+        FrContentPublicationDO row=publications.selectById(publicationId);
+        if(row==null || row.getCompanyId()!=companyId)throw exception(WORK_INVALID);
         return row;
     }
 
