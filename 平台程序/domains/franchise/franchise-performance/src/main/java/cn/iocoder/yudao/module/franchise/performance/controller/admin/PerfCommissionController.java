@@ -47,6 +47,19 @@ public class PerfCommissionController {
         return success(rows);
     }
 
+    @GetMapping("/commission/store-rates")
+    @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
+    public CommonResult<ContractCommissionService.StoreRates> storeRates() {
+        return success(contracts.getObject().storeRates(post()));
+    }
+
+    @PostMapping("/commission/store-rates")
+    @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
+    public CommonResult<ContractCommissionService.StoreRates> saveStoreRates(
+            @RequestBody ContractCommissionService.SaveStoreRates input,@RequestHeader("Idempotency-Key") String key) {
+        return success(contracts.getObject().saveStoreRates(post(),input,key));
+    }
+
     @GetMapping("/commission/contracts")
     @PreAuthorize("@post.has('" + PerformancePermissions.COMMISSION + "')")
     public CommonResult<Map<String,Object>> contracts() {

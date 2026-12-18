@@ -49,7 +49,7 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
             CREATE TEMP TABLE system_dept(id bigint,tenant_id bigint,status int,deleted int);
             CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,name text);
             CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,total_cents bigint,
-              signed_date date,status text,payment_plan_version int,deleted boolean);
+              signed_date date,status text,payment_plan_version int,deleted boolean,author_user_id bigint);
             CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,customer_id bigint,contract_id bigint,
               stage text,label text,sequence int,amount_cents bigint,trigger_type text,trigger_node_index int,
               after_delivery boolean,plan_version int,deleted boolean);
@@ -57,7 +57,7 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
             CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,customer_id bigint,project_id bigint,
               amount_cents bigint,revision_version int,received_date date,source_type text,status text,deleted boolean,source_ref text);
             CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,customer_id bigint,name text,
-              source_type text,parent_project_id bigint,contract_total_cents bigint,payment_plan_version int,status text,actual_start_at date);
+              source_type text,parent_project_id bigint,contract_total_cents bigint,payment_plan_version int,status text,actual_start_at date,manager_user_id bigint);
             CREATE TEMP TABLE fr_eng_plan_node(company_id bigint,project_id bigint,node_index int,milestone text,status text,completed_at date);
             CREATE TEMP TABLE fr_eng_closure(company_id bigint,project_id bigint,delivered_at date,recipient text,file_asset_id bigint,delivered_by bigint);
             CREATE TEMP TABLE fr_fin_payroll_record(company_id bigint,snapshot jsonb);
@@ -72,7 +72,7 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
             jdbc.update("INSERT INTO system_users VALUES(?,61,?,0,0)",post.userId(),post.roleCode());
         }
         jdbc.update("INSERT INTO fr_customer VALUES(1,?,'张先生')",org);
-        jdbc.update("INSERT INTO fr_sale_contract VALUES(2,?,1,20100,current_date-40,'SIGNED',2,false)",org);
+        jdbc.update("INSERT INTO fr_sale_contract VALUES(2,?,1,20100,current_date-40,'SIGNED',2,false,?)",org,sales.userId());
         jdbc.update("""
             INSERT INTO fr_sale_payment_stage VALUES
             (101,?,1,2,'STAGE_1','签约',1,10050,'BEFORE_START',NULL,false,2,false),
@@ -121,11 +121,138 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_sale_stage_receipt VALUES(?,2,?,?,?)",org,receipt,stage,amount);
     }
     void link() {
-        jdbc.update("INSERT INTO fr_eng_project VALUES(3,?,2,1,'张宅','HANDOVER',NULL,20100,2,'IN_PROGRESS',current_date-20)",org);
+        jdbc.update("INSERT INTO fr_eng_project VALUES(3,?,2,1,'张宅','HANDOVER',NULL,20100,2,'IN_PROGRESS',current_date-20,?)",org,engineer.userId());
         jdbc.update("INSERT INTO fr_eng_plan_node VALUES(?,3,7,'TOPPING','IN_PROGRESS',NULL)",org);
     }
     void top() {jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at=current_date-5");}
     long payable() {return jdbc.queryForObject("SELECT id FROM fr_fin_payable ORDER BY id LIMIT 1",Long.class);}
+
+    @Test void storeRatesAreBossOnlyVersionedAndIsolated() {
+        assertThat(service.storeRates(boss).version()).isZero();
+        assertThat(service.storeRates(boss).businessBps()).isNull();
+        assertThatThrownBy(()->service.saveStoreRates(boss,new SaveStoreRates(0,"1.5","100"),"bad"))
+                .isInstanceOf(ServiceException.class);
+        var first=new SaveStoreRates(0,"125","200");
+        assertThat(service.saveStoreRates(boss,first,"initial").version()).isEqualTo(1);
+        assertThat(service.saveStoreRates(boss,first,"initial").version()).isEqualTo(1);
+        assertThatThrownBy(()->service.saveStoreRates(boss,first,"stale")).hasMessageContaining("其他人");
+        assertThat(service.saveStoreRates(boss,new SaveStoreRates(1,"150","0"),"new-version").engineeringBps()).isZero();
+        assertThat(jdbc.queryForList("SELECT business_bps FROM fr_perf_store_commission_rate WHERE company_id=? ORDER BY revision",
+                Integer.class,org)).containsExactly(125,150);
+        as(finance);
+        assertThatThrownBy(()->service.storeRates(finance)).isInstanceOf(ServiceException.class);
+        var another=fixture.post(fixture.store().orgId(),"boss",null);
+        jdbc.update("INSERT INTO system_dept VALUES(?,61,0,0)",another.orgId());
+        jdbc.update("INSERT INTO system_users VALUES(?,61,'第二门店老板',0,0)",another.userId());
+        as(another);
+        assertThat(service.storeRates(another).version()).isZero();
+        assertThatThrownBy(()->service.storeRates(boss)).isInstanceOf(ServiceException.class);
+    }
+
+    void enableAutomatic() {
+        as(boss);
+        service.saveStoreRates(boss,new SaveStoreRates(0,"1000","500"),"store-rate");
+        markSignedBy(sales);
+    }
+
+    void markSignedBy(PostSnapshot signer) {
+        var id=IdWorker.getId();
+        // Existing sign command occupies this audit point. Use wall-clock time after the new rate.
+        jdbc.update("""
+            INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,revision,command,org_id,actor_user_id,
+                                         actor_post_id,actor_role_code,payload_hash,occurred_at)
+            VALUES(?,'franchise','fr-sale-contract',2,2,'sale-contract-sign',?,?,?,?,repeat('0',64),clock_timestamp())
+            """,id,org,signer.userId(),signer.postId(),signer.roleCode());
+    }
+
+    Map<String,Object> automaticRow(String family) {
+        return ((List<Map<String,Object>>)service.dashboard(finance).get("rows")).stream()
+                .filter(r->family.equals(r.get("family"))).findFirst().orElseThrow();
+    }
+
+    ConfirmRelease exact(String family,String fact) {
+        var row=automaticRow(family);
+        return new ConfirmRelease((String)row.get("ruleId"),(String)row.get("expected"),true,fact);
+    }
+
+    @Test void threeContractTermsFiveReceiptsProduceFiveSeparateCommissionFacts() {
+        enableAutomatic();
+        jdbc.update("UPDATE fr_sale_payment_stage SET amount_cents=5050 WHERE id=102");
+        jdbc.update("DELETE FROM fr_sale_payment_stage WHERE id=103");
+        as(finance);
+        pay(10,101,3350);pay(11,101,6700);pay(12,102,5050);pay(13,104,1500);pay(14,104,3500);
+        assertThat(service.list(finance)).hasSize(5).allMatch(t->t.appPath().contains("commissionFact=receipt:"));
+        var first=exact("BUSINESS","receipt:10");
+        assertThat(service.release(finance,first,"cash10")).isTrue();
+        assertThat(service.release(finance,first,"cash10")).isTrue();
+        assertThatThrownBy(()->service.release(finance,exact("BUSINESS","receipt:10"),"duplicate"))
+                .isInstanceOf(ServiceException.class);
+        for (int i=11;i<=14;i++) assertThat(service.release(finance,exact("BUSINESS","receipt:"+i),"cash"+i)).isTrue();
+        assertThat(jdbc.queryForList("SELECT fact_key FROM fr_perf_contract_release WHERE company_id=? ORDER BY installment",
+                String.class,org)).containsExactly("receipt:10","receipt:11","receipt:12","receipt:13","receipt:14");
+        assertThat(jdbc.queryForObject("SELECT SUM(total_cents) FROM fr_fin_payable",Long.class)).isEqualTo(2010L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment",Integer.class)).isZero();
+        service.requirePayable(finance,payable());
+        jdbc.update("INSERT INTO fr_fin_payment VALUES(301,?,?,'已核实',335,0,false)",org,payable());
+        jdbc.update("INSERT INTO fr_fin_refund VALUES(351,?,10,NULL,50,'client','已核实',NULL,false)",org);
+        var afterRefund=automaticRow("BUSINESS");
+        assertThat(afterRefund.get("status").toString()).contains("原到账、退款");
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.appPath()).contains("contractId=2"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Integer.class)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment",Integer.class)).isEqualTo(1);
+    }
+
+    @Test void unsignedHistoryAndDelegatedSigningDoNotGuessAssignees() {
+        as(boss);
+        markSignedBy(sales);
+        service.saveStoreRates(boss,new SaveStoreRates(0,"1000","500"),"store-rate");
+        as(finance);
+        pay(10,101,1000);
+        assertThat(service.list(finance)).isEmpty();
+        jdbc.update("DELETE FROM pf_command_event WHERE command='sale-contract-sign' AND org_id=?",org);
+        markSignedBy(finance);
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.status()).isEqualTo("暂停核算"));
+        assertThat(automaticRow("BUSINESS").get("status").toString()).contains("归属待核");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Integer.class)).isZero();
+    }
+
+    @Test void engineeringBothOrdersAndLatestRateDoNotReplaceTheSigningSnapshot() {
+        enableAutomatic();
+        service.saveStoreRates(boss,new SaveStoreRates(1,"1000","9000"),"changed-rate");
+        link();
+        as(finance);
+        pay(21,102,2050);
+        assertThat(((List<?>)automaticRow("ENGINEERING").get("due"))).isEmpty();
+        top();
+        assertThat(((List<?>)automaticRow("ENGINEERING").get("due"))).isEmpty();
+        pay(22,103,3000);
+        assertThat(((List<?>)automaticRow("ENGINEERING").get("due"))).hasSize(1);
+        assertThat(service.release(finance,exact("ENGINEERING","topping"),"first-engineering")).isTrue();
+        jdbc.update("UPDATE fr_eng_project SET status='DELIVERED' WHERE id=3");
+        jdbc.update("INSERT INTO fr_eng_closure VALUES(?,3,current_date-1,'业主',88,?)",org,engineer.userId());
+        assertThat(((List<?>)automaticRow("ENGINEERING").get("due"))).isEmpty();
+        pay(23,101,10050);pay(24,104,5000);
+        assertThat(service.release(finance,exact("ENGINEERING","delivery"),"last-engineering")).isTrue();
+        assertThat(jdbc.queryForList("SELECT amount_cents FROM fr_perf_contract_release WHERE company_id=? ORDER BY installment",
+                Long.class,org)).containsExactly(502L,503L);
+        assertThat(jdbc.queryForList("SELECT recipient FROM fr_fin_payable",String.class)).containsOnly("engineer");
+    }
+
+    @Test void engineeringReceiptsBeforeMilestonesNeverBypassEitherGate() {
+        enableAutomatic();
+        link();
+        as(finance);
+        pay(31,101,10050);pay(32,102,2050);pay(33,103,3000);pay(34,104,5000);
+        assertThat((List<?>)automaticRow("ENGINEERING").get("due")).isEmpty();
+        top();
+        assertThat((List<?>)automaticRow("ENGINEERING").get("due")).hasSize(1);
+        jdbc.update("UPDATE fr_eng_project SET status='DELIVERED' WHERE id=3");
+        jdbc.update("INSERT INTO fr_eng_closure VALUES(?,3,current_date-1,'业主',88,?)",org,engineer.userId());
+        assertThatThrownBy(()->service.release(finance,exact("ENGINEERING","delivery"),"out-of-order"))
+                .isInstanceOf(ServiceException.class);
+        assertThat(service.release(finance,exact("ENGINEERING","topping"),"first-engineering")).isTrue();
+        assertThat(service.release(finance,exact("ENGINEERING","delivery"),"last-engineering")).isTrue();
+    }
 
     @Test void firstReceiptBeforeFilingThenFourRealTermsAndResidualCent() {
         var rule=rule(sales);

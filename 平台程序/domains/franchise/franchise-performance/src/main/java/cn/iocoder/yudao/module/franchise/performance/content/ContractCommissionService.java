@@ -54,16 +54,21 @@ public class ContractCommissionService implements TodoProvider {
 
     public record ConfirmRule(String contractId, String family, String assigneeUserId, String rateBps,
                               String evidenceId, String note, String expected, boolean confirmed) {}
-    public record ConfirmRelease(String ruleId, String expected, boolean confirmed) {}
+    public record ConfirmRelease(String ruleId, String expected, boolean confirmed, String factKey) {
+        public ConfirmRelease(String ruleId,String expected,boolean confirmed) {this(ruleId,expected,confirmed,null);}
+    }
     public record ConfirmReview(String ruleId, String expected, String evidenceId, String note, boolean confirmed) {}
     record Staff(String userId, String name, String family) {}
     private record Rule(String id, String contractId, String projectId, String family, String assigneeUserId,
                         String name, int rateBps, long signedCents, String termsHash, String evidenceId,
-                        List<Receipt> checked, List<String> checkedReturns) {}
+                        List<Receipt> checked, List<String> checkedReturns, String storeRateId) {
+        boolean automatic() {return storeRateId!=null;}
+        String displayId() {return automatic() ? "store:"+contractId+":"+family : id;}
+    }
     private record Bill(String ruleId, int installment, String payableId, long amountCents, long paidCents,
-                        long returnedCents, String adjustments, boolean valid) {}
+                        long returnedCents, String adjustments, boolean valid, String factKey) {}
     private record State(Contract contract, Rule rule, List<Bill> bills, long total, long eligible, long released,
-                         long next, boolean changed, String blocked, String expected, List<String> returns) {
+                         long next, boolean changed, String blocked, String expected, List<String> returns, List<StoreCommissionFacts.Claim> due) {
         boolean held() {return changed || !blocked.isEmpty() || released>eligible;}
         boolean engineering() {return "ENGINEERING".equals(rule.family());}
         String title() {return engineering() ? "工程提成" : "业务提成";}
@@ -71,8 +76,9 @@ public class ContractCommissionService implements TodoProvider {
             if (!blocked.isEmpty()) return blocked;
             if (released>eligible) return "已核算超出当前可发金额，暂停付款";
             if (changed) return "原收付有变化，待财务核对";
-            if (next>0) return "待财务核算";
+            if (next>0 || !due.isEmpty()) return "待财务核算";
             if (bills.stream().anyMatch(b -> b.paidCents()<b.amountCents())) return "待付款";
+            if (rule.automatic() && !engineering() && contract.net(null)<contract.signedCents()) return "等待后续回款";
             if (released==total) return "已付清";
             if (!engineering()) return "等待后续回款";
             if (!contract.topped()) return "等待主体结构封顶";
@@ -129,11 +135,11 @@ public class ContractCommissionService implements TodoProvider {
                 rs.getString("family"),rs.getString("assignee_user_id"),rs.getString("assignee_name"),
                 rs.getInt("rate_bps"),rs.getLong("signed_cents"),rs.getString("terms_hash"),rs.getString("evidence_id"),
                 JsonUtils.parseArray(rs.getString("checked_receipts"),Receipt.class),
-                JsonUtils.parseArray(rs.getString("checked_returns"),String.class)),org,contractId,contractId);
+                JsonUtils.parseArray(rs.getString("checked_returns"),String.class),rs.getString("store_rate_id")),org,contractId,contractId);
     }
     private Map<String,List<Bill>> bills(long org,Long contractId) {
         String sql="""
-            SELECT b.rule_id,b.installment,b.payable_id,b.amount_cents,cash.paid_cents,cash.applied_return_cents,
+            SELECT b.rule_id,b.installment,b.payable_id,b.amount_cents,b.fact_key,cash.paid_cents,cash.applied_return_cents,
               (SELECT string_agg(concat_ws(':',pm.id,pm.status,pm.deleted,ret.id,ret.amount_cents),',' ORDER BY pm.id,ret.id)
                 FROM fr_fin_payment pm LEFT JOIN fr_fin_refund ret ON ret.company_id=pm.company_id AND ret.payment_id=pm.id
                   AND ret.refund_direction='expense' AND ret.status='已核实' AND ret.replaced_by_id IS NULL AND NOT ret.deleted
@@ -153,7 +159,7 @@ public class ContractCommissionService implements TodoProvider {
             """;
         return jdbc.query(sql,(rs,i) -> new Bill(rs.getString("rule_id"),rs.getInt("installment"),
                 rs.getString("payable_id"),rs.getLong("amount_cents"),rs.getLong("paid_cents"),
-                rs.getLong("applied_return_cents"),rs.getString("adjustments"),rs.getBoolean("valid")),org,contractId,contractId)
+                rs.getLong("applied_return_cents"),rs.getString("adjustments"),rs.getBoolean("valid"),rs.getString("fact_key")),org,contractId,contractId)
                 .stream().collect(Collectors.groupingBy(Bill::ruleId));
     }
 
@@ -162,7 +168,7 @@ public class ContractCommissionService implements TodoProvider {
         return BigDecimal.valueOf(total).multiply(BigDecimal.valueOf(numerator))
                 .divide(BigDecimal.valueOf(denominator),0,RoundingMode.HALF_UP).longValueExact();
     }
-    private State calculate(Contract c,Rule r,List<Bill> bills,List<Staff> staff) {
+    private State calculate(Contract c,Rule r,List<Bill> bills,List<Staff> staff,StoreCommissionFacts.Source source) {
         boolean engineering="ENGINEERING".equals(r.family());
         long total=share(r.signedCents(),r.rateBps(),10000);
         long released=bills.stream().mapToLong(Bill::amountCents).sum();
@@ -172,50 +178,98 @@ public class ContractCommissionService implements TodoProvider {
         if (!c.termsHash().equals(r.termsHash()) || engineering && !Objects.equals(r.projectId(),c.projectId()))
             blocked="原签约或付款计划已变更，待核实";
         // A name on a rule or payable is an audit snapshot, not part of the beneficiary's identity.
-        if (staff.stream().noneMatch(member -> member.userId().equals(r.assigneeUserId())
+        if (r.assigneeUserId()==null) blocked="提成归属待核原单";
+        else if (r.automatic() && (source==null || !r.assigneeUserId().equals(engineering?source.managerId():source.signerId())))
+            blocked="原签约或工程归属已变化，待核原单";
+        else if (staff.stream().noneMatch(member -> member.userId().equals(r.assigneeUserId())
                 && member.family().equals(r.family()))) blocked="提成归属人员或岗位有变，待核实";
         if (bills.stream().anyMatch(b -> !b.valid())) blocked="原应付状态待核实";
         boolean changed=!c.receipts().containsAll(r.checked()) || !returns.equals(r.checkedReturns());
         long eligible=0;
-        if (blocked.isEmpty()) {
+        List<StoreCommissionFacts.Claim> due=List.of();
+        if (blocked.isEmpty() && r.automatic()) {
+            var facts=StoreCommissionFacts.eligible(c,engineering,r.rateBps(),total);
+            var byKey=facts.stream().collect(Collectors.toMap(StoreCommissionFacts.Claim::key,StoreCommissionFacts.Claim::amountCents));
+            eligible=facts.stream().mapToLong(StoreCommissionFacts.Claim::amountCents).sum();
+            if (!engineering) total=eligible; // Business amounts are actual receipts, not a projected contract total.
+            if (bills.stream().anyMatch(b -> !Objects.equals(byKey.get(b.factKey()),b.amountCents())))
+                blocked="原到账、退款或工程节点有变化，请按原单核对提成应付";
+            Set<String> issued=bills.stream().map(Bill::factKey).collect(Collectors.toSet());
+            var remaining=facts.stream().filter(f->!issued.contains(f.key()) && f.amountCents()>0).toList();
+            // Do not release delivery before the first engineering half has been confirmed.
+            due=engineering && remaining.size()>1 ? remaining.subList(0,1) : remaining;
+            if (changed || !blocked.isEmpty()) due=List.of();
+        } else if (blocked.isEmpty()) {
             if (!engineering) eligible=share(total,Math.min(c.net(null),c.signedCents()),c.signedCents());
             else if (c.toppingPaid()) eligible=c.delivered() && c.net(null)==c.signedCents() ? total : total/2;
         }
-        long next=Math.max(0,eligible-released);
+        long next=r.automatic() ? 0 : Math.max(0,eligible-released);
         if (engineering && bills.isEmpty()) next=Math.min(next,total/2);
-        String expected=digest(List.of(c,r,bills,eligible,next,blocked));
-        return new State(c,r,bills,total,eligible,released,changed || !blocked.isEmpty()?0:next,changed,blocked,expected,returns);
+        String expected=digest(List.of(c,r,bills,eligible,next,blocked,due));
+        return new State(c,r,bills,total,eligible,released,changed || !blocked.isEmpty()?0:next,changed,blocked,expected,returns,due);
     }
 
     private List<State> project(long org,Long contractId,List<Contract> contracts,List<Staff> members) {
         var byId=contracts.stream().collect(Collectors.toMap(Contract::contractId,c->c));
         var bills=bills(org,contractId);
-        return rules(org,contractId).stream().map(r -> {
-            var c=byId.get(r.contractId());
+        var known=rules(org,contractId);
+        var results=new ArrayList<State>();
+        if (contracts.isEmpty()) return results;
+        var sources=StoreCommissionFacts.sources(jdbc,org,contractId);
+        for (var rule:known) {
+            var c=byId.get(rule.contractId());
             if (c==null) throw stale();
-            return calculate(c,r,bills.getOrDefault(r.id(),List.of()),members);
-        }).toList();
+            results.add(calculate(c,rule,bills.getOrDefault(rule.id(),List.of()),members,sources.get(rule.contractId())));
+        }
+        for (var c:contracts) {
+            var source=sources.get(c.contractId());
+            if (source==null || c.historical()) continue;
+            // Once a contract has a manually confirmed legacy rule, continue its original claim plan.
+            if (known.stream().anyMatch(r->r.contractId().equals(c.contractId()) && !r.automatic())) continue;
+            for (String family : List.of("BUSINESS","ENGINEERING")) {
+                if (known.stream().anyMatch(r->r.contractId().equals(c.contractId()) && r.family().equals(family))) continue;
+                boolean engineering="ENGINEERING".equals(family);
+                var user=engineering ? source.managerId() : source.signerId();
+                var rate=engineering ? source.engineeringBps() : source.businessBps();
+                if (rate==0 || engineering && c.projectId()==null) continue;
+                if (!engineering && c.receipts().isEmpty()) continue;
+                var member=members.stream().filter(m->m.family().equals(family) && m.userId().equals(user)).findFirst();
+                var rule=new Rule(null,c.contractId(),c.projectId(),family,member.map(Staff::userId).orElse(null),
+                        member.map(Staff::name).orElse("待核实"),rate,c.signedCents(),c.termsHash(),null,List.of(),List.of(),source.rateId());
+                results.add(calculate(c,rule,List.of(),members,source));
+            }
+        }
+        return results;
+    }
+    private boolean usesStoreRates(long org) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM fr_perf_store_commission_rate WHERE company_id=?)",
+                Boolean.class,org));
     }
     private List<State> configured(long org) {
-        var contracts=ContractCommissionFacts.read(jdbc,org,null,false);
+        var contracts=ContractCommissionFacts.read(jdbc,org,null,usesStoreRates(org));
         return contracts.isEmpty()?List.of():project(org,null,contracts,staff(org,false));
     }
     private static Map<String,Object> billView(State state,Bill b) {
-        return Map.of("payableId",b.payableId(),"label",state.title()+" · 第"+b.installment()+"笔",
+        String fact=b.factKey(), suffix=fact==null?"第"+b.installment()+"笔":switch(fact) {
+            case "topping" -> "封顶验收提成（50%）";
+            case "delivery" -> "工程交付提成（50%）";
+            default -> "到账原单 "+fact.substring("receipt:".length());
+        };
+        return Map.of("payableId",b.payableId(),"label",state.title()+" · "+suffix,
                 "amountCents",b.amountCents(),"paidCents",b.paidCents(),"returnedCents",b.returnedCents(),"eligible",!state.held(),
                 "reviewDue",state.held(),"holdReason",state.held()?state.status():"","contractCommission",true);
     }
     private static Map<String,Object> row(State s) {
         var result=new LinkedHashMap<String,Object>();
         var rule=s.rule();
-        result.put("ruleId",rule.id());result.put("contractId",rule.contractId());result.put("family",rule.family());
+        result.put("ruleId",rule.displayId());result.put("contractId",rule.contractId());result.put("family",rule.family());
         result.put("title",s.title());result.put("name",s.contract().name());result.put("assignee",rule.name());
         result.put("signedCents",rule.signedCents());result.put("rateBps",rule.rateBps());result.put("evidenceId",rule.evidenceId());
         result.put("totalCents",s.total());result.put("releasedCents",s.released());result.put("nextCents",s.next());
         result.put("eligibleCents",s.blocked().isEmpty()?s.eligible():null);
         result.put("status",s.status());result.put("reviewDue",s.changed() && s.blocked().isEmpty() && s.released()<=s.eligible());
         result.put("bills",s.bills().stream().map(b->billView(s,b)).toList());
-        result.put("expected",s.expected());
+        result.put("expected",s.expected());result.put("due",s.due());
         return result;
     }
     private static Map<String,Object> summary(Contract c) {
@@ -229,15 +283,62 @@ public class ContractCommissionService implements TodoProvider {
         result.put("expected",digest(c));
         return result;
     }
+    public record SaveStoreRates(Integer expectedVersion, String businessBps, String engineeringBps) {}
+    public record StoreRates(String companyId, String postId, int version, Integer businessBps, Integer engineeringBps) {}
+
+    private StoreRates latestRates(PostSnapshot post) {
+        var rows=jdbc.query("""
+            SELECT revision,business_bps,engineering_bps FROM fr_perf_store_commission_rate
+            WHERE company_id=? ORDER BY revision DESC LIMIT 1
+            """,(rs,i)->new StoreRates(Long.toString(post.orgId()),Long.toString(post.postId()),
+                    rs.getInt("revision"),rs.getInt("business_bps"),rs.getInt("engineering_bps")),post.orgId());
+        return rows.isEmpty() ? new StoreRates(Long.toString(post.orgId()),Long.toString(post.postId()),0,null,null) : rows.get(0);
+    }
+
+    @Transactional(readOnly=true)
+    public StoreRates storeRates(PostSnapshot post) {
+        PerfSupport.requireBoss(post);
+        access(post,false);
+        return latestRates(post);
+    }
+
+    @Transactional
+    public StoreRates saveStoreRates(PostSnapshot post,SaveStoreRates input,String key) {
+        PerfSupport.requireBoss(post);
+        access(post,true);
+        key=commands.requireIdempotencyKey(key);
+        if (input==null || input.expectedVersion()==null || input.expectedVersion()<0)
+            throw invalid("请先读取当前提成比例");
+        int business=basisPoints(input.businessBps()), engineering=basisPoints(input.engineeringBps());
+        jdbc.queryForObject(PerformancePayablePort.LOCK_CLAIMS,Object.class,post.orgId()+":contract-commission");
+        if (replayed(post,key,"store-commission-rates",input)) return latestRates(post);
+        var latest=latestRates(post);
+        if (input.expectedVersion()!=latest.version()) throw new ServiceException(409,"提成比例已由其他人修改，请重新打开页面");
+        if (Objects.equals(latest.businessBps(),business) && Objects.equals(latest.engineeringBps(),engineering)) return latest;
+        long policyId=IdWorker.getId();
+        jdbc.update("""
+            INSERT INTO fr_perf_store_commission_rate(id,company_id,revision,business_bps,engineering_bps,author_user_id,author_post_id)
+            VALUES(?,?,?,?,?,?,?)
+            """,policyId,post.orgId(),latest.version()+1,business,engineering,post.userId(),post.postId());
+        commands.record(post,"store-commission-rates",policyId,1,"store-commission-rates",input,key);
+        return latestRates(post);
+    }
+
+    private static int basisPoints(String value) {
+        if (value==null || !value.matches("0|[1-9][0-9]{0,3}|10000")) throw invalid("请输入 0–100% 的比例，最多两位小数");
+        return Integer.parseInt(value);
+    }
+
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> dashboard(PostSnapshot post) {
         access(post,false);
         boolean boss="boss".equals(post.roleCode());
-        var contracts=ContractCommissionFacts.read(jdbc,post.orgId(),null,boss);
+        var contracts=ContractCommissionFacts.read(jdbc,post.orgId(),null,boss || usesStoreRates(post.orgId()));
         var members=staff(post.orgId(),false);
         var rows=project(post.orgId(),null,contracts,members);
         return Map.of("companyId",Long.toString(post.orgId()),"postId",Long.toString(post.postId()),
-                "contracts",contracts.stream().map(ContractCommissionService::summary).toList(),
+                "contracts",contracts.stream().filter(c->boss || rows.stream().anyMatch(r->r.contract().contractId().equals(c.contractId())))
+                        .map(ContractCommissionService::summary).toList(),
                 "rows",rows.stream().map(ContractCommissionService::row).toList(),"staff",boss?members:List.of());
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -256,9 +357,9 @@ public class ContractCommissionService implements TodoProvider {
         access(post,false);
         var tasks=new ArrayList<TodoItem>();
         for (var s:configured(post.orgId())) {
-            String key=domain()+":"+s.rule().id();
+            String key=domain()+":"+s.rule().displayId();
             String label=s.title()+" · "+s.contract().name()+" · "+s.rule().name();
-            String path="/pages/admin/commission/index?ruleId="+s.rule().id()+"&contractId="+s.rule().contractId()
+            String path="/pages/admin/commission/index?ruleId="+s.rule().displayId()+"&contractId="+s.rule().contractId()
                     +"&org="+post.orgId()+"&post="+post.postId();
             if (s.released()>s.eligible() || !s.blocked().isEmpty()) {
                 tasks.add(new TodoItem(domain(),key,"查看"+label,"暂停核算",null,true,null,path,null));
@@ -266,6 +367,8 @@ public class ContractCommissionService implements TodoProvider {
                 tasks.add(new TodoItem(domain(),key,"核对"+label,"待核对",null,true,null,path,null));
             } else if (!s.held()) {
                 if (s.next()>0) tasks.add(new TodoItem(domain(),key,"核算"+label,"待核算",s.next(),true,null,path,null));
+                for (var fact:s.due()) tasks.add(new TodoItem(domain(),key+":"+fact.key(),"核算"+label+" · "+fact.label(),
+                        "待核算",fact.amountCents(),true,null,path+"&commissionFact="+fact.key(),null));
                 for (Bill b:s.bills()) if (b.paidCents()<b.amountCents()) {
                     tasks.add(new TodoItem(domain(),key+":"+b.payableId(),"登记"+label,"待付款",
                             b.amountCents()-b.paidCents(),true,null,path+"&payableId="+b.payableId(),null));
@@ -333,6 +436,8 @@ public class ContractCommissionService implements TodoProvider {
         long org=post.orgId(), contractId=id(input.contractId());
         jdbc.queryForObject(PerformancePayablePort.LOCK_CLAIMS,Object.class,org+":contract-commission");
         if (replayed(post,key,"contract-commission-rule",input)) return true;
+        if (StoreCommissionFacts.sources(jdbc,org,contractId).containsKey(input.contractId()))
+            throw invalid("该合同已使用门店提成比例，不再单独设置");
         Contract c=original(org,contractId);
         if (!digest(c).equals(input.expected())) throw stale();
         if (!c.problem().isEmpty()) throw invalid(c.problem());
@@ -355,10 +460,36 @@ public class ContractCommissionService implements TodoProvider {
         return true;
     }
 
-    private void checked(long org,State state) {
+    private void checked(long org,long ruleId,State state) {
         jdbc.update("""
             UPDATE fr_perf_contract_rule SET checked_receipts=?::jsonb,checked_returns=?::jsonb WHERE company_id=? AND id=?
-            """,JsonUtils.toJsonString(state.contract().receipts()),JsonUtils.toJsonString(state.returns()),org,id(state.rule().id()));
+            """,JsonUtils.toJsonString(state.contract().receipts()),JsonUtils.toJsonString(state.returns()),org,ruleId);
+    }
+
+    private State lockedForAction(long org,String displayedId) {
+        if (displayedId!=null && displayedId.startsWith("store:")) {
+            var parts=displayedId.split(":");
+            if (parts.length!=3) throw denied();
+            long contractId=id(parts[1]);
+            Contract c=original(org,contractId);
+            return project(org,contractId,List.of(c),staff(org,true)).stream()
+                    .filter(state->state.rule().displayId().equals(displayedId)).findFirst().orElseThrow(ContractCommissionService::stale);
+        }
+        return locked(org,id(displayedId));
+    }
+
+    private long freezeRule(PostSnapshot post,State s) {
+        var r=s.rule();
+        if (r.id()!=null) return id(r.id());
+        long ruleId=IdWorker.getId();
+        jdbc.update("""
+            INSERT INTO fr_perf_contract_rule(id,company_id,contract_id,project_id,family,assignee_user_id,
+                assignee_name,rate_bps,signed_cents,plan_version,terms_hash,author_user_id,author_post_id,evidence_id,note,store_rate_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)
+            """,ruleId,post.orgId(),id(r.contractId()),r.projectId()==null?null:id(r.projectId()),r.family(),id(r.assigneeUserId()),
+                r.name(),r.rateBps(),r.signedCents(),s.contract().planVersion(),r.termsHash(),post.userId(),post.postId(),
+                "按正式原单及门店提成版本核算",id(r.storeRateId()));
+        return ruleId;
     }
 
     @Transactional
@@ -366,38 +497,48 @@ public class ContractCommissionService implements TodoProvider {
         finance(post);
         key=commands.requireIdempotencyKey(key);
         if (input==null || !input.confirmed()) throw invalid("请确认本次核算金额");
-        long ruleId=id(input.ruleId());
-        var s=locked(post.orgId(),ruleId);
-        if (replayed(post,key,"contract-commission-release",input)) return true;
-        if (!s.expected().equals(input.expected()) || s.held() || s.next()<=0) throw stale();
+        // Shares the claim lock with legacy rules and payroll to prevent competing first confirmations.
+        jdbc.queryForObject(PerformancePayablePort.LOCK_CLAIMS,Object.class,post.orgId()+":contract-commission");
+        Object replayInput=input.factKey()==null ? new LegacyRelease(input.ruleId(),input.expected(),input.confirmed()) : input;
+        if (replayed(post,key,"contract-commission-release",replayInput)) return true;
+        var s=lockedForAction(post.orgId(),input.ruleId());
+        if (!s.expected().equals(input.expected()) || s.held()) throw stale();
+        var fact=s.due().stream().filter(f->f.key().equals(input.factKey())).findFirst().orElse(null);
+        if (s.rule().automatic() ? fact==null : input.factKey()!=null || s.next()<=0) throw stale();
+        long amount=fact==null?s.next():fact.amountCents();
+        long ruleId=freezeRule(post,s);
         long releaseId=IdWorker.getId();
         int number=s.bills().size()+1;
         String source="contract:"+s.contract().contractId()+":"+s.rule().family()+":"+s.rule().assigneeUserId()+":"+number+":"+releaseId;
         Long projectId=s.contract().projectId()==null?null:id(s.contract().projectId());
         long payableId=payables.registerPayable(post,new PerformancePayablePort.PayableCommand(projectId,"contract:"+releaseId,
-                s.rule().name(),s.next(),"perf-commission:"+source,s.title()+" · 第"+number+"笔"));
+                s.rule().name(),amount,"perf-commission:"+source,s.title()+" · "+(fact==null?"第"+number+"笔":fact.label())));
         jdbc.update("""
             INSERT INTO fr_perf_contract_release(id,company_id,rule_id,installment,amount_cents,cumulative_cents,
-                receipts,payable_id,author_user_id,author_post_id) VALUES(?,?,?,?,?,?,?::jsonb,?,?,?)
-            """,releaseId,post.orgId(),ruleId,number,s.next(),s.released()+s.next(),
-                JsonUtils.toJsonString(s.contract().receipts()),payableId,post.userId(),post.postId());
-        checked(post.orgId(),s);
-        commands.record(post,"contract-commission-release",releaseId,1,"contract-commission-release",input,key);
+                receipts,payable_id,author_user_id,author_post_id,fact_key) VALUES(?,?,?,?,?,?,?::jsonb,?,?,?,?)
+            """,releaseId,post.orgId(),ruleId,number,amount,s.released()+amount,
+                JsonUtils.toJsonString(s.contract().receipts()),payableId,post.userId(),post.postId(),input.factKey());
+        checked(post.orgId(),ruleId,s);
+        commands.record(post,"contract-commission-release",releaseId,1,"contract-commission-release",replayInput,key);
         return true;
     }
+
+    // Preserve the exact request fingerprint of already confirmed legacy releases.
+    private record LegacyRelease(String ruleId,String expected,boolean confirmed) {}
 
     @Transactional
     public boolean review(PostSnapshot post,ConfirmReview input,String key) {
         finance(post);
         key=commands.requireIdempotencyKey(key);
         if (input==null || !input.confirmed()) throw invalid("请核对原单与收付凭据");
-        long ruleId=id(input.ruleId());
-        var s=locked(post.orgId(),ruleId);
+        var s=lockedForAction(post.orgId(),input.ruleId());
+        if (s.rule().id()==null) throw stale();
+        long ruleId=id(s.rule().id());
         if (replayed(post,key,"contract-commission-review",input)) return true;
         if (!s.expected().equals(input.expected()) || !s.blocked().isEmpty() || !s.changed()) throw stale();
         if (s.released()>s.eligible()) throw invalid("原核算额高于当前可发金额，不能解除暂停");
         proof(post,input.evidenceId(),input.note());
-        checked(post.orgId(),s);
+        checked(post.orgId(),ruleId,s);
         commands.record(post,"contract-commission",ruleId,PerfSupport.nextAggregateRevision(jdbc,"contract-commission",ruleId),
                 "contract-commission-review",input,key);
         return true;
