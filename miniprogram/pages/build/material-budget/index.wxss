@@ -13,7 +13,7 @@
 .budget .eng-heading{margin-bottom:12rpx}
 .grid{display:grid;grid-template-columns:1fr 1fr 1.1fr 1.15fr;gap:10rpx;align-items:center;font-size:24rpx;line-height:36rpx;text-align:right}
 .grid>text:first-child,.editor .grid.head{text-align:left}
-.grid>*,.total text,.project text,.summary text,.cards text,.entry text{min-width:0;overflow-wrap:anywhere;word-break:break-all}
+.grid>text,.grid>input,.total text,.project text,.summary text,.cards text,.entry text{min-width:0;overflow-wrap:anywhere;word-break:break-all}
 .grid.head,.total,.hint{background:var(--business-soft);padding:12rpx;border-radius:10rpx}
 .entry{border-bottom:1rpx solid var(--zs-line);padding:16rpx 0}
 .entry:last-child{border-bottom:none}
