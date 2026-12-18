@@ -14,7 +14,7 @@
  <view class="summary-card {{businessPeriod&&role==='business'?'business-period-card':''}}">
   <view class="overview-heading">
    <view wx:if="{{role==='owner'}}" class="tabs"><button class="tab-button {{tab==='operating'?'selected':''}} ov-button" data-tab="operating" bindtap="switchTab">经营</button><button class="tab-button {{tab==='ledger'?'selected':''}} ov-button" data-tab="ledger" bindtap="switchTab">账本</button></view>
-   <text wx:else class="heading-title">{{role==='business'?'业务概览':role==='engineering'?'工程概览':financeSelection?'财务概览':'月度收支'}}</text>
+   <text wx:else class="heading-title">{{role==='business'?'业务概览':role==='engineering'?'工程概览':financeSelection?'收支概览':'月度收支'}}</text>
    <view wx:if="{{businessPeriod&&role==='business'}}" class="business-period-switch" aria-label="选择业务统计期间">
     <button wx:for="{{businessRanges}}" wx:key="key" class="ov-button business-period-choice {{businessRange===item.key?'is-active':''}}" data-range="{{item.key}}" bindtap="changeBusinessRange" aria-pressed="{{businessRange===item.key}}">{{item.label}}</button>
    </view>

@@ -42,6 +42,7 @@ test('财务真实 WXML 默认月、日周月年同一行；周跨年点击金�
  const f=home();let p=f.def.lifetimes.attached.call(f.page);
  assert.equal(f.calls[0].params.includeCurrent,true);assert.equal(f.calls[0].params.receivableView,'verified-v1');
  f.calls[0].resolve(payload(month));await p;
+ assert.match(text(f.draw()),/收支概览/);
  const nodes=deepNodes(f.draw()),buttons=nodes.filter(n=>n.attrs?.bindtap==='changeFinanceRange');
  assert.deepEqual(buttons.map(n=>n.attrs['data-range']),['day','week','month','year']);
  assert.deepEqual(buttons.filter(n=>n.attrs['aria-pressed']).map(n=>n.attrs['data-range']),['month']);
@@ -88,6 +89,7 @@ test('周跨年实收明细和客户退款、支出退回原单保留范围、�
  f.calls[0].resolve({...week,key:'net',monthly:true,page:1,pageSize:30,...item(1,-200),rows:[row]});await p;
  assert.match(text(f.draw()),/2025年12月29日–2026年1月2日/);
  assert.equal(deepNodes(f.draw()).filter(n=>n.tag==='picker').length,0);
+ assert.doesNotMatch(text(f.draw()),/当前/);
  await f.page.open(event({key:'refund:35'}));
  assert.match(f.opened[0],/metric=net&type=refund&id=35&range=week/);
  for(const [metric,delta,original] of [['net','-200','200'],['expenseRefund','100','100']]){
