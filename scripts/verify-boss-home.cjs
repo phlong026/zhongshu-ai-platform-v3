@@ -1675,7 +1675,11 @@ test('老板和岗位工作台暂不展示合同建档或经营简报入口',()=
   const fs=require('node:fs');
   for(const template of ['admin/home/index','admin/department/panel','admin/finance/index','admin/finance-desk/finance-home','business/index','build/home/index']){
     const source=fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/'+template+'.wxml'),'utf8');
-    if(template==='admin/finance-desk/finance-home')assert.match(source,/资金归集/);
+    if(template==='admin/finance-desk/finance-home'){
+      assert.match(source,/bindtap="openFinanceShortcut"/);
+      assert.ok(require('../miniprogram/utils/platform-finance').shortcuts(false)
+        .some(item=>item.type==='cash'&&item.label==='资金归集'));
+    }
     if(template==='admin/department/panel')assert.match(source,/渠道线索与原单/);
     assert.doesNotMatch(source,/按合同建档|经营简报|openContractFiling|openDepartmentBrief|openBrief|admin\/brief\/index/,template);
   }

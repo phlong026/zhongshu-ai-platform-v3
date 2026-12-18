@@ -14,14 +14,18 @@
  <view class="summary-card {{businessPeriod&&role==='business'?'business-period-card':''}}">
   <view class="overview-heading">
    <view wx:if="{{role==='owner'}}" class="tabs"><button class="tab-button {{tab==='operating'?'selected':''}} ov-button" data-tab="operating" bindtap="switchTab">经营</button><button class="tab-button {{tab==='ledger'?'selected':''}} ov-button" data-tab="ledger" bindtap="switchTab">账本</button></view>
-   <text wx:else class="heading-title">{{role==='business'?'业务概览':role==='engineering'?'工程概览':'月度收支'}}</text>
+   <text wx:else class="heading-title">{{role==='business'?'业务概览':role==='engineering'?'工程概览':financeSelection?'收支概览':'月度收支'}}</text>
    <view wx:if="{{businessPeriod&&role==='business'}}" class="business-period-switch" aria-label="选择业务统计期间">
     <button wx:for="{{businessRanges}}" wx:key="key" class="ov-button business-period-choice {{businessRange===item.key?'is-active':''}}" data-range="{{item.key}}" bindtap="changeBusinessRange" aria-pressed="{{businessRange===item.key}}">{{item.label}}</button>
+   </view>
+   <view wx:elif="{{financeSelection}}" class="business-period-switch" aria-label="选择财务统计期间">
+    <button wx:for="{{businessRanges}}" wx:key="key" class="ov-button business-period-choice {{financeSelection.range===item.key?'is-active':''}}" data-range="{{item.key}}" bindtap="changeFinanceRange" aria-pressed="{{financeSelection.range===item.key}}">{{item.label}}</button>
    </view>
    <picker wx:else class="overview-month" mode="date" fields="month" value="{{month}}" bindchange="changeMonth"><view class="month zs-select-trigger zs-select-compact">{{monthLabel||month}}</view></picker>
    <block wx:if="{{role==='finance'}}"><slot/></block>
   </view>
-  <view class="overview-status {{(error||loading)?'active':''}}" aria-live="polite"><text class="status-text">{{error||(loading?'正在更新业务数据…':'')}}</text><button class="status-button ov-button" wx:if="{{error}}" bindtap="load">重新加载</button></view>
+  <text wx:if="{{financeWindow}}" class="metric-caption">{{financeWindow.label}}</text>
+  <view class="overview-status {{(error||loading)?'active':''}}" aria-live="polite"><text class="status-text">{{error||(loading?'正在更新数据…':'')}}</text><button class="status-button ov-button" wx:if="{{error}}" bindtap="load">重新加载</button></view>
   <text wx:if="{{role==='owner'&&lastSuccess}}" class="metric-caption">指标最后成功 {{lastSuccess}}</text>
   <block wx:if="{{role==='business'||role==='engineering'||(role==='owner'&&tab==='operating')}}">
    <view class="metric-grid {{role==='engineering'?'three':'two'}} primary-grid"><template wx:for="{{board.primary}}" wx:key="key" is="metric" data="{{item:item,size:'large',reserveCaption:businessPeriod&&role==='business'}}"/></view>

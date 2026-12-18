@@ -5,9 +5,9 @@
   <view class="detail-heading">
    <text wx:if="{{!ownerMode}}" class="metric-title">{{title}}</text>
    <button wx:if="{{noteText}}" class="definition-trigger" bindtap="openDefinition" aria-label="查看{{title}}统计口径">口径<image class="definition-icon" src="/assets/finance-info.png" aria-hidden="true"/></button>
-   <picker wx:if="{{!ownerPeriodMode&&historicalLimit&&monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" end="{{historicalLimit}}" bindchange="month" aria-label="查看历史月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
-   <picker wx:elif="{{!ownerPeriodMode&&monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
-   <text wx:elif="{{ready&&!ownerMode}}" class="muted">当前</text>
+   <picker wx:if="{{!fixedPeriod&&historicalLimit&&monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" end="{{historicalLimit}}" bindchange="month" aria-label="查看历史月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
+   <picker wx:elif="{{!fixedPeriod&&monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
+   <text wx:elif="{{ready&&!ownerMode&&!intervalLabel}}" class="muted">当前</text>
   </view>
   <text wx:if="{{intervalLabel}}" class="detail-note">统计期间：{{intervalLabel}}</text>
   <text wx:elif="{{ownerPeriodMode&&ready&&!monthly}}" class="detail-note">截至今天</text>
