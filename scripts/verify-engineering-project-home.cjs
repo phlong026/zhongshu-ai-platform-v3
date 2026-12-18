@@ -871,6 +871,21 @@ test('精确期次与旧编码同时核对，只有原工程、原期次控件�
   await page.perform(event('dunning','30'));assert.equal(f.writes.length,1);
 });
 
+test('工程待办带原合同、任职和计划版本：本人催收可保存，财务待核原单只能查看',async()=>{
+  const f=await fixture(),term={stage:'BASE_DONE',stageId:'30',planVersion:2,expectedCents:500000,confirmedCents:0,remainingCents:500000};
+  f.detail={...f.detail,saleContractId:'71',companyId:f.post.orgId};f.collections={stages:[term]};
+  const url='/pages/build/record/index?id='+id+'&view=collection&stage=BASE_DONE&metricOriginal=1&metricStoreId='+f.post.orgId+
+    '&metricPostId='+f.post.postId+'&installmentId=30&contractId=71&installmentVersion=2';
+  const full=await f.open(url), save=await full.$(button('dunning','30'));
+  assert.ok(save);const page=current();page.setData({'form.dunningNote':'跟进本期回款'});
+  await save.tap();assert.equal(f.writes.length,1);assert.ok(f.writes[0].path.endsWith('/dunning'));
+  const waiting=await f.open(url+'&todoReadOnly=1');assert.equal(await waiting.$(button('dunning','30')),null);
+  assert.deepEqual(current().data.actions,[]);await current().perform(event('dunning','30'));assert.equal(f.writes.length,1);
+  await f.open(url.replace('installmentVersion=2','installmentVersion=3'));assert.equal(current().data.actions.length,0);
+  await f.open(url.replace('metricPostId='+f.post.postId,'metricPostId=99'));assert.equal(current().data.p,null);
+  assert.equal(f.writes.length,1);
+});
+
 test('失效或缺失事项回同项目列表、保留筛选；刷新与显式返回不会重选或写入',async()=>{
   const f=await fixture();
   f.detail={...project,nodes:[...project.nodes,{id:'899',name:'已停用',status:'PENDING',active:false}]};

@@ -837,7 +837,7 @@ Page({
     }
     if(routeReadOnly){
       if(selected.readOnly)data.routeNotice=view==='material'?'材料计划历史，仅供查阅。'
-        :selected.originalAgreement?'工程原约定，仅供查阅。':'该历史期次没有可核对的具体编号，仅供查阅。';
+        :selected.originalAgreement?'工程原约定，仅供查阅。':route.todoReadOnly==='1'?'本期原单仅供查阅。':'该历史期次没有可核对的具体编号，仅供查阅。';
       data.canMaterialFollowup=false;
       data.fields=[];data.actions=[];
       if(this.data.routeNotice&&!selected.nodeId){data.node=null;data.form.nodeId='';}
