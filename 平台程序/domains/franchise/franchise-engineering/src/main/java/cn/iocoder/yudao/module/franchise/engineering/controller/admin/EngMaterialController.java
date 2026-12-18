@@ -137,7 +137,7 @@ public class EngMaterialController {
     }
 
     @GetMapping("/materials/page")
-    @Operation(summary = "跨项目材料供货分页（待到货 pending、待确认 confirm、已到货 received）")
+    @Operation(summary = "跨项目材料供货分页（全部 all、待到货 pending、待确认 confirm、已到货 received）")
     @PreAuthorize("@post.has('" + EngineeringPermissions.QUERY + "')")
     public CommonResult<Map<String, Object>> materialPage(@RequestParam(defaultValue = "pending") String state,
                                                           @RequestParam(defaultValue = "1") int page,

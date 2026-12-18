@@ -1126,7 +1126,9 @@ public class EngMaterialService {
     /** Cross-project material queue. Its rows and three counts come from one scoped snapshot. */
     public Map<String, Object> materialPage(PostSnapshot post, String state, int page, int pageSize,
                                             String projectStatus, String keyword) {
-        if (!List.of("pending", "confirm", "received").contains(state) || page < 1 || pageSize < 1 || pageSize > 100) {
+        boolean all = "all".equals(state);
+        if ((!all && !List.of("pending", "confirm", "received").contains(state))
+                || page < 1 || pageSize < 1 || pageSize > 100) {
             throw exception(ENGINEERING_INPUT_INVALID, "材料状态或页码无效");
         }
         List<Object> args = new ArrayList<>();
@@ -1150,7 +1152,9 @@ public class EngMaterialService {
             for (int i = 0; i < 5; i++) args.add(keyword.trim());
         }
         long offset = (page - 1L) * pageSize;
+        args.add(all);
         args.add(state);
+        args.add(all);
         args.add(state);
         args.add(pageSize);
         args.add(offset);
@@ -1199,10 +1203,10 @@ public class EngMaterialService {
                            count(*) FILTER (WHERE "materialState"='confirm') AS confirm,
                            count(*) FILTER (WHERE "materialState"='received') AS received_count,
                            coalesce(bit_xor(hashtextextended(to_jsonb(classified)::text, 0))
-                               FILTER (WHERE "materialState"=?), 0)::text AS revision
+                               FILTER (WHERE ? OR "materialState"=?), 0)::text AS revision
                     FROM classified
                 ), page AS (
-                    SELECT * FROM classified WHERE "materialState"=?
+                    SELECT * FROM classified WHERE ? OR "materialState"=?
                     ORDER BY "nodeStartDate" NULLS LAST, sort_id LIMIT ? OFFSET ?
                 )
                 SELECT counts.*, page.*, page.project_id::text AS "projectId"
@@ -1224,7 +1228,8 @@ public class EngMaterialService {
             }
             items.add(row);
         }
-        return Map.of("items", items, "counts", counts, "revision", revision, "hasMore", counts.get(state) > offset + items.size());
+        long total = all ? counts.values().stream().mapToLong(Long::longValue).sum() : counts.get(state);
+        return Map.of("items", items, "counts", counts, "revision", revision, "hasMore", total > offset + items.size());
     }
 
     private static List<String> missingTerms(boolean supplier, boolean unitPrice, boolean basis) {

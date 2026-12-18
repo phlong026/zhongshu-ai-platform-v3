@@ -430,6 +430,56 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(pageItems(engineer, "pending", 1, 20).get(0)).containsEntry("supplyId", String.valueOf(replacement));
     }
 
+    @Test
+    void allMaterialQueuePaginatesUnionWithoutExpandingScope() {
+        jdbc.update("UPDATE fr_eng_plan_node SET start_date=DATE '2026-12-11' WHERE id=?", nodeId);
+        jdbc.update("UPDATE fr_eng_material SET name='工程材料 全部夹具' WHERE id=?", materialId);
+        var finance = fixture.post(store.orgId(), "finance", null);
+        as(finance, () -> materialsService.terms(finance, supplyId, new EngMaterialService.TermsCommand(
+                "原供应商", BigDecimal.TEN, BigDecimal.ZERO, null, null, "原凭据"), idem()));
+        long awaiting = insertSupplyRow(projectId, null, LocalDate.of(2026, 12, 9), "特选钢筋 全部夹具");
+        jdbc.update("UPDATE fr_eng_supply SET basis=NULL WHERE id=?", awaiting);
+        long arrived = insertSupplyRow(projectId, null, null, "未排期砂石 全部夹具");
+        long photo = insertAsset("ENG_SITE_PHOTO", true, store.orgId());
+        as(engineer, () -> materialsService.arrival(engineer, arrived, new EngMaterialService.ArrivalCommand(
+                null, BigDecimal.TEN, BigDecimal.TEN, "OK", "all-arrived-" + arrived, photo, LocalDate.now(), null, null), idem()));
+        long removed = insertSupplyRow(projectId, null, LocalDate.of(2026, 12, 1), "已取消 全部夹具");
+        jdbc.update("UPDATE fr_eng_supply SET status='CANCELLED' WHERE id=?", removed);
+        for (int i = 0; i < 19; i++) {
+            insertSupplyRow(projectId, null, LocalDate.of(2026, 12, 12).plusDays(i), "正常钢筋 全部夹具 " + i);
+        }
+        var first = as(engineer, () -> materialsService.materialPage(engineer, "all", 1, 20, null, " 全部夹具 "));
+        var second = as(engineer, () -> materialsService.materialPage(engineer, "all", 2, 20, null, " 全部夹具 "));
+        assertThat(first).containsEntry("counts", Map.of("pending", 20L, "confirm", 1L, "received", 1L))
+                .containsEntry("hasMore", true);
+        assertThat(second).containsEntry("counts", first.get("counts")).containsEntry("hasMore", false)
+                .containsEntry("revision", first.get("revision"));
+        var rowsFirst = pageItems(engineer, "all", 1, 20);
+        var rowsSecond = pageItems(engineer, "all", 2, 20);
+        assertThat(rowsFirst).hasSize(20).extracting(row -> row.get("supplyId")).doesNotContain(
+                String.valueOf(removed), String.valueOf(arrived));
+        assertThat(rowsFirst.get(0)).containsEntry("supplyId", String.valueOf(awaiting))
+                .containsEntry("materialState", "confirm").doesNotContainKeys("supplier", "payableId", "paidCents");
+        assertThat(rowsFirst.get(1)).containsEntry("supplyId", String.valueOf(supplyId))
+                .containsEntry("materialState", "pending");
+        assertThat(rowsSecond).hasSize(2);
+        assertThat(rowsSecond.get(rowsSecond.size() - 1)).containsEntry("supplyId", String.valueOf(arrived))
+                .containsEntry("materialState", "received");
+        assertThat(as(engineer, () -> materialsService.materialPage(engineer, "all", 1, 20, null, "特选钢筋")))
+                .containsEntry("counts", Map.of("pending", 0L, "confirm", 1L, "received", 0L))
+                .containsEntry("hasMore", false);
+        var coworker = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
+        var otherStore = fixture.post(fixture.store().orgId(), "finance", null);
+        assertThat(pageItems(coworker, "all", 1, 20)).isEmpty();
+        assertThat(pageItems(otherStore, "all", 1, 20)).isEmpty();
+        assertThat(pageItems(finance, "all", 1, 20)).hasSize(20);
+        jdbc.update("UPDATE fr_eng_plan_node SET start_date=DATE '2026-11-30' WHERE id=(SELECT node_id "
+                + "FROM fr_eng_material WHERE id=(SELECT material_id FROM fr_eng_supply WHERE id=?))", arrived);
+        var reordered = as(engineer, () -> materialsService.materialPage(engineer, "all", 1, 20, null, " 全部夹具 "));
+        assertThat(reordered.get("counts")).isEqualTo(first.get("counts"));
+        assertThat(reordered.get("revision")).isNotEqualTo(first.get("revision"));
+    }
+
     private Map<String, Object> pendingPage(int page) {
         return as(engineer, () -> materialsService.materialPage(engineer, "pending", page, 20, null, null));
     }
