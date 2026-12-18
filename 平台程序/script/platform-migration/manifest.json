@@ -1512,6 +1512,14 @@
       }
     },
     {
+      "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261218.1827__store_commission_rates.sql",
+      "location": "franchise",
+      "version": "20261218.1827",
+      "source_sha256": "8f126a1a07ed6ad6c8ebc00b26db1bd93a1d0bb351817f646de8e6bd866c1916",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
+    },
+    {
       "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261102.808__fr_sales.sql",
       "location": "franchise",
       "version": "20261102.808",
@@ -3420,7 +3428,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留原合同、人员、收款快照、财务应付及核算审计关联",
       "source_migrations": [
-        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql"
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql",
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261218.1827__store_commission_rates.sql"
       ],
       "runtime_verified": false
     },
@@ -3430,7 +3439,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留原合同、人员、收款快照、财务应付及核算审计关联",
       "source_migrations": [
-        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql"
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261217.1811__contract_commission.sql",
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261218.1827__store_commission_rates.sql"
       ],
       "runtime_verified": false
     },
@@ -3471,6 +3481,16 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261102.819__fr_perf_operating.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_perf_store_commission_rate",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id IN B_ORG；保留生效版本与设置岗位及账号",
+      "source_migrations": [
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261218.1827__store_commission_rates.sql"
       ],
       "runtime_verified": false
     },
@@ -6082,6 +6102,19 @@
           }
         ],
         "limitations": "仅三处均未使用时允许撤销（无目录、无偏好、无目录关联原单）；应用回退保留目录、个人默认及收款历史。未验证生产回退。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261218.1827",
+        "source_migration": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261218.1827__store_commission_rates.sql",
+        "status": "NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-performance/src/main/resources/db/migration-undo/franchise/V20261218.1827__undo_store_commission_rates.sql",
+            "source_sha256": "5af95567f68fa3a51ed2b3e0386e0d68d6a466abb12fe377c3fa39b46864af9f"
+          }
+        ],
+        "limitations": "仅尚未启用规则且无新事实时准许撤销。已启用不得回退到旧版可写服务；须向前修复或隔离写入，历史不改。",
         "execution_verified": false
       }
     ]
