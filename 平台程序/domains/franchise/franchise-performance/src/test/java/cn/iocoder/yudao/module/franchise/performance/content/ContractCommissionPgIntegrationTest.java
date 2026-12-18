@@ -228,6 +228,61 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Long.class)).isEqualTo(1);
     }
 
+    @Test void sameBeneficiaryRenameKeepsOriginalPayableAndLaterReceiptsEligible() {
+        service.saveRule(boss,rule(sales),"sales");
+        pay(1,101,10050);
+        as(finance);
+        var first=release();
+        service.release(finance,first,"first");
+        long firstPayable=payable();
+        var beforeRename=first(finance,"rows").get("expected");
+
+        jdbc.update("UPDATE system_users SET nickname='业务新姓名' WHERE id=?",sales.userId());
+
+        assertThat(first(finance,"rows")).containsEntry("expected",beforeRename)
+                .containsEntry("assignee","sales").containsEntry("status","待付款");
+        assertThat(service.list(finance)).singleElement().satisfies(t->{
+            assertThat(t.status()).isEqualTo("待付款");
+            assertThat(t.appPath()).contains("payableId="+firstPayable);
+        });
+        service.requirePayable(finance,firstPayable);
+        assertThat(service.release(finance,first,"first")).isTrue();
+        assertThatThrownBy(()->service.release(finance,release(),"duplicate")).isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT recipient FROM fr_fin_payable WHERE id=?",String.class,firstPayable))
+                .isEqualTo("sales");
+        assertThat(jdbc.queryForObject("SELECT assignee_name FROM fr_perf_contract_rule WHERE company_id=?",String.class,org))
+                .isEqualTo("sales");
+
+        jdbc.update("INSERT INTO fr_fin_payment VALUES(5,?,?,'已核实',101,0,false)",org,firstPayable);
+        assertThat(service.list(finance)).isEmpty();
+        pay(2,102,2050);
+        assertThat(first(finance,"rows")).containsEntry("releasedCents",101L).containsEntry("nextCents",20L);
+        service.release(finance,release(),"second");
+        assertThat(jdbc.queryForObject("SELECT sum(total_cents) FROM fr_fin_payable",Long.class)).isEqualTo(121);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment",Long.class)).isEqualTo(1);
+    }
+
+    @Test void anotherEmployeeWithSameNameAndOriginalEmployeeAtAnotherStoreCannotUnblockPayable() {
+        service.saveRule(boss,rule(sales),"sales");
+        pay(1,101,10050);
+        as(finance);
+        service.release(finance,release(),"first");
+        long firstPayable=payable();
+
+        var colleague=fixture.post(org,"sales",sales.teamId());
+        jdbc.update("INSERT INTO system_users VALUES(?,61,'sales',0,0)",colleague.userId());
+        var otherStore=fixture.store();
+        fixture.postFor(sales.userId(),otherStore.orgId(),"sales",otherStore.salesTeamA());
+        fixture.postFor(sales.userId(),org,"engineer",engineer.teamId());
+        jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?",sales.postId());
+
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.status()).isEqualTo("暂停核算"));
+        assertThatThrownBy(()->service.requirePayable(finance,firstPayable)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->service.release(finance,release(),"new")).isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Long.class)).isEqualTo(1);
+    }
+
     @Test void scopeOldPayoutsAndActiveBeneficiaryCheckedOnWrite() {
         link();
         var input=rule(sales);
