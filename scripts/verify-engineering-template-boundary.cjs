@@ -8,6 +8,8 @@ test('工程建档页注册不加载旧账本，兼容模板实际按钮与两�
  assert.ok(app.subPackages.some(pkg=>pkg.root==='pages/build'&&pkg.pages.includes('record/index')));
  require('../miniprogram/pages/build/record/index');assert.ok(page);
  assert.equal(!!require.cache[old],false,'真实页面仅注册时不可装载旧工程账本');
+ let offline;page.refresh.call({id:'1',setData:x=>{offline=x;}});
+ assert.deepEqual(offline,{p:null,error:'请先登录后端账号'},'当前产品离线只提示登录，不展示可编辑模板');
  const wxml=fs.readFileSync(require.resolve('../miniprogram/pages/build/record/index.wxml'),'utf8');
  assert.match(wxml,/view==='prepare'&&own&&!platEng/);
  assert.match(wxml,/data-action="apply-template" bindtap="applyTemplate"/);
