@@ -11,6 +11,8 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectMapper;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
+import cn.iocoder.yudao.module.franchise.engineering.EngineeringPermissions;
 import cn.iocoder.yudao.module.platform.workflow.TodoItem;
 import cn.iocoder.yudao.module.platform.workflow.TodoProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,6 +21,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import static cn.iocoder.yudao.module.franchise.api.EngineeringRectificationAssignments.ROUTING;
 import static cn.iocoder.yudao.module.franchise.api.EngineeringRectificationAssignments.CURRENT_POST;
 
@@ -35,17 +38,19 @@ public class EngTodoProvider implements TodoProvider {
     private final FrEngFollowupMapper followups;
     private final cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages;
     private final JdbcTemplate jdbc;
+    private final SystemDirectory directory;
 
     public EngTodoProvider(FrEngProjectMapper projects, FrEngCollectionTermMapper collectionTerms,
                            FrEngPlanNodeMapper planNodes,
                            FrEngFollowupMapper followups,
-                           cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages, JdbcTemplate jdbc) {
+                           cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages, JdbcTemplate jdbc, SystemDirectory directory) {
         this.projects = projects;
         this.collectionTerms = collectionTerms;
         this.planNodes = planNodes;
         this.followups = followups;
         this.unifiedStages = unifiedStages;
         this.jdbc = jdbc;
+        this.directory = directory;
     }
 
     @Override
@@ -60,6 +65,8 @@ public class EngTodoProvider implements TodoProvider {
         boolean engineeringPost="store".equals(post.orgType()) && java.util.Set.of("engineer","project-manager").contains(post.roleCode());
         boolean activeEngineer=engineeringPost && Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS("+CURRENT_POST+")",
                 Boolean.class,post.postId(),post.orgId(),post.userId()));
+        boolean canReadCollection=activeEngineer && directory.roleHasPermission(post.roleCode(),EngineeringPermissions.QUERY);
+        boolean canHandleCollection=canReadCollection && directory.roleHasPermission(post.roleCode(),EngineeringPermissions.WRITE);
         if (engineeringPost) {
             todos.addAll(rectifications(post,today));
         }
@@ -84,8 +91,10 @@ public class EngTodoProvider implements TodoProvider {
                             "/pages/build/record/index?id="+project.getId()+"&view=delay&nodeId="+n.getId(),project.getCreateTime()));
                 }
             }
+            if(!canReadCollection) continue;
             Long contractId=project.getSaleContractId()!=null?project.getSaleContractId():project.getCustomerId()==null?null:unifiedStages.activeContractId(post,project.getCustomerId());
             var current=contractId==null?List.<StageBalance>of():unifiedStages.stageBalances(post,contractId);
+            Map<String,EngCollectionService.LegacyTerm> agreements=Map.of();
             boolean unknownOpening=false;
             if(current==null || current.isEmpty()) {
                 var terms=collectionTerms.selectByProject(post.orgId(),project.getId());
@@ -95,8 +104,8 @@ public class EngTodoProvider implements TodoProvider {
                 } else {
                     current=new ArrayList<>();
                     if(terms.stream().anyMatch(t->t.getAmountCents()>0)) {
-                        var agreed=EngCollectionService.legacyTerms(jdbc,post.orgId(),project.getId());
-                        for(var entry:agreed.entrySet()) {
+                        agreements=EngCollectionService.legacyTerms(jdbc,post.orgId(),project.getId());
+                        for(var entry:agreements.entrySet()) {
                             var stage=entry.getKey();
                             var term=entry.getValue();
                             if(!term.needsReview()) {
@@ -106,8 +115,7 @@ public class EngTodoProvider implements TodoProvider {
                                 unknownOpening|=EngPaymentDates.beforeStart(null,stage);
                                 todos.add(new TodoItem(domain(),"eng-collect:"+project.getId()+":"+stage,
                                         stageTitle(stage)+"原收据待核 · "+project.getName(),"review",null,false,null,
-                                        "/pages/build/record/index?id="+project.getId()+"&view=payments&stage="+
-                                                java.net.URLEncoder.encode(stage,java.nio.charset.StandardCharsets.UTF_8),project.getCreateTime()));
+                                        original(post,project.getId(),stage)+"&agreementTermId="+term.termId()+"&todoReadOnly=1",project.getCreateTime()));
                             }
                         }
                     }
@@ -124,6 +132,8 @@ public class EngTodoProvider implements TodoProvider {
             var delivery = contractId != null && current.stream().anyMatch(b -> b.afterDelivery() && b.expectedCents() > b.collectedCents())
                     ? EngPaymentDates.formalDelivery(jdbc, post.orgId(), project.getId(), contractId, today)
                     : null;
+            var pending=contractId==null || current.stream().noneMatch(b->b.stageId()!=null)
+                    ? Map.<Long,Long>of() : pendingByStage(post.orgId(),contractId);
             for(var balance:current) {
                 long remaining=balance.expectedCents()-balance.collectedCents();
                 if(remaining<=0) continue;
@@ -133,13 +143,44 @@ public class EngTodoProvider implements TodoProvider {
                 boolean overdue=due!=null && due.isBefore(today);
                 var last=contactHistory.stream().filter(f->FrEngFollowupDO.KIND_COLLECTION.equals(f.getKind()) && balance.stage().equals(f.getStage())).findFirst().orElse(null);
                 String label=balance.label()==null?stageTitle(balance.stage()):balance.label();
+                var legacy=agreements.get(balance.stage());
+                boolean formal=contractId!=null && contractId.equals(project.getSaleContractId())
+                        && balance.stageId()!=null && balance.planVersion()!=null;
+                long declared=balance.stageId()==null?0:pending.getOrDefault(balance.stageId(),0L);
+                boolean waiting=declared>=remaining;
+                String path=original(post,project.getId(),balance.stage());
+                if(formal) path+="&installmentId="+balance.stageId()+"&contractId="+contractId
+                        +"&installmentVersion="+balance.planVersion()+(waiting||!canHandleCollection?"&todoReadOnly=1":"");
+                else if(legacy!=null) path+="&agreementTermId="+legacy.termId()+"&todoReadOnly=1";
+                else path=null; // A stage label alone cannot identify a live original.
+                boolean actionable=formal&&canHandleCollection&&!waiting;
+                String action=waiting?"到账待财务核实":declared>0?"部分款已申报，差额待催收":
+                        !formal||!canHandleCollection?"待收款项待核对":overdue?"已逾期待催收":"待登记收款";
+                // A declaration does not lower the ledger balance; only omit it from the amount still to chase.
                 todos.add(new TodoItem(domain(),"eng-collect:"+project.getId()+":"+balance.stage(),
-                        label+(overdue?"已逾期待催收":"待登记收款")+" · "+project.getName(),overdue?"overdue":"pending",remaining,false,null,
-                        "/pages/build/record/index?id="+project.getId()+"&view=collection&stage="
-                                +java.net.URLEncoder.encode(balance.stage(),java.nio.charset.StandardCharsets.UTF_8),last==null?null:last.getCreateTime()));
+                        label+action+" · "+project.getName(),waiting?"review":overdue?"overdue":"pending",
+                        waiting?remaining:remaining-declared,actionable,null,path,last==null?null:last.getCreateTime()));
             }
         }
         return todos;
+    }
+    private String original(PostSnapshot post,long project,String stage) {
+        return "/pages/build/record/index?id="+project+"&view=collection&stage="
+                +java.net.URLEncoder.encode(stage,java.nio.charset.StandardCharsets.UTF_8)
+                +"&metricOriginal=1&metricStoreId="+post.orgId()+"&metricPostId="+post.postId();
+    }
+
+    private Map<Long,Long> pendingByStage(long org,long contract) {
+        return jdbc.query("""
+                SELECT d.stage_id,SUM(d.amount_cents) amount
+                FROM fr_sale_collection_declaration d JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
+                WHERE d.company_id=? AND s.contract_id=? AND d.status='PENDING' AND d.receipt_id IS NULL
+                GROUP BY d.stage_id
+                """,rs->{
+            Map<Long,Long> amounts=new java.util.HashMap<>();
+            while(rs.next())amounts.put(rs.getLong("stage_id"),rs.getLong("amount"));
+            return amounts;
+        },org,contract);
     }
     private List<TodoItem> rectifications(PostSnapshot post,LocalDate today) {
         return jdbc.query("""

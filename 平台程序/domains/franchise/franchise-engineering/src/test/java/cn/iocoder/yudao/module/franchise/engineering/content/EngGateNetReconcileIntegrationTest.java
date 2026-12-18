@@ -1340,7 +1340,8 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(reminders).filteredOn(t->t.key().equals("eng-collect:"+legacy+":START")).singleElement().satisfies(t->{
             assertThat(t.amountCents()).isNull();
             assertThat(t.title()).contains("待核");
-            assertThat(t.appPath()).contains("id="+legacy).contains("view=payments");
+            assertThat(t.appPath()).startsWith("/pages/build/record/index?id="+legacy+"&view=collection&stage=START&")
+                    .contains("&agreementTermId=").endsWith("&todoReadOnly=1");
             assertThat(t.actionable()).isFalse();
         });
         assertThat(reminders).noneMatch(t->t.key().equals("fr-eng:gate-shortfall:"+legacy));
@@ -1455,9 +1456,61 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         var todos = as(engineer, () -> todoProvider.list(engineer));
         for (String stage : java.util.List.of("SIGN_AFTER", "BASE_DONE", "CAP_DONE")) {
             var original = todos.stream().filter(t -> t.key().equals("eng-collect:" + projectId + ":" + stage)).findFirst().orElseThrow();
-            assertThat(original.appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=collection&stage=" + stage);
+            assertThat(original.appPath()).startsWith("/pages/build/record/index?id=" + projectId + "&view=collection&stage=" + stage+"&")
+                    .contains("&installmentId="+stageRowOf(contractsActiveId(),stage)+"&","&contractId="+contractsActiveId()+"&");
         }
         assertThat(gateShortfallTodo(engineer).appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=payments");
+    }
+
+    @Resource private org.springframework.context.ApplicationContext context;
+
+    @Test void collectionOriginalUsesTheReadAndWritePermissionsOfTheCurrentAppointment() {
+        var permission=org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+        var provider=new EngTodoProvider(
+                context.getBean(cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectMapper.class),
+                context.getBean(cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionTermMapper.class),
+                context.getBean(cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeMapper.class),
+                context.getBean(cn.iocoder.yudao.module.franchise.engineering.dal.FrEngFollowupMapper.class),
+                unifiedStages,jdbc,permission);
+        String key="eng-collect:"+projectId+":"+SIGN_AFTER;
+        assertThat(as(engineer,()->provider.list(engineer))).noneMatch(t->t.key().equals(key));
+        org.mockito.Mockito.when(permission.roleHasPermission("engineer","franchise:engineering:query")).thenReturn(true);
+        assertThat(as(engineer,()->provider.list(engineer))).filteredOn(t->t.key().equals(key)).singleElement().satisfies(t->{
+            assertThat(t.actionable()).isFalse();
+            assertThat(t.appPath()).contains("&installmentId="+signStageId+"&").endsWith("&todoReadOnly=1");
+        });
+    }
+
+    @Test
+    void responsibleEngineerOpensExactCollectionButCashConfirmationStaysWithFinance() {
+        var initial=engCollectTodo(engineer);
+        assertThat(initial.actionable()).isTrue();
+        assertThat(initial.appPath()).contains("&installmentId="+signStageId+"&","&metricPostId="+engineer.postId());
+        // A real engineering declaration is not cash. When it covers the balance, only
+        // finance may confirm; the engineer still needs the original to learn its status.
+        long half=initial.amountCents()/2;
+        var day=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        as(engineer,()->followupService.dunning(engineer,projectId,
+                new EngFollowupService.DunningCommand(SIGN_AFTER,day.plusDays(1),"提醒业主核实原期款"),idem()));
+        var first=new EngCollectionService.CollectCommand(SIGN_AFTER,BigDecimal.valueOf(half,2),null,day,9002L,signStageId,1L,"cash");
+        long declaration=((Number)as(engineer,()->collectionService.register(engineer,projectId,first,idem())).get("declarationId")).longValue();
+        var partial=engCollectTodo(engineer);
+        assertThat(partial.actionable()).isTrue();
+        assertThat(partial.amountCents()).isEqualTo(half);
+        assertThat(partial.title()).contains("部分款已申报");
+        var second=new EngCollectionService.CollectCommand(SIGN_AFTER,BigDecimal.valueOf(half,2),null,day,9003L,signStageId,1L,"cash");
+        as(engineer,()->collectionService.register(engineer,projectId,second,idem()));
+        var waiting=engCollectTodo(engineer);
+        assertThat(waiting.actionable()).isFalse();
+        assertThat(waiting.appPath()).contains("&installmentId="+signStageId+"&").endsWith("&todoReadOnly=1");
+        assertThat(waiting.title()).contains("待财务核实");
+        assertThat(unifiedStages.stageCollectedCents(engineer,contractsActiveId(),SIGN_AFTER)).isZero();
+        as(finance,()->contracts.confirmDeclaration(finance,declaration,new SaleContractService.DeclarationConfirmation("现金","cash"),idem()));
+        assertThat(unifiedStages.stageCollectedCents(engineer,contractsActiveId(),SIGN_AFTER)).isEqualTo(half);
+        assertThat(engCollectTodo(engineer).actionable()).isFalse();
+        assertThat(engCollectTodo(engineer).amountCents()).isEqualTo(half);
+        jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?",engineer.postId());
+        assertThat(engCollectTodo(engineer)).isNull();
     }
 
     @Test
@@ -1472,7 +1525,8 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(balances).hasSize(3);
         for (var balance : balances) {
             var original = todos.stream().filter(t -> t.key().equals("eng-collect:" + projectId + ":" + balance.stage())).findFirst().orElseThrow();
-            assertThat(original.appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=collection&stage=" + balance.stage());
+            assertThat(original.appPath()).startsWith("/pages/build/record/index?id=" + projectId + "&view=collection&stage=" + balance.stage()+"&")
+                    .contains("&installmentId="+balance.stageId()+"&","&contractId="+contractId+"&","&installmentVersion="+balance.planVersion());
             assertThat(original.title()).startsWith(balance.label());
             assertThat(original.amountCents()).isEqualTo(balance.expectedCents() - balance.collectedCents());
         }
