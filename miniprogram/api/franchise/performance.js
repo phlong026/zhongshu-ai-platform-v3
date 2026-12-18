@@ -18,6 +18,7 @@ const goals = {
 };
 
 const tasks = {
+  sources: () => http.get('/franchise/performance/tasks/sources'),
   /** 派发（幂等，manage）：{period,title,assigneeUserId,assigneeName,assigneeDept,type,targetCents,due} */
   create: (data, key) => http.post('/franchise/performance/tasks', data, idem(key, 'create')),
   /** 范围列表（scope=mine|company|department|member；行含实时 auto 进度 collected/status） */
@@ -46,16 +47,16 @@ const tasks = {
 const cycles = {
   /** 提交复核（本人或 manage 代交；冻结签名+submission） */
   submit: (period, userId, note, key, expectedRevision) =>
-    http.post('/franchise/performance/cycles/submit', { period, userId, note, expectedRevision }, idem(key, 'csubmit')),
+    http.post('/franchise/performance/cycles/submit', { period, userId, note, expectedRevision, snapshotCapability: "TASKS_V1" }, idem(key, 'csubmit')),
   /** 复核（manage；不能复核本人 000；签名变化须退回） */
   review: (period, userId, approve, note, key, expectedRevision) =>
-    http.post('/franchise/performance/cycles/review', { period, userId, approve, note: note || '', expectedRevision }, idem(key, 'creview')),
+    http.post('/franchise/performance/cycles/review', { period, userId, approve, note: note || '', expectedRevision, snapshotCapability: "TASKS_V1" }, idem(key, 'creview')),
   /** 申诉裁决（manage=另一位老板；采纳→adjustments 生效） */
   appealResolve: (period, userId, adopt, sourceKey, personUserId, excluded, note, key) =>
     http.post('/franchise/performance/cycles/appeal-resolve',
       { period, userId, adopt, sourceKey, personUserId: personUserId || null, excluded: !!excluded, note }, idem(key, 'appeal')),
   /** 周期列表 */
-  list: (period) => http.get('/franchise/performance/cycles', { period })
+  list: (period) => http.get('/franchise/performance/cycles', { period, snapshotCapability: "TASKS_V1" })
 };
 
 const commission = {

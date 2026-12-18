@@ -18,14 +18,14 @@
       <text class="hint">{{period}} · {{view==='member'?'负责人只读查看':'老板下发'}}</text>
       <view class="goal-grid">
         <view wx:for="{{goalRows}}" wx:key="id" class="goal-summary">
-          <view class="goal-ring" aria-label="{{item.title+'，完成进度'+item.percent+'%'}}">
+          <view wx:if="{{!item.pendingCount}}" class="goal-ring" aria-label="{{item.title+'，完成进度'+item.percent+'%'}}">
             <view class="goal-half goal-half-right"><view class="goal-arc goal-arc-right" style="transform:rotate({{item.progressRight}}deg)"/></view>
             <view class="goal-half goal-half-left"><view class="goal-arc goal-arc-left" style="transform:rotate({{item.progressLeft}}deg)"/></view>
             <view class="goal-ring-center"><text class="goal-percent">{{item.percent}}%</text><text class="goal-caption">完成进度</text></view>
           </view>
           <text class="goal-title">{{item.title}}</text>
           <text class="goal-target">目标 {{item.targetText}}</text>
-          <text class="goal-collected">{{item.type==='manual'?'状态':'已完成'}} {{item.collectedText}}</text>
+          <text class="goal-collected">{{item.type==='manual'||item.pendingCount?'状态':'实绩'}} {{item.collectedText}}</text>
         </view>
       </view>
     </view>
@@ -50,7 +50,9 @@
             <button class="task-options-close" bindtap="closeTaskOptions">收起选项</button>
           </view>
         </view>
-        <view wx:if="{{form.type!=='manual'}}" class="selected-task-type">{{types[typeIndex].label}} · 按业务记录统计</view>
+        <label wx:if="{{catalog.length}}" class="task-field"><text class="task-label">业务数据源</text><picker class="task-select" mode="selector" range="{{sourceChoices}}" range-key="label" value="{{sourceIndex}}" bindchange="selectSource" disabled="{{submitting}}"><view class="picker zs-select-trigger">{{sourceIndex ? sourceChoices[sourceIndex].label : '选择业务数据源'}}</view></picker></label>
+        <button wx:if="{{sourceFailed}}" bindtap="retrySources">业务数据源未加载，点此重试</button>
+        <view wx:if="{{form.type!=='manual'}}" class="selected-task-type">{{types[typeIndex].label || '已选数据源，等待加载'}} · 按业务记录统计</view>
         <label class="task-field"><text class="task-label">责任人</text><picker class="task-select" range="{{assigneeChoices}}" range-key="name" value="{{form.assigneeId&&!membersFailed?assigneeIndex+1:0}}" disabled="{{submitting||!staff.length}}" bindchange="selectAssignee"><view class="picker zs-select-trigger">{{membersFailed?'成员名单未加载':form.assigneeId?staff[assigneeIndex].name:assigneeNeedsReselect?'请重新选择责任人':'请选择责任人'}}</view></picker></label>
         <text wx:if="{{!staff.length}}" class="hint">{{membersFailed?'成员列表未加载成功，请下拉重试':'组织暂无成员，请先在成员与权限页添加'}}</text>
         <label class="task-field"><text class="task-label">截止日期</text><picker class="task-select" mode="date" value="{{form.due}}" start="{{period}}-01" end="{{periodEnd}}" disabled="{{submitting}}" bindchange="field" data-key="due"><view class="picker zs-select-trigger">{{form.due}}</view></picker></label>
@@ -65,7 +67,7 @@
     <view wx:if="{{view!=='archive'}}" wx:for="{{rows}}" wx:key="id" class="card task-card">
       <text wx:if="{{messageTaskId===item.id}}" class="hint">消息关联任务</text>
       <view class="task-top"><view class="task-copy"><text class="task-title">{{item.title}}</text><text class="meta">{{item.assigneeName}} · {{item.typeLabel}} · 截止 {{item.due}}</text></view><text class="status {{item.status==='已完成'?'done':''}}">{{item.status}}</text></view>
-      <view class="facts"><view><text>目标</text><text>{{item.targetText}}</text></view><view><text>已完成</text><text>{{item.collectedText}}</text></view></view>
+      <view class="facts"><view><text>目标</text><text>{{item.targetText}}</text></view><view><text>实绩</text><text>{{item.collectedText}}</text></view></view>
       <view wx:if="{{item.sources.length}}" class="sources"><button wx:for="{{item.sources}}" wx:key="id" data-url="{{item.url}}" bindtap="openSource"><view class="source-copy"><text>{{item.name}}</text><text>{{item.date}}{{item.amountText?' · '+item.amountText:''}}</text></view><text>查看原单</text></button></view>
       <text wx:if="{{item.suggestionText}}" class="history suggestion-basis">{{item.suggestionText}}</text>
       <view wx:if="{{item.suggestionSources.length}}" class="sources suggestion-sources"><button wx:for="{{item.suggestionSources}}" wx:key="id" data-url="{{item.url}}" bindtap="openSource"><view class="source-copy"><text>{{item.name}}</text><text>{{item.date}}{{item.amountText?' · '+item.amountText:''}}</text></view><text>查看上月原单</text></button></view>

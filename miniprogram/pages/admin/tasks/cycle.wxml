@@ -16,6 +16,11 @@
       <picker wx:if="{{versionLabels.length>1}}" range="{{versionLabels}}" value="{{versionIndex}}" bindchange="selectVersion" disabled="{{saving}}"><view class="picker zs-select-trigger">{{versionLabels[versionIndex]}}　切换版本</view></picker>
       <text wx:elif="{{snapshot}}" class="hint">{{snapshot.label}}</text>
       <block wx:if="{{snapshot}}">
+        <text wx:if="{{snapshot.unavailable}}" class="hint">{{snapshot.unavailable}}</text>
+        <view wx:if="{{snapshot.tasks.length}}" class="cycle-section"><view class="heading">提交时任务</view>
+          <view wx:for="{{snapshot.tasks}}" wx:key="id" class="cycle-source"><view class="cycle-value"><text>{{item.title}}</text><text>{{item.actual}}</text></view>
+            <text class="meta">{{item.due}}　{{item.state}}　{{item.target?'目标 '+item.target:''}}</text><text wx:if="{{item.proof}}" selectable>{{item.proof}}</text></view>
+        </view>
         <view class="cycle-section"><view class="heading">提交说明</view><text selectable>{{snapshot.note||'原记录未填写'}}</text><text wx:if="{{snapshot.at}}" class="meta">{{snapshot.at}}</text></view>
         <view wx:if="{{snapshot.review.result||snapshot.review.reason}}" class="cycle-section"><view class="heading">复核意见</view><text>{{snapshot.review.result}} {{snapshot.review.reason}}</text><text wx:if="{{snapshot.review.reviewerUserId}}" class="meta" selectable>{{!team||showIds?'复核人 '+snapshot.review.reviewerUserId+'　':''}}{{snapshot.review.at}}</text></view>
         <view wx:if="{{snapshot.goals.length}}" class="cycle-section"><view class="heading">提交时目标</view><text wx:if="{{snapshot.goalVersion}}" class="meta">目标版本 {{snapshot.goalVersion}}</text><view wx:for="{{snapshot.goals}}" wx:key="key" class="cycle-value"><text>{{item.label}}</text><text>{{item.value}}</text></view></view>
@@ -30,7 +35,7 @@
     </view>
     <view wx:if="{{canSubmit||canReview}}" class="card"><label class="task-field"><text class="task-label">{{canSubmit?'提交说明':'复核意见'}}</text><textarea class="task-textarea" value="{{note}}" maxlength="500" disabled="{{saving}}" bindinput="inputNote" placeholder="{{canSubmit?'填写本周期工作说明':'退回时请填写原因'}}"/></label>
       <button wx:if="{{canSubmit}}" class="primary" disabled="{{saving}}" bindtap="submit">{{saving?'正在提交':current.status==='PENDING_REVIEW'?'更新提交':'提交复核'}}</button>
-      <block wx:if="{{canReview}}"><button class="primary" data-action="approve" disabled="{{saving}}" bindtap="review">复核通过</button><button class="secondary" data-action="return" disabled="{{saving}}" bindtap="review">退回补充</button></block>
+      <block wx:if="{{canReview}}"><button class="primary" data-action="approve" disabled="{{saving||current.canApprove===false}}" bindtap="review">复核通过</button><button class="secondary" data-action="return" disabled="{{saving}}" bindtap="review">退回补充</button></block>
     </view>
   </view>
 </view>
