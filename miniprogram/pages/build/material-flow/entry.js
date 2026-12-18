@@ -20,6 +20,13 @@ function materialTemporary(error){
    &&(codes.some(code=>code===-1||code===429||code>=500&&code<600)||!!error?.retryable);
 }
 
+// The first click only picks an authorized project; the canonical record page
+// and POST still verify owner, original node, budget and the original request key.
+function canOpenMaterialPlan(post) {
+  return post?.orgType === 'store' && ['engineer','project-manager'].includes(post.roleCode)
+    && Array.isArray(post.permissions) && post.permissions.includes('franchise:engineering:write');
+}
+
 const MATERIAL_STATES = [['pending','待到货'], ['confirm','待确认'], ['received','已到货']];
 
 function materialBuckets(counts = {}) {
@@ -157,4 +164,4 @@ function expected(raw) {
   }
   return value;
 }
-module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, followup, submitPlan, materialTickets, materialTicketKey, projectMaterialTickets, clearMaterialTickets, materialTemporary };
+module.exports = { apply, expected, validatePhoto, materialTermsMissingText, materialReceiptText, materialLine, materialBuckets, materialPlanBuckets, canOpenMaterialPlan, followup, submitPlan, materialTickets, materialTicketKey, projectMaterialTickets, clearMaterialTickets, materialTemporary };

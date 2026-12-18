@@ -217,3 +217,19 @@ test('原工程收款页验证收到的合同和期次版本，不选择其他�
   assert.throws(()=>Hub.item({...options,...changed},'collection',bundle),/期次/);
  assert.equal(Hub.item({stage:'STAGE_1'},'collection',bundle).installmentId,stage.stageId,'原入口不受影响');
 });
+
+test('工程期间加载及失败复用固定状态和四格附注槽，只显示有效期间原单',async()=>{
+ const f=setup(),[config,c]=f.make('overview/index.js','Component');
+ config.lifetimes.attached.call(c);
+ f.take(endpoint+'/current').resolve(current());f.take(endpoint).resolve(board());await tick();
+ const parts=()=>flat(render(path.resolve(base+'overview/index.wxml'),c.data));
+ const count=k=>parts().filter(n=>n.attrs?.class?.split(' ').includes(k)).length;
+ const shape=()=>[count('eng-current'),count('eng-fact'),count('eng-fact-note'),count('eng-metric-status')];
+ assert.deepEqual(shape(),[3,4,4,1]);
+ const wait=c.select(evt('range','week')),request=f.take(endpoint);
+ assert.deepEqual(shape(),[3,4,4,1]);assert.equal(card(c,'unreceived').value,'—');
+ c.openPeriod(evt('key','unreceived'));assert.equal(f.urls.length,0);
+ request.reject({statusCode:503});await wait;
+ assert.deepEqual(shape(),[3,4,4,1]);
+ assert.match(parts().map(words).join(''),/工程指标暂不可用/);
+});

@@ -1,0 +1,2 @@
+@import "../../../styles/profile.wxss";
+:host{display:block}.eng-profile-pending{min-height:128rpx;padding:32rpx;color:#71685d}

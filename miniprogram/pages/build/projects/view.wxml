@@ -1,7 +1,8 @@
 <view wx:if="{{projectsMounted}}" bindtouchstart="interruptWorkspaceScroll" hidden="{{workspaceView!=='projects'}}" class="page engineering-desk projects-page {{workspaceView!=='projects'?'workspace-hidden':''}}">
-  <brand-header wx:if="{{readOnly}}" title="{{destination==='materials'?'材料':'项目'}}" back="{{true}}" divider="{{true}}"/>
-  <brand-header wx:else title="{{destination==='materials'?'材料':'项目'}}" divider="{{true}}"/>
+  <brand-header wx:if="{{readOnly}}" title="{{destination==='materials'?'材料':destination==='material-plan'?'选择工程':'项目'}}" back="{{true}}" divider="{{true}}"/>
+  <brand-header wx:else title="{{destination==='materials'?'材料':destination==='material-plan'?'选择工程':'项目'}}" divider="{{true}}"/>
   <view class="eng-content">
+    <button wx:if="{{destination==='material-plan'&&workspaceEnabled}}" class="eng-link" bindtap="returnToMaterials">‹ 返回材料</button>
     <text wx:if="{{error}}" class="eng-error">{{error}}</text>
     <view wx:if="{{loading&&!allowed}}" class="eng-empty">项目加载中…</view>
     <view wx:elif="{{!allowed}}" class="eng-empty"><button class="eng-outline" bindtap="refresh">重新加载</button></view>
@@ -50,7 +51,11 @@
           <view wx:if="{{!tasks.length&&!error}}" class="eng-empty">{{projectRequestPending?'待办加载中…':'暂无待办'}}</view>
         </block>
         <block wx:else>
-          <view class="eng-filters"><button wx:for="{{filters}}" wx:key="*this" class="{{filter===item?'selected':''}}" data-value="{{item}}" bindtap="filter">{{item}}</button><button class="{{moreSelected?'selected':''}}" bindtap="more">{{moreSelected?filter:'更多'}}</button></view>
+          <view wx:if="{{destination==='material-plan'}}" class="eng-filters">
+            <button data-value="在建" class="{{filter==='在建'?'selected':''}}" bindtap="filter">在建</button>
+            <button data-value="待开工" class="{{filter==='待开工'?'selected':''}}" bindtap="filter">待开工</button>
+          </view>
+          <view wx:else class="eng-filters"><button wx:for="{{filters}}" wx:key="*this" class="{{filter===item?'selected':''}}" data-value="{{item}}" bindtap="filter">{{item}}</button><button class="{{moreSelected?'selected':''}}" bindtap="more">{{moreSelected?filter:'更多'}}</button></view>
           <view wx:for="{{visibleCards}}" wx:key="id" data-id="{{item.id}}" class="eng-section eng-project-anchor {{index===0?'eng-project-card':'eng-project-compact'}}">
             <block wx:if="{{index===0}}">
               <view class="eng-project-line"><text class="eng-name">{{item.name}}</text><text class="eng-tag">{{item.stage}}</text></view>
@@ -64,14 +69,14 @@
                 <button class="eng-project-tool" data-id="{{item.id}}" data-view="node" bindtap="open"><image src="/pages/engineering/assets/inspection.png"/><text>验收</text></button>
                 <button wx:if="{{item.canFunds}}" data-id="{{item.id}}" data-view="payments" bindtap="open"><image src="/assets/money.png"/><text>款项</text></button>
               </view>
-              <button class="eng-primary eng-project-open" data-id="{{item.id}}" bindtap="open">{{selectedLabel?(destination==='materials'?'查看材料':'办理'+selectedLabel):'查看项目'}}<image class="eng-arrow" src="/pages/engineering/assets/arrow-white.png"/></button>
+              <button class="eng-primary eng-project-open" data-id="{{item.id}}" bindtap="open">{{selectedLabel?(destination==='materials'?'查看材料':destination==='material-plan'?'选择此工程':'办理'+selectedLabel):'查看项目'}}<image class="eng-arrow" src="/pages/engineering/assets/arrow-white.png"/></button>
             </block>
             <button wx:else class="eng-row" data-id="{{item.id}}" bindtap="open"><image class="eng-thumb" src="{{item.image}}" mode="aspectFill"/><view class="eng-grow"><text class="eng-name">{{item.name}}</text><text wx:if="{{item.city||item.area}}" class="eng-muted">{{item.city}}{{item.area?' · '+item.area+'㎡':''}}</text><text class="eng-tag">{{item.stage}}</text><view wx:if="{{item.status!=='待开工'&&item.progress>=0}}" class="eng-progress-row"><view class="eng-progress"><view style="width:{{item.progress}}%"/></view><text>{{item.progress}}%</text></view></view><image class="eng-arrow" src="/assets/creation-chevron-muted.png"/></button>
           </view>
           <view wx:if="{{cards.length>1}}" class="eng-project-more"><button class="eng-link" bindtap="toggleProjects">{{expandedProjects?'收起项目':'显示更多'}}<image class="eng-arrow {{expandedProjects?'is-expanded':''}}" src="/assets/creation-chevron-muted.png"/></button></view>
           <button wx:if="{{expandedProjects&&hasMoreProjects}}" class="eng-link" disabled="{{projectRequestPending}}" bindtap="loadNextProjects">加载下一页</button>
           <view wx:if="{{!cards.length&&projectRequestPending&&!error}}" class="eng-empty">项目加载中…</view>
-          <view wx:elif="{{!cards.length&&!error}}" class="eng-empty"><text>{{keyword||filter!=='全部'?'暂无符合条件的项目':'暂无项目'}}</text><button wx:if="{{filter!=='全部'||keyword}}" class="eng-link eng-reset-filter" bindtap="showProjects">清除筛选</button></view>
+          <view wx:elif="{{!cards.length&&!error}}" class="eng-empty"><text>{{destination==='material-plan'?'暂无可选工程':keyword||filter!=='全部'?'暂无符合条件的项目':'暂无项目'}}</text><button wx:if="{{keyword||destination!=='material-plan'&&filter!=='全部'}}" class="eng-link eng-reset-filter" bindtap="showProjects">清除筛选</button></view>
           <button wx:if="{{error}}" class="eng-outline eng-submit" bindtap="refresh">重新加载</button>
         </block>
       </block>

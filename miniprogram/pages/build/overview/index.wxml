@@ -17,12 +17,12 @@
    <view class="eng-fact-content">
     <text class="eng-metric-label">{{item.label}}</text>
     <view class="eng-number"><text class="eng-fact-value {{item.value.length>8?'small':''}}">{{item.value}}</text><text wx:if="{{item.unit}}" class="eng-unit">{{item.unit}}</text></view>
-    <text wx:if="{{item.caption}}" class="eng-fact-note">{{item.caption}}</text>
+    <text class="eng-fact-note">{{item.caption}}</text>
    </view>
   </button>
  </view>
- <view wx:if="{{error||currentError||loading}}" class="eng-metric-status" aria-live="polite">
-  <text>{{error||currentError||'正在读取本期指标…'}}</text>
+ <view class="eng-metric-status" aria-live="polite">
+  <text>{{error||currentError||(loading?'正在读取本期指标…':'')}}</text>
   <button wx:if="{{error||currentError}}" class="eng-metric-retry" bindtap="retry">重试</button>
  </view>
 </view>

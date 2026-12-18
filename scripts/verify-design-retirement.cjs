@@ -173,11 +173,12 @@ test('quick budget refuses a paid server, then calculates free and retries the o
  const customer={bind:(kind,id,customerId)=>assert.deepEqual([kind,id,customerId],['budget',result.budgetId,'31']),suffix:id=>'&customerId='+id};
  load('miniprogram/design-migration/pages/budget/quick.js',id=>({
    '../../utils/access':{protectedPage:definition=>page=definition},'../../utils/context':context,'../../utils/api':api,
+   '../../../utils/page-navigation':{scope:()=>scope},
    '../../utils/budget-draft':drafts,'../../utils/budget-free':require('../miniprogram/design-migration/utils/budget-free'),'../../utils/customer-context':customer,'../../utils/budget-view':{errorText:error=>error.msg}
  }[id]||{}),{wx});
- Object.assign(page,{_scope:scope,_seq:1,_catalogRegion:'WUHAN',_sourceScope:scope,_sourceCustomer:'31',
+ Object.assign(page,{_scope:scope,_identity:scope,_seq:1,_catalogRegion:'WUHAN',_sourceScope:scope,_sourceCustomer:'31',
    setData:patch=>Object.assign(page.data,patch)});
- Object.assign(page.data,{draft:{draftId:result.draftId,version:2},values:{regionCode:'WUHAN'},catalogReady:true});
+ Object.assign(page.data,{draft:{draftId:result.draftId,version:2},values:{regionCode:'WUHAN'},regions:[{code:'WUHAN',name:'武汉'}],catalogReady:true});
  await page.generate();assert.equal(writes.length,0);assert.equal(routes.length,0);
  free=true;await page.generate();assert.equal(writes.length,1);assert.equal(routes.length,0);
  await page.generate();assert.equal(writes.length,2);assert.deepEqual(prices,Array(3).fill(['/franchise/design/flow-price','budget_estimate',1]));

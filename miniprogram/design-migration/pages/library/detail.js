@@ -158,7 +158,8 @@ protectedPage({
   },
   quickBudget() {
     const detail=this.data.caseDetail;if(!this.current()||!detail)return;
-    getDesignApp().globalData.budgetCaseEntry={caseId:detail.id,caseVersionId:detail.caseVersionId,title:detail.title,values:require('../../utils/case-entry').parameters(detail)};
+    const sourceScope=require('../../../utils/page-navigation').scope();
+    getDesignApp().globalData.budgetCaseEntry={sourceScope,caseId:detail.id,caseVersionId:detail.caseVersionId,title:detail.title,values:require('../../utils/case-entry').parameters(detail)};
     wx.navigateTo({url:'/design-migration/pages/budget/quick?fromCase=1'});
   }
 });

@@ -555,16 +555,32 @@ test('门店 A 的业务隔离到个人资料，换门店或非老板后禁止�
 });
 
 test('旧工程直达链接仍可打开详情，回到原页保留成员筛选', async () => {
-  const {runtime}=await ownerShell();
+  const request=o=>{
+    const uri=new URL(o.url).pathname.replace('/admin-api','');
+    const body=uri==='/franchise/home'?{metrics:{}}:uri==='/franchise/home/team'?[
+      {id:'42',name:'负责人',assigned:1,pending:1}
+    ]:uri==='/franchise/home/team/focus'?{rows:[],total:0,more:false}:
+      uri==='/franchise/home/team/42'&&o.data.kind==='pending'?{
+        rows:[{id:'456',project_id:'123',node_id:'456',kind:'overdue',title:'逾期节点'}],total:1,more:false
+      }:uri==='/franchise/home/team/42'?{rows:[],total:0,more:false}:{};
+    o.success({statusCode:200,data:{code:0,data:body}});
+  };
+  const {runtime}=await ownerShell({request});
   await runtime.callWxMethod('reLaunch',{url:'/pages/admin/department/index?area=engineering'});
   const page=getCurrentPages().at(-1), routes=[];
+  await flushOwnerReads();
   assert.equal(page.route,'pages/admin/department/index');
   assert.equal(page.data.area,'engineering');
-  page.setData({selected:{id:'42',name:'负责人'},kind:'pending'});
+  assert.equal(page.data.viewReady,true);
+  page.showMember({currentTarget:{dataset:{id:'42'}}});
+  page.selectKind({currentTarget:{dataset:{kind:'pending'}}});
+  await flushOwnerReads();
   const push=wx.navigateTo;
   wx.navigateTo=o=>{routes.push(o.url);return push(o);};
-  page.original({currentTarget:{dataset:{id:'123'}}});
-  assert.deepEqual(routes,['/pages/build/record/index?id=123&view=overview']);
+  const pending=await (await runtime.currentPage()).$('button[data-source="member"]');
+  assert.ok(pending);
+  await pending.tap();
+  assert.deepEqual(routes,['/pages/build/record/index?id=123&view=node&nodeId=456']);
   assert.equal(getCurrentPages().length,2,'原单详情仍正常 push');
   await runtime.callWxMethod('navigateBack',{delta:1});
   assert.equal(getCurrentPages().at(-1),page);

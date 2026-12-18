@@ -5,8 +5,9 @@
   padding-bottom: calc(140rpx + constant(safe-area-inset-bottom));
   padding-bottom: calc(140rpx + env(safe-area-inset-bottom));
 }
-.material-states{display:flex;gap:12rpx;padding:12rpx;margin-bottom:12rpx}
-.material-states button{flex:1;padding:10rpx 4rpx;white-space:nowrap}
+.material-states{display:flex;gap:8rpx;padding:10rpx;margin-bottom:12rpx}
+.material-states button{flex:1;min-width:0;min-height:82rpx;padding:6rpx 2rpx;font-size:var(--zs-font-meta);line-height:32rpx;white-space:nowrap}
+.material-plan-create{width:100%;margin:14rpx 0}
 .material-states .material-state-active{background:var(--zs-brand);color:#fff}
 .material-supply{width:100%;text-align:left;margin-top:14rpx;padding:22rpx}
 .material-next{margin:18rpx auto}

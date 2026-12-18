@@ -30,4 +30,7 @@
 </view>
 <include src="../projects/view.wxml"/>
 <include src="../materials/view.wxml"/>
+<view wx:if="{{profileMounted}}" hidden="{{workspaceView!=='profile'}}" bindtouchstart="interruptWorkspaceScroll">
+ <engineering-profile-pane id="engineering-profile" active="{{workspaceEnabled&&workspaceView==='profile'}}" identity="{{profileIdentity}}"/>
+</view>
 <custom-tab-bar active-index="{{navigationIndex}}" nested="{{true}}"/>

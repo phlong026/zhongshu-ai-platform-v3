@@ -432,17 +432,26 @@ test('销售直达旧原生方案页回首页，工程与老板继续使用原�
   assert.ok(requests.some(request => request.url.includes('/franchise/engineering/projects')));
 });
 
-test('灵感首页入口可用，销售工具冷启动返回首页，预算入口行为保持原样', () => {
-  reset('sales');
+for (const role of ['sales', 'sales-lead']) {
+  test(role + '：业务常用功能依次跳转真实登记、原生创作、灵感、独立快速预算', () => {
+  reset(role);
   const business = show('/pages/business/index');
-  const inspiration = business.data.salesShortcuts.find(row => row.action === 'inspiration');
-  assert.equal(inspiration.title, '灵感检索');
-  business.openSalesShortcut(tap(inspiration));
-  assert.deepEqual(navigation, [{ kind: 'navigateTo', url: '/design-migration/pages/library/index' }]);
+  assert.deepEqual(business.data.salesShortcuts.map(row => row.title),
+    ['登记客户','视频创作','灵感检索','快速预算']);
+  for (const [entry,kind,url] of [
+    ['登记客户','navigateTo','/pages/workflow/index?view=customers&modal=register'],
+    ['视频创作','switchTab','/pages/home/index'],
+    ['灵感检索','navigateTo','/design-migration/pages/library/index'],
+    ['快速预算','navigateTo','/design-migration/pages/budget/quick']
+  ]) {
+    navigation.length = 0;
+    business.openSalesShortcut(tap(business.data.salesShortcuts.find(row => row.title === entry)));
+    assert.deepEqual(navigation, [{kind,url}]);
+  }
   assert.equal(nav.parent({ route: 'pages/workflow/explore/index', data: { view: 'budget' } }), '/pages/business/index');
-  assert.equal(business.data.salesShortcuts.find(row => row.action === 'quickBudget').url, '/pages/workflow/explore/index?view=budget');
 
-});
+  });
+}
 
 async function finishCreationAuthorization() {
   for (const request of requests.filter(request => request.url.endsWith('/platform/posts/mine'))) {

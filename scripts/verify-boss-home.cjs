@@ -10,6 +10,20 @@ const text = node => (node.text || '') + node.children.map(text).join('');
 const hasClass = (node, name) => String(node.attrs?.class || '').split(/\s+/).includes(name);
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 const file = path.resolve(__dirname, '../miniprogram/pages/admin/home/index.wxml');
+
+test('老板资金关注 O03：已核实笔数在共用指标模板无占位参数时仍真实显示',()=>{
+  const component=path.resolve(__dirname,'../miniprogram/components/home-overview/index.wxml');
+  for(const [total,centsExact] of [[0,'0'],[1,'60000']]){
+    const board=Home.view('owner',{metrics:{materialPayableReview:{total,centsExact}}});
+    for(const tab of ['operating','ledger']){
+      const card=flatten(render(component,{role:'owner',tab,board})).find(n=>n.attrs?.['data-key']==='materialPayableReview');
+      assert.ok(card);assert.match(text(card),/材料取消待核实/);
+      assert.ok(text(card).includes(total+' 笔待核实 · 未付余额'));
+      assert.equal(card.attrs.disabled,false);
+    }
+  }
+});
+
 const focusRoute = '/franchise/home/team/focus';
 const focusResponse = rows => ({rows, total: rows.length, more: false});
 const ownerRoute='/franchise/home/owner-period';
@@ -1701,4 +1715,73 @@ test('各工作台概况不展示期间解释行，保留期间选择控件',()=
     assert.ok(source.includes('bindtap="'+action+'"'));
     assert.doesNotMatch(source,/range-caption|business-period-label|eng-overview-dates|按当前状态|>截至今天</);
   }
+});
+
+test('老板部门换期不卸载概览和下方工作台，保留同月团队，换月隐藏旧原单',async()=>{
+ const h=departmentFixture(),page=h.page;
+ page.onShow();await h.settle();
+ const initial=JSON.stringify(page.data.members);
+ const week=clickRange(page,'week');
+ assert.ok(page.data.periodFrame);
+ assert.deepEqual(Array.from(page.data.large,x=>x.key),['signed','customerNet']);
+ assert.ok(page.data.large.every(x=>x.value==='—'&&!x.known));
+ assert.equal(JSON.stringify(page.data.members),initial);
+ page.metric({currentTarget:{dataset:{key:'signed'}}});assert.equal(h.navigation.length,0);
+ await h.settle();await week;
+ const month=clickRange(page,'month');await h.settle();await month;
+ const oldMonth=page.month({detail:{value:'2026-10'}});
+ assert.ok(page.data.periodFrame);assert.ok(page.data.periodFrame.team>0);
+ assert.equal(page.data.members.length,0);assert.equal(page.data.focus.length,0);
+ assert.ok(page.data.large.every(x=>x.value==='—'));
+ await h.settle();await oldMonth;
+ const template=require('node:fs').readFileSync('miniprogram/pages/admin/department/panel.wxml','utf8');
+ assert.match(template,/viewReady\|\|periodFrame/);
+ assert.match(template,/class="message department-status"/);
+});
+
+function departmentAction(page,selector){
+ const elements=flatten(render(path.resolve('miniprogram/pages/admin/department/index.wxml'),page.data));
+ const node=elements.find(selector);assert.ok(node,'source button is rendered');
+ const dataset=Object.fromEntries(Object.entries(node.attrs).filter(([k])=>k.startsWith('data-'))
+   .map(([k,v])=>[k.slice(5).replace(/-([a-z])/g,(_,a)=>a.toUpperCase()),v]));
+ return ()=>page[node.attrs.bindtap]({currentTarget:{dataset}});
+}
+
+test('旧期间的排队原单和卡片事件在换店无骨架时也不能落入新视图',async()=>{
+ const h=departmentFixture(),page=h.page;
+ page.onShow();await h.settle();
+ page.showFocus();
+ const focus=departmentAction(page,n=>n.attrs?.bindtap==='original');
+ const metric=departmentAction(page,n=>n.attrs?.['data-key']==='signed');
+ focus();assert.match(h.navigation.at(-1).url,/view=customer&id=business-1$/);
+ h.navigation.length=0;
+ h.state.post={...h.state.post,postId:'other-owner',orgId:'other-company'};
+ const refresh=page.reload('engineering');
+ assert.equal(page.data.periodFrame,null);
+ assert.equal(page.data.viewReady,false);
+ focus();metric();assert.equal(h.navigation.length,0,'换店首帧即拒绝旧客户、旧指标');
+ await h.settle();await refresh;
+ focus();metric();assert.equal(h.navigation.length,0,'新机构工程已加载也不能打开旧客户或业务指标');
+ page.showFocus();
+ const next=departmentAction(page,n=>n.attrs?.bindtap==='original');
+ next();assert.match(h.navigation.at(-1).url,/id=engineering-1&view=overview$/);
+});
+
+test('人员切换筛选后排队的旧事项不能跳转，当前事项仍按原项目和类型打开',async()=>{
+ const h=departmentFixture(),page=h.page;
+ page.onShow();await h.settle();
+ const engineering=page.reload('engineering');await h.settle();await engineering;
+ page.showMember({currentTarget:{dataset:{id:'m1'}}});await h.settle();
+ const select=kind=>page.selectKind({currentTarget:{dataset:{kind}}});
+ select('pending');
+ const pending=h.pending.find(x=>!x.done&&x.kind==='member');pending.done=true;
+ pending.resolve({rows:[{kind:'quality',id:'811',project_id:'245',node_id:'904',title:'材料质检'}],more:false});await flush();
+ const old=departmentAction(page,n=>n.attrs?.id==='personal-0');
+ old();assert.match(h.navigation.at(-1).url,/project=245&supply=904&receipt=811$/);
+ h.navigation.length=0;select('projects');
+ old();assert.equal(h.navigation.length,0,'切筛选后旧事项迟到不跳转');
+ await h.settle();
+ old();assert.equal(h.navigation.length,0,'新筛选已加载仍无旧质检事项');
+ const fresh=departmentAction(page,n=>n.attrs?.id==='personal-0');
+ fresh();assert.match(h.navigation.at(-1).url,/id=engineering-1&view=overview$/);
 });
