@@ -1,0 +1,28 @@
+<view wx:if="{{ratesReady}}">
+  <view class="owner-card rates-card">
+    <view class="owner-heading"><text>业务提成</text></view>
+    <text class="commission-label">提成比例</text>
+    <view class="rates-field">
+      <input type="digit" maxlength="6" value="{{businessRate}}" placeholder="请输入比例" data-field="business" bindinput="inputStoreRate" disabled="{{busy}}"/>
+      <text>%</text>
+    </view>
+    <text class="rates-line">每笔实际到账金额 × 提成比例</text>
+    <text class="owner-note rates-line">不限回款次数 · 归合同签约人</text>
+  </view>
+  <view class="owner-card rates-card">
+    <view class="owner-heading"><text>工程提成</text></view>
+    <text class="commission-label">提成比例</text>
+    <view class="rates-field">
+      <input type="digit" maxlength="6" value="{{engineeringRate}}" placeholder="请输入比例" data-field="engineering" bindinput="inputStoreRate" disabled="{{busy}}"/>
+      <text>%</text>
+    </view>
+    <text class="rates-line">合同签约额 × 提成比例</text>
+    <text class="rates-line">第 1 次 50% · 主体封顶验收且对应款到账</text>
+    <text class="rates-line">第 2 次 50% · 工程交付且全部款项到账</text>
+    <text class="owner-note rates-line">归工程项目负责人</text>
+  </view>
+  <text class="owner-note rates-line">符合条件后，由财务确认，不自动付款。</text>
+  <button class="owner-primary owner-save rates-save" bindtap="saveStoreRates" loading="{{busy}}" disabled="{{busy}}">保存提成比例</button>
+</view>
+<text wx:elif="{{!error}}" class="owner-note">正在读取提成比例…</text>
+<button wx:else class="owner-link" bindtap="loadStoreRates">重新读取</button>

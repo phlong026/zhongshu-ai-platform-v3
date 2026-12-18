@@ -26,17 +26,17 @@ function sample() {
   };
 }
 function open(role, result=sample()) {
-  const state={post:{roleCode:role,orgType:'store',orgId:'91',postId:'123'},writes:[],links:[],result};
+  const state={post:{roleCode:role,orgType:'store',orgId:'91',postId:'123'},writes:[],links:[],result,rates:{companyId:'91',postId:'123',version:4,businessBps:125,engineeringBps:200}};
   const wx={showToast(){},showModal(args){state.modal=args;args.success({confirm:state.accept!==false});}};
   const http={
     sessionGuard(){const post=state.post;return ()=>post===state.post;},currentPostId:()=>state.post.postId,
-    get:async url=>{assert.equal(url,'/franchise/performance/commission/contracts');return state.result;},
-    post:async (url,data,headers)=>{state.writes.push({url,data,headers});return true;}
+    get:async url=>{if(url.endsWith('/store-rates')) return state.rates;assert.equal(url,'/franchise/performance/commission/contracts');return state.result;},
+    post:async (url,data,headers)=>{state.writes.push({url,data,headers});return url.endsWith('/store-rates')?{...data,version:5}:true;}
   };
   const load=file=>vm.runInNewContext(fs.readFileSync(file,'utf8')+'\n;module.exports;',{
     module:{exports:{}},wx,Page:p=>state.page=p,
     require(name) {
-      if(name==='./contracts') return load(path.resolve(base,'contracts.js'));
+      if(['./contracts','./store-rates'].includes(name)) return load(path.resolve(base,name+'.js'));
       if(name.endsWith('api/franchise/performance')) return load(path.resolve('miniprogram/api/franchise/performance.js'));
       if(name.endsWith('http')) return http;
       if(name.endsWith('api/finance')) return {uploadVoucher:async()=>'999'};
@@ -56,38 +56,47 @@ function open(role, result=sample()) {
     }
   };
   state.show=async options=>{p.onLoad(options);await p.onShow();};
-  state.buttons=()=>flat(render(path.resolve(base,'index.wxml'),p.data)).filter(n=>n.tag==='button').map(n=>n.attrs);
+  state.nodes=()=>flat(render(path.resolve(base,'index.wxml'),p.data));
+  state.buttons=()=>state.nodes().filter(n=>n.tag==='button').map(n=>n.attrs);
   return state;
 }
 
-test('老板从我的进入：岗位与在岗人联动、按比例预览、凭据及二次确认，不给固定三段',async()=>{
-  const data=sample();data.rows=[];
-  const s=open('boss',data),p=s.page;
+test('老板只设置两类比例：不选择合同或人员，不上传凭据',async()=>{
+  const s=open('boss'),p=s.page;
   await s.show({from:'owner-profile'});
   assert.equal(p.data.returnLabel,'返回我的');
-  assert.ok(s.buttons().some(b=>b['data-action']==='rule'));
-  assert.ok(!s.buttons().some(b=>b['data-action']==='commission-policy'));
-  p.selectFamily(event({family:'ENGINEERING'}));
-  assert.equal(p.data.availableStaff[0].userId,'212');
-  p.selectMember(event({},'0'));
-  p.selectFamily(event({family:'BUSINESS'}));
-  assert.equal(p.data.contractForm.person,null);
-  p.selectMember(event({},'0'));
-  p.changeContractField(input('percent','1'));
-  assert.equal(p.data.contractForm.preview,'¥ 2.01');
-  p.changeContractField(input('note','已核实'));
-  const save=()=>p.submitContract(event({action:'rule'}));
-  await save();assert.equal(s.writes.length,0);
-  await p.contractVoucher();p.confirmContractFields();
-  s.accept=false;await save();assert.equal(s.writes.length,0);
-  s.accept=true;await save();
+  assert.equal(p.data.businessRate,'1.25');
+  assert.equal(p.data.engineeringRate,'2');
+  assert.equal(s.nodes().filter(n=>n.tag==='input').length,2);
+  assert.deepEqual(s.buttons().map(b=>b.bindtap),['saveStoreRates']);
+  assert.ok(!s.nodes().some(n=>['picker','textarea'].includes(n.tag)));
+  p.inputStoreRate(input('business','1.123'));await p.saveStoreRates();
+  assert.match(p.data.error,/两位/);assert.equal(s.writes.length,0);
+  p.inputStoreRate(input('business','0.20'));await p.saveStoreRates();
   assert.equal(s.writes.length,1);
   const {data:cmd,url,headers}=s.writes[0];
-  assert.equal(url,'/franchise/performance/commission/contracts/rule');
-  assert.equal(cmd.rateBps,'100');assert.equal(cmd.evidenceId,'999');
-  assert.equal(cmd.contractId,original);assert.equal(cmd.assigneeUserId,employee);
-  assert.equal(cmd.expected,'a'.repeat(64));assert.ok(headers['Idempotency-Key'].length<=80);
-  assert.ok(!('totalCents' in cmd));
+  assert.equal(url,'/franchise/performance/commission/store-rates');
+  assert.deepEqual(Object.keys(cmd).sort(),['businessBps','engineeringBps','expectedVersion']);
+  assert.equal(cmd.businessBps,20);assert.equal(cmd.engineeringBps,200);
+  assert.equal(cmd.expectedVersion,4);assert.ok(headers['Idempotency-Key'].length<=80);
+  const denied=open('finance');await denied.show({from:'owner-profile'});
+  assert.equal(denied.page.data.ratesReady,false);
+  assert.match(denied.page.data.error,/老板/);
+});
+
+test('财务的逐笔待办只办理对应到账原单',async()=>{
+  const data=sample(),r=data.rows[0];r.nextCents=0;r.ruleId='store:'+original+':BUSINESS';
+  r.due=[{key:'receipt:77',label:'到账原单 77',amountCents:100,receiptId:'77'},
+    {key:'receipt:78',label:'到账原单 78',amountCents:20,receiptId:'78'}];
+  const s=open('finance',data),p=s.page;
+  await s.show({...target,ruleId:r.ruleId,commissionFact:'receipt:78'});
+  assert.deepEqual(s.buttons().filter(b=>b['data-action']==='release-fact').map(b=>b['data-fact']),['receipt:78']);
+  await p.submitContract(event({rule:r.ruleId,action:'release-fact',fact:'receipt:77'}));
+  assert.equal(s.writes.length,0);
+  await p.submitContract(event({rule:r.ruleId,action:'release-fact',fact:'receipt:78'}));
+  assert.equal(s.writes.length,1);
+  assert.equal(s.writes[0].data.factKey,'receipt:78');
+  assert.equal(s.links.length,0);
 });
 
 test('财务按待办核算，不自动打款；付款待办只允许其原应付',async()=>{

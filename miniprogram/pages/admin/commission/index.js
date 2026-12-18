@@ -10,13 +10,14 @@ const clean = () => ({ ready:false, commissionPolicyReady:false, error:'', busy:
 
 Page({
   ...require('./contracts'),
+  ...require('./store-rates'),
   data:clean(),
   onLoad(options = {}) {
     this.options = options;
     this.selectedProjectId = options.id || '';
     const stage = {SIGN_AFTER:'start',BASE_DONE:'base',CAP_DONE:'topping'}[options.reviewStage];
     if (stage && options.id) this.reviewRequest = {projectId:options.id, stage};
-    this.setData({contractMode:!this.reviewRequest,returnLabel:['finance-profile','owner-profile'].includes(options.from)?'返回我的':options.from==='payroll'?'返回薪酬核算':'返回上一页'});
+    this.setData({ contractMode:!this.reviewRequest, returnLabel:['finance-profile','owner-profile'].includes(options.from)?'返回我的':options.from==='payroll'?'返回薪酬核算':'返回上一页'});
   },
   returnToOrigin() { if(!this.data.busy) return N.back({fallback:['finance','finance-lead'].includes(P.apiPost()?.roleCode)?'/pages/admin/finance-desk/index?view=profile':undefined}); },
   onShow() {
@@ -24,6 +25,8 @@ Page({
     return this.refresh();
   },
   refresh() {
+    if (P.apiPost()?.roleCode==='boss' || this.options?.from==='owner-profile') return this.loadStoreRates();
+    if (this.data.ratesMode) this.setData({ratesMode:false});
     if (this.data.contractMode) return this.loadContracts();
     if (P.online()) return this.refreshOnline();
     this.setData({ ...clean(), error: '请先登录后端账号' });

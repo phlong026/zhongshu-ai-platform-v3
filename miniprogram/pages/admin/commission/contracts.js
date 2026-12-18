@@ -31,6 +31,7 @@ function detail(c, rows, isFinance) {
     ...r, total:amount(r.totalCents), rate:Number(r.rateBps)/100, released:amount(r.releasedCents),
     eligible:amount(r.eligibleCents), next:amount(r.nextCents), canRelease:isFinance && r.nextCents>0,
     canReview:isFinance && r.reviewDue===true,
+    due:(r.due||[]).map(f=>({...f,amount:amount(f.amountCents)})),
     bills:r.bills.map(b=>({
       ...b, amount:amount(b.amountCents), paid:amount(b.paidCents), returned:b.returnedCents>0?amount(b.returnedCents):'',
       canPay:isFinance && b.eligible===true && !b.reviewDue && Number(b.amountCents)>Number(b.paidCents)
@@ -59,7 +60,7 @@ module.exports = {
       const result=await commission.contracts();
       if (!alive()) return;
       const target=this.options||{};
-      const requested=['ruleId','contractId','payableId','org','post'].some(k=>Object.hasOwn(target,k));
+      const requested=['ruleId','contractId','payableId','commissionFact','org','post'].some(k=>Object.hasOwn(target,k));
       const rows=result.rows;
       const rule=rows.find(r=>r.ruleId===target.ruleId && r.contractId===target.contractId);
       if (result.companyId!==String(post.orgId) || result.postId!==String(key) ||
@@ -86,10 +87,16 @@ module.exports = {
     const current=detailRow.rules.find(r=>r.family===family);
     if (this.data.targeted) {
       detailRow.rules=detailRow.rules.filter(r=>r.ruleId===this.options.ruleId);
+      if (this.options.commissionFact) {
+        const target=detailRow.rules[0];
+        target.due=target.due.filter(f=>f.key===this.options.commissionFact);
+        target.canRelease=false;
+      }
       if (this.options.payableId) {
         const target=detailRow.rules[0];
         target.bills=target.bills.filter(b=>b.payableId===this.options.payableId);
         target.canRelease=false;
+        target.due=[];
       }
     }
     const noProject=family==='ENGINEERING' && !c.projectId;
@@ -149,7 +156,7 @@ module.exports = {
     const source=this.__contracts;
     const {currentContract:c,contractForm:form,family,isFinance,canConfigure,busy}=this.data;
     if (!source?.alive() || !c || busy || this.__upload) return;
-    const {action,rule}=event.currentTarget.dataset;
+    const {action,rule,fact}=event.currentTarget.dataset;
     const row=c.rules.find(r=>r.ruleId===rule);
     const proof={note:form.note.trim(),evidenceId:form.file?.assetId};
     let payload,summary;
@@ -160,6 +167,11 @@ module.exports = {
       payload={...proof,contractId:c.contractId,family,assigneeUserId:form.person.userId,
         rateBps:String(result.bps),expected:c.expected,confirmed:true};
       summary=form.person.name+' · 签约额 '+c.signed+' × '+form.percent+'% = '+amount(result.total)+'。确认后本合同该岗位不能重复设定。';
+    } else if (isFinance && action==='release-fact') {
+      const chosen=row?.due.find(item=>item.key===fact);
+      if (!chosen) return;
+      payload={ruleId:rule,expected:row.expected,confirmed:true,factKey:chosen.key};
+      summary=row.title+' · '+chosen.label+' · '+row.assignee+' · '+chosen.amount+'。只生成应付，不会自动付款。';
     } else if (isFinance && action==='release' && row?.canRelease) {
       payload={ruleId:rule,expected:row.expected,confirmed:true};
       summary=row.title+' · '+row.assignee+' · 本次 '+row.next+'。只生成应付，不会自动付款。';
@@ -167,17 +179,20 @@ module.exports = {
       payload={...proof,ruleId:rule,expected:row.expected,confirmed:true};
       summary=row.title+' · '+row.assignee+'。保留原核算和已付记录，按最新净收付继续办理。';
     } else return;
-    if (action!=='release' && (!form.checked || !proof.note || !id(proof.evidenceId)))
+    if (!action.startsWith('release') && (!form.checked || !proof.note || !id(proof.evidenceId)))
       return this.fail('请补齐说明、凭据并勾选核对项');
     this.setData({busy:true,error:''});
     try {
       const ok=await new Promise(resolve=>wx.showModal({title:c.name,content:summary,confirmText:'确认',
         success:r=>resolve(r.confirm),fail:()=>resolve(false)}));
       if (!ok || !source.alive()) return;
-      const key=(action==='rule'?family:action)+':'+payload.expected;
-      await commission.confirmContract(action,payload,key);
+      const kind=action==='release-fact'?'release':action;
+      // Each fact has its own replay key, even if an older response still shows the same contract snapshot.
+      const key=payload.factKey ? 'cf:'+payload.expected.slice(0,40)+':'+payload.factKey
+        : (action==='rule'?family:action)+':'+payload.expected;
+      await commission.confirmContract(kind,payload,key);
       if (!source.alive()) return;
-      wx.showToast({title:action==='release'?'已生成原应付':action==='review'?'已核对':'提成规则已确认',icon:'none'});
+      wx.showToast({title:kind==='release'?'已生成原应付':action==='review'?'已核对':'提成规则已确认',icon:'none'});
       await this.loadContracts();
     } catch(error) {
       if (!source.alive()) return;

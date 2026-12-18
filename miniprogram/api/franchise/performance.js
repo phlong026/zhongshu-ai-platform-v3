@@ -60,6 +60,8 @@ const cycles = {
 };
 
 const commission = {
+  storeRates: () => http.get('/franchise/performance/commission/store-rates'),
+  saveStoreRates: (data, key) => http.post('/franchise/performance/commission/store-rates', data, idem(key, 'store-rates')),
   contracts: () => http.get('/franchise/performance/commission/contracts'),
   confirmContract: (action, data, key) =>
     http.post('/franchise/performance/commission/contracts/' + action, data, idem(key, action)),
