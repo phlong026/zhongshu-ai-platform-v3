@@ -141,11 +141,15 @@ test('logout during an overview request clears the old board without accepting t
  assert.equal(f.page.data.board.metrics.signed.known,false);assert.equal(f.page.data.loading,false);
 });
 
-test('overview status collapses when idle and reserves height only while loading or errored',()=>{
- const wxml=fs.readFileSync('miniprogram/components/home-overview/index.wxml','utf8');
+test('非期间财务、工程、业务与老板保留原有可折叠状态栏',()=>{
+ const file=require('path').resolve('miniprogram/components/home-overview/index.wxml');
  const css=fs.readFileSync('miniprogram/components/home-overview/index.wxss','utf8');
- // 元素常驻（保住 aria-live 与固定文档位置），但空闲时高度收敛为 0，不再留常驻空白。
- assert.match(wxml,/<view class="overview-status \{\{\(error\|\|loading\)\?'active':''\}\}"/);
+ const nodes=ns=>ns.flatMap(n=>[n,...nodes(n.children)]);
+ for(const role of ['finance','engineering','business','owner'])for(const state of [{},{loading:true},{error:'读取失败'}]){
+  const board=model().view(role);
+  const status=nodes(require('./role-page-runtime.cjs').render(file,{role,board,financeSelection:null,loading:false,error:"",...state})).find(n=>n.attrs?.['aria-live']==='polite');
+  assert.deepEqual(status.attrs.class.trim().split(/\s+/),state.loading||state.error?['overview-status','active']:['overview-status']);
+ }
  assert.match(css,/\.overview-status\s*\{[^}]*\bheight:\s*0/);
  assert.match(css,/\.overview-status\.active\s*\{[^}]*\bheight:\s*56rpx/);
 });
@@ -453,7 +457,7 @@ test('门店财务同屏核对三项月度金额与两项余额，资料提醒�
  page.toggleDetails();
  const open=screen();
  assert.match(open.text,/收起.*到期未收0元.*其中逾期0元.*近期需付0元.*待核实0笔.*待报销0元.*材料取消待核实/);
- assert.match(open.text,/待付已含报销款和已取消材料的未付款/);
+ assert.doesNotMatch(open.text,/待付已含报销款和已取消材料的未付款/);
  assert.equal(open.toggle.attrs['aria-expanded'],true);
  page.toggleDetails();
  assert.deepEqual(screen().keys,closed.keys);
