@@ -246,19 +246,23 @@ public class PerfTaskService {
     }
 
     private boolean boundVisible(PostSnapshot post, FrPerfTaskDO task) {
-        var source = PerfTaskFacts.definition(task.getType());
+        return boundVisible(post, task.getType(), task.getAssigneeDept(), task.getAssigneeUserId());
+    }
+
+    private boolean boundVisible(PostSnapshot post, String type, String assigneeDept, long assignee) {
+        var source = PerfTaskFacts.definition(type);
         if (source == null) return true;
-        if (!source.department().equals(task.getAssigneeDept())) return false;
-        if (List.of("boss", "owner").contains(post.roleCode())) return true;
+        if (!source.department().equals(assigneeDept) || assignee <= 0) return false;
+        if (PerfSupport.canManage(post)) return true;
         if (!DEPT_ROLES.get(source.department()).contains(post.roleCode()) || !systemDirectory.userUsable(post.userId())
-                || !systemDirectory.userUsable(task.getAssigneeUserId())) return false;
+                || !systemDirectory.userUsable(assignee)) return false;
         Boolean ownPost = jdbcTemplate.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM pf_staff_post WHERE id=? AND org_id=? AND user_id=? AND role_code=?
                   AND status='ACTIVE' AND revoked_at IS NULL)
                 """, Boolean.class, post.postId(), post.orgId(), post.userId(), post.roleCode());
         if (!Boolean.TRUE.equals(ownPost)) return false;
-        var teams = activeBoundPosts(post, task.getAssigneeUserId(), source.department());
-        if (post.userId() == task.getAssigneeUserId()) return !teams.isEmpty();
+        var teams = activeBoundPosts(post, assignee, source.department());
+        if (post.userId() == assignee) return !teams.isEmpty();
         return List.of("sales-lead", "project-manager").contains(post.roleCode())
                 && post.teamId() != null && post.managedTeamIds() != null
                 && teams.stream().anyMatch(team -> team > 0 && post.managedTeamIds().contains(team));
@@ -518,6 +522,7 @@ public class PerfTaskService {
     }
 
     public Map<String, Object> archiveView(PostSnapshot post, String period) {
+        boolean canRevise = PerfSupport.canManage(post);
         List<FrPerfTaskArchiveDO> rows0 = archives.selectByPeriod(post.orgId(), period);
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("period", period);
@@ -526,15 +531,32 @@ public class PerfTaskService {
             row.put("id", String.valueOf(a.getId()));
             row.put("archiveNo", a.getArchiveNo());
             row.put("supersedes", a.getSupersedes() == null ? null : String.valueOf(a.getSupersedes()));
-            row.put("tasks", a.getTasks());
-            row.put("sourceSignature", a.getSourceSignature());
+            row.put("tasks", visibleArchivedTasks(post, a.getTasks()));
+            if (canRevise) row.put("sourceSignature", a.getSourceSignature());
             row.put("note", a.getNote());
             row.put("createTime", a.getCreateTime());
             return row;
         }).toList());
-        view.put("needsRevision", !rows0.isEmpty()
+        view.put("needsRevision", canRevise && !rows0.isEmpty()
                 && !currentSignature(post, period).equals(rows0.get(0).getSourceSignature()));
         return view;
+    }
+
+    // A frozen record stays immutable; only its display follows the viewer's active scope.
+    private String visibleArchivedTasks(PostSnapshot post, String stored) {
+        var rows = JsonUtil.parseList(stored);
+        var visible = rows.stream().filter(row -> {
+            String type = String.valueOf(row.get("type"));
+            if (PerfTaskFacts.definition(type) == null) return true; // Pre-binding archives keep their existing contract.
+            try {
+                long user = Long.parseLong(String.valueOf(row.get("assigneeUserId")));
+                return boundVisible(post, type, String.valueOf(row.get("assigneeDept")), user);
+            } catch (NumberFormatException missingFrozenAssignee) {
+                return false;
+            }
+        }).toList();
+        return visible.size() == rows.size() ? stored
+                : cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(visible);
     }
 
     // ===================== 内部 =====================
