@@ -69,6 +69,11 @@ function metrics(groups) {
   return lines;
 }
 
+function sourceLine(src, role, unit) {
+  return {key:src.key, name:sourceNames[src.sourceType] || '业务原单', sourceId:id(src.sourceId) || src.businessId || src.key,
+    date:src.date || '', valueText:src.pending ? '待核实' : valueText(src.type || '', src.value, unit), url:sourceUrl(src, role)};
+}
+
 function versions(row, role) {
   const submission = object(row.submission);
   const history = Array.isArray(submission.history) ? submission.history.slice().reverse() : [];
@@ -90,10 +95,8 @@ function versions(row, role) {
       })),
       unavailable: evidence.snapshotUnavailable ? evidence.message || '当前岗位不能查看此快照' : '',
       goals, actuals: metrics(evidence.actuals), hasSources,
-      sources: (hasSources ? evidence.sources : []).map(src => ({
-        key: src.key, name: sourceNames[src.sourceType] || '业务原单', sourceId: id(src.sourceId) || src.businessId || src.key,
-        date: src.date || '', valueText: src.pending ? '待核实' : valueText(src.type || '', src.value), url: sourceUrl(src, role) }))
+      sources: (hasSources ? evidence.sources : []).map(src => sourceLine(src, role))
     };
   });
 }
-module.exports = { id, statuses, versions };
+module.exports = { id, statuses, versions, sourceLine };

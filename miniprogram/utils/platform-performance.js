@@ -65,9 +65,11 @@ const previousPeriod = period => {
 const centsText = cents => cents == null ? '—' : '¥ ' + (cents / 100).toLocaleString('en-US');
 /** 表单元输入 → 后端 target（money 类元→分；计数类个→×100 存储对齐 D-10/后端 R1-9） */
 const toTargetRaw = (type, raw) => {
-  const v = Number(String(raw == null ? '' : raw).trim());
-  if (!Number.isFinite(v) || v <= 0) return null;
-  return Math.round(typeMeta(type).money ? v * 100 : v * 100);
+  const text = String(raw == null ? '' : raw).trim();
+  if (!(typeMeta(type).money ? /^\d+(?:\.\d{1,2})?$/ : /^\d+$/).test(text)) return null;
+  const [whole, fraction = ''] = text.split('.');
+  const scale = Number(whole + fraction.padEnd(2, '0'));
+  return Number.isSafeInteger(scale) && scale > 0 ? scale : null;
 };
 /** 后端存储值 → 展示值（money 类分→元；计数类 /100 回个） */
 const displayValue = (type, stored) => typeMeta(type).money
@@ -149,7 +151,7 @@ function taskView(row) {
     history: historyRows.map(h => ({ ...h, from: h.fromUserId, to: h.toUserId })),
     percent, progressRight: Math.min(180, degrees), progressLeft: Math.max(0, degrees - 180),
     typeLabel: row.sourceLabel || meta.label, unit,
-    targetText: manual ? '提交说明（照片选填）' : String(target) + unit,
+    targetText: manual ? '反馈完成情况' : String(target) + unit,
     collectedText: manual ? (completed ? '已提交凭证' : '待提交凭证') : pendingCount ? (collected == null ? '' : '已核实 ' + collected + unit + ' · ') + '待核实 ' + pendingCount + unit : String(collected) + unit,
     suggestionText: suggestionRow ? '依据 ' + suggestionRow.suggestion.period + ' 真实实绩 '
       + displayValue(row.type, suggestionRow.suggestion.value) + (suggestionRow.suggestion.unit || '') : '',
@@ -377,10 +379,11 @@ function taskPayload(action, p) {
     case 'create': return {
       period: p.period, title: p.title, assigneeUserId: String(p.assigneeId),
       assigneeName: p.assigneeName || '', assigneeDept: p.assigneeDept || 'business',
-      type: p.type, targetCents: p.type === 'manual' ? 0 : toTargetRaw(p.type, p.target), due: p.due
+      type: p.type, targetCents: p.type === 'manual' ? 0 : toTargetRaw(p.type, p.target), due: p.due,
+      ...(p.presetId ? {presetId:p.presetId} : {})
     };
     case 'reassign': return { assigneeUserId: String(p.assigneeUserId), assigneeName: p.assigneeName || '' };
-    case 'manual': return { note: p.note, photos: (p.photos || []).filter(x => typeof x === 'string' && x.indexOf('wxfile') !== 0 && x.indexOf('http') !== 0) };
+    case 'manual': return { note: p.note, ...(p.keepPhotos ? {keepPhotos:true} : {}), photos: (p.photos || []).filter(x => typeof x === 'string' && x.indexOf('wxfile') !== 0 && x.indexOf('http') !== 0) };
     case 'archive': return { period: p.period, note: p.note || '月度绩效任务归档' };
     case 'revise': return { period: p.period, note: p.note || '原业务事实变化后重新冻结' };
     default: throw new Error('未知任务操作');
@@ -403,7 +406,7 @@ async function perform(action, payload) {
     }
     case 'manual': {
       const body = taskPayload(action, p);
-      return api.tasks.completeManual(String(p.id), body.note, body.photos, key);
+      return api.tasks.completeManual(String(p.id), body.note, body.photos, key, body.keepPhotos);
     }
     case 'initialize':
       return api.tasks.initializePrevious(p.period, key);
