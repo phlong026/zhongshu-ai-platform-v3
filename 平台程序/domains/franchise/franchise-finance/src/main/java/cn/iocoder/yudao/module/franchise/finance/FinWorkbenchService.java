@@ -53,7 +53,14 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         @JsonInclude(JsonInclude.Include.NON_NULL) String independentReason,
         @JsonInclude(JsonInclude.Include.NON_NULL) Long initialPaymentCents,
         @JsonInclude(JsonInclude.Include.NON_NULL) String afterSaleReference,
-        @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate paymentDate) {
+        @JsonInclude(JsonInclude.Include.NON_NULL) LocalDate paymentDate,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String receiptAccountId) {
+        public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
+                            String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
+                            String independentReason,Long initialPaymentCents,String afterSaleReference,LocalDate paymentDate) {
+            this(scope,type,name,category,amountCents,date,counterparty,accountName,transactionNo,voucherFileId,fundingType,payerUserId,payerName,
+                    independentReason,initialPaymentCents,afterSaleReference,paymentDate,null);
+        }
         public EntryCommand(String scope,String type,String name,String category,long amountCents,LocalDate date,String counterparty,
                             String accountName,String transactionNo,Long voucherFileId,String fundingType,Long payerUserId,String payerName,
                             String independentReason,Long initialPaymentCents,String afterSaleReference) {
@@ -287,9 +294,12 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
 
     private long register(PostSnapshot post,String key,EntryCommand cmd,boolean reviewManualExpense) {
+        if(cmd!=null && cmd.receiptAccountId()!=null) FinReceiptAccountService.requireFinance(post);
         key=commands.requireIdempotencyKey(key);lock(post,key);
         var replay=commands.replayed(post,key,cmd);if(replay.isPresent())return replay.get().getAggregateId();
         validateEntry(cmd);
+        Long directoryId=cmd.receiptAccountId()==null ? null :
+                FinReceiptAccountService.validateForReceipt(jdbc,post,cmd.receiptAccountId(),cmd.accountName());
         Scope scope=writeScope(post.orgId(),cmd.scope());
         if (cmd.afterSaleReference()!=null) {
             if (scope.projectId()==null || !cmd.scope().equals("project:"+scope.projectId()) ||
@@ -301,7 +311,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         long id;
         if("receipt".equals(cmd.type())) {
             id=receipts.register(post,inner,new FinReceiptService.RegisterCommand("manual",null,cmd.name(),cmd.amountCents(),cmd.date(),"other",cmd.transactionNo(),cmd.voucherFileId(),scope.projectId(),null,null,null));
-            jdbc.update("UPDATE fr_fin_receipt SET book_id=?,category=?,account_name=?,counterparty=? WHERE id=? AND company_id=?",scope.bookId(),cmd.category(),cmd.accountName(),cmd.counterparty(),id,post.orgId());
+            jdbc.update("UPDATE fr_fin_receipt SET book_id=?,category=?,account_name=?,counterparty=?,receipt_account_id=? WHERE id=? AND company_id=?",scope.bookId(),cmd.category(),cmd.accountName(),cmd.counterparty(),directoryId,id,post.orgId());
         } else if("expense".equals(cmd.type()) || "payable".equals(cmd.type())) {
             // Different request keys can describe the same expense; the second writer must see the first commit.
             if (reviewManualExpense) {
@@ -336,6 +346,8 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
 
     private static void validateEntry(EntryCommand cmd) {
+        if(cmd!=null && cmd.receiptAccountId()!=null && (!"receipt".equals(cmd.type()) || !"其他收款".equals(cmd.category())))
+            throw exception(RECEIPT_ACCOUNT_UNAVAILABLE);
         if(cmd==null || cmd.type()==null || !Set.of("receipt","expense","payable").contains(cmd.type())
                 || cmd.amountCents()<=0 || cmd.amountCents()>1_000_000_000_000L
                 || cmd.name()==null || cmd.name().isBlank() || cmd.category()==null || cmd.category().isBlank()
