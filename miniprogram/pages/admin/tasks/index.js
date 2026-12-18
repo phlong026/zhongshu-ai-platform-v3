@@ -182,7 +182,7 @@ Page({
   fail(message) { this.setData({ error: message }); wx.showToast({ title: message, icon: 'none' }); },
   tab(event) {
     if (this.busy) return;
-    this.setData({ taskOptionsOpen: false, createOpen:false, originalTask:null, reassignTask:null, evidenceTask:null });
+    this.beginViewChange();
     this.requestedView = event.currentTarget.dataset.view;
     this.refresh();
   },
@@ -192,8 +192,13 @@ Page({
     this.requestedPeriod = event.detail.value;
     this.setData({ reusableTasks: [], reuseBusy: false, reuseError: '', reusePeriod: '', reuseLoaded: false, taskOptions: [] });
     this.resetTaskForm();
-    this.setData({createOpen:false, originalTask:null, reassignTask:null, evidenceTask:null});
+    this.beginViewChange();
     this.refresh();
+  },
+  beginViewChange() {
+    this.originalScope = null;
+    this.setData({ready:false,error:'',rows:[],taskCount:0,archive:null,archiveVersion:null,
+      taskOptionsOpen:false,createOpen:false,originalTask:null,reassignTask:null,evidenceTask:null});
   },
   field(event) { this.setData({ ['form.' + event.currentTarget.dataset.key]: event.detail.value, error: '' }); },
   updateTaskOptions(query = this.data.taskQuery) {
@@ -273,7 +278,7 @@ Page({
     const index=this.data.staff.findIndex(person=>String(person.id)===String(task.assigneeId));
     const last=Number(monthEnd(this.data.period).slice(-2)),day=Math.min(Number(String(task.due||'').slice(-2))||last,last);
     this.setData({typeIndex:this.data.types.findIndex(row=>row.id===task.type),sourceIndex:this.data.catalog.findIndex(row=>row.id===task.type)+1,assigneeIndex:Math.max(0,index),assigneeNeedsReselect:index<0,previous:null,
-      form:{presetId:'custom',title:task.title,assigneeId:index>=0?this.data.staff[index].id:'',type:task.type,target:task.type==='manual'?'':String(task.target),due:this.data.period+'-'+String(day).padStart(2,'0')},
+      form:{presetId:'custom',title:task.title,assigneeId:index>=0?this.data.staff[index].id:'',type:task.type,target:task.type==='manual'?'':task.targetValue,due:this.data.period+'-'+String(day).padStart(2,'0')},
       error:index<0?'请选择本月责任人':'',taskOptionsOpen:false});
     this.refreshAssignees();
     wx.showToast({title:'已填入，请确认后派发',icon:'none'});
@@ -367,6 +372,8 @@ Page({
   cancelManual() { this.setData({evidenceTask:null, evidence:{note:''}}); },
   evidenceNote(event) { this.setData({'evidence.note':event.detail.value,error:''}); },
   async openOriginals(event) {
+    if (!this.data.ready || this.data.error || (this.requestedView && this.requestedView !== this.data.view)
+        || (this.requestedPeriod && this.requestedPeriod !== this.data.period)) return;
     const task = this.data.rows.find(row => row.id === event.currentTarget.dataset.id);
     if (!task || task.type === 'manual') return;
     const alive = http.requestGuard('performance-task-originals'), period = this.data.period;

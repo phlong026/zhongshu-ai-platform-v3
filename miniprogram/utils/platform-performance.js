@@ -75,6 +75,16 @@ const toTargetRaw = (type, raw) => {
 const displayValue = (type, stored) => typeMeta(type).money
   ? (stored || 0) / 100
   : Math.round((stored || 0) / 100 * 1000) / 1000;
+/** Task values are already scaled integers. Keep their source digits for labels and copying. */
+function taskValueDigits(raw) {
+  const text = String(raw == null ? 0 : raw);
+  if (!/^-?\d+$/.test(text)) return '';
+  const scaled = text.replace(/^-/, '').padStart(3, '0');
+  const whole = scaled.slice(0, -2).replace(/^0+(?=\d)/, '');
+  const fraction = scaled.slice(-2).replace(/0+$/, '');
+  return (text.startsWith('-') ? '-' : '') + whole + (fraction ? '.' + fraction : '');
+}
+
 /** 后端 JSONB 字符串安全解析 */
 function safeParse(value, fallback) {
   if (value == null) return fallback;
@@ -125,6 +135,8 @@ function taskView(row) {
   const manual = row.type === 'manual';
   const completed = row.status === '已完成';
   const target = displayValue(row.type, row.targetCents);
+  const targetValue = taskValueDigits(row.targetCents);
+  const collectedValue = taskValueDigits(row.collected);
   const pendingCount = Number.isSafeInteger(row.pendingCount) && row.pendingCount > 0 ? row.pendingCount : 0;
   const collected = pendingCount && row.collected == null ? null : displayValue(row.type, row.collected);
   const unit = row.unit || meta.unit;
@@ -144,15 +156,15 @@ function taskView(row) {
     id: String(row.id),
     assigneeId: String(row.assigneeUserId == null ? '' : row.assigneeUserId),
     assigneeUserId: String(row.assigneeUserId == null ? '' : row.assigneeUserId),
-    target, collected,
+    target, targetValue, collected,
     status: pendingCount ? '待核实' : completed ? '已完成' : '进行中', pendingCount,
     manualDone,
     suggestion: suggestionRow ? suggestionRow.suggestion : null,
     history: historyRows.map(h => ({ ...h, from: h.fromUserId, to: h.toUserId })),
     percent, progressRight: Math.min(180, degrees), progressLeft: Math.max(0, degrees - 180),
     typeLabel: row.sourceLabel || meta.label, unit,
-    targetText: manual ? '反馈完成情况' : String(target) + unit,
-    collectedText: manual ? (completed ? '已提交凭证' : '待提交凭证') : pendingCount ? (collected == null ? '' : '已核实 ' + collected + unit + ' · ') + '待核实 ' + pendingCount + unit : String(collected) + unit,
+    targetText: manual ? '反馈完成情况' : targetValue + unit,
+    collectedText: manual ? (completed ? '已提交反馈' : '待提交反馈') : pendingCount ? (collected == null ? '' : '已核实 ' + collectedValue + unit + ' · ') + '待核实 ' + pendingCount + unit : collectedValue + unit,
     suggestionText: suggestionRow ? '依据 ' + suggestionRow.suggestion.period + ' 真实实绩 '
       + displayValue(row.type, suggestionRow.suggestion.value) + (suggestionRow.suggestion.unit || '') : '',
     suggestionSources: [],

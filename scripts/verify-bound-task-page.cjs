@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const P = require('../miniprogram/utils/platform-performance');
 let page;
+global.wx={showToast:()=>{}};
 global.Page = config => { page = config; };
 require('../miniprogram/pages/admin/tasks/index');
 const video = { id:'auto:verifiedVideoPublications', label:'已核视频发布', unit:'条', department:'business' };
@@ -49,4 +50,20 @@ test('金额按小数位精确转分，不把高位的尾数变成下一分钱',
   assert.equal(P.toTargetCents('auto:collectionsAmount','90071992547409.92'),null);
   assert.equal(P.toTargetCents('auto:collectionsAmount','99.999'),null);
   assert.equal(P.toTargetCents('auto:signedContracts','12.5'),null);
+});
+
+test('历史金额按真实分格式化，带入后不会跳一分钱', () => {
+  const view = fixture();
+  const amounts = {id:'auto:collectionsAmount',label:'回款金额',unit:'元',department:'business'};
+  view.data.catalog.push(amounts);view.data.types.push(amounts);
+  for(const [scale, digits] of [[7036874417766401,'70368744177664.01'],[100,'1'],[0,'0'],[2,'0.02']]) {
+    const previous=P.taskView({id:'16',type:amounts.id,title:amounts.label,unit:'元',
+      assigneeUserId:'1',due:'2026-10-31',collected:scale,targetCents:scale});
+    assert.equal(previous.targetText,digits+'元');
+    assert.equal(previous.collectedText,digits+'元');
+    view.data.reusableTasks=[previous];
+    view.useReusableTask({currentTarget:{dataset:{id:previous.id}}});
+    assert.equal(view.data.form.target,digits);
+    assert.equal(P.taskPayload('create', view.data.form).targetCents,scale||null);
+  }
 });

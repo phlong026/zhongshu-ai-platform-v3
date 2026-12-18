@@ -495,6 +495,37 @@ test('本人只有一张进度卡且可以追溯原单，归档单独显示版�
   assert.equal(env.calls.filter(call=>call.method==='POST').length,0);
 });
 
+test('换月立刻隐藏上个月原单，迟到数据不能恢复旧原单入口', async()=>{
+  const prior={id:'8',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
+    status:'进行中',unit:'单',assigneeUserId:'7',assigneeDept:'business',due:'2026-11-30'};
+  const env=await setup('boss',(url,options)=>url.endsWith('/tasks')&&options.data.period==='2026-11'?[prior]:undefined);
+  const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
+  const ui=await env.runtime.currentPage();
+  assert.ok(await ui.$('[bindtap="openOriginals"]'));
+  const request=wx.request;let delayed,lateOriginal,originalRequests=0;
+  wx.request=options=>{
+    if(options.url.endsWith('/tasks')&&options.data.period==='2026-12') delayed=options;
+    else if(options.url.endsWith('/originals')) { lateOriginal=options;originalRequests++; }
+    else request(options);
+  };
+  const previousOpen=page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  assert.equal(originalRequests,1);
+  assert.equal(page.data.originalTask.id,'8');
+  page.month({detail:{value:'2026-12'}});
+  assert.equal(await ui.$('[bindtap="openOriginals"]'),null);
+  assert.equal(page.data.originalTask,null);
+  await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  assert.equal(originalRequests,1);
+  delayed.success({statusCode:200,data:{code:0,data:[]}});
+  await flush();
+  lateOriginal.success({statusCode:200,data:{code:0,data:[{key:'contract:55',sourceType:'contract',sourceId:'55',
+    customerId:'10',date:'2026-11-11',value:'100',type:prior.type}]}});
+  await previousOpen;await flush();
+  assert.equal(page.data.period,'2026-12');
+  assert.equal(page.data.originalTask,null);
+  assert.equal(await ui.$('[bindtap="openOriginals"]'),null);
+});
+
 test('总部我的使用真实资料与四个现有入口，切回总部财务恢复原个人页', async () => {
  const env=await setup('hq-admin', url=>url==='/training/app/courses'?[liveCourse(3,{summary:'总部课程说明'})]:undefined);
  env.auth.savePosts([{...env.post,orgType:'headquarters',orgName:'测试总部'}]);env.auth.switchPost(env.post.postId);
