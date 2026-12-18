@@ -303,6 +303,23 @@ function fundsSummary(plans, installments, projectId, includeLegacy = false) {
   };
 }
 
+const toppingReview = '封顶款未核清，请财务核对原单后再撤回';
+const toppingPaid = '已登记封顶款，不能撤回主体封顶';
+function toppingMessage(reason) {
+  return reason === toppingReview || reason === toppingPaid ? reason : '';
+}
+
+// A retained collection is not proof of a live balance. Use a scoped server hint only to offer the action;
+// the command always reads the original financial evidence again under the project lock.
+function toppingReopenReason(collections, project, node, opts) {
+  if (node.milestone !== 'topping' || !(collections?.records || []).some(c => ['CAP_DONE','TOPPING'].includes(c.stage))) return '';
+  const hint = collections.toppingReopen;
+  if (collections.receivableView !== 'verified-v1' || !hint || !opts.userId || !opts.postId ||
+      hint.projectId !== project.id || hint.nodeId !== node.id ||
+      hint.userId !== String(opts.userId) || hint.postId !== String(opts.postId)) return toppingReview;
+  return hint.cleared === true && hint.reason === '' ? '' : toppingMessage(hint.reason) || toppingReview;
+}
+
 /** 后端错误文案（1_115 段十码 → 展示短句；未识别透传 msg） */
 function errorText(err, action) {
   const code = err && err.code;
@@ -319,6 +336,9 @@ function errorText(err, action) {
     1115000010: '负责人不在岗，请重新选择',
     1115000013: '施工计划已更新，请核对最新节点后再保存'
   };
+  if (Number(code) === 1115000003 && action === 'node-reopen') {
+    return toppingMessage(err.msg || err.message) || map[code];
+  }
   if (Number(code) === 1115000004) {
     const reason = String(err.msg || err.message || '').trim();
     if (reason && reason !== map[code]) return reason;
@@ -893,6 +913,7 @@ function recordView(bundle, ctx) {
   const financeRole = !!opts.financeRole; // M07-T04 批次#36：在线收款登记（856 collect 码=finance 系）
   const delivery = p.delivery, settlement = p.settlement, archived = p.archived;
   const effectiveOwn = archived ? false : own;
+  let reopenReason = '';
   const expenseTermsAllowed = row => !!row && row.status === 'REGISTERED' && !row.payableId
     && (!archived || row.canCompleteTerms === true);
   const toppingReached = nodes.some(n => n.milestone === 'topping' && n.status === '已完成');
@@ -1009,9 +1030,9 @@ function recordView(bundle, ctx) {
       const index = nodes.findIndex(n => n.id === node.id);
       const nextId = nodes[index + 1]?.id;
       if (!bundle.siteOnly && !nodes.slice(index + 1).some(n => n.status === '已完成')
-        && !nodes[index + 1]?.actualStartedAt && !(d.siteRecords || []).some(r => String(r.node_id) === nextId)
-        && !(node.milestone === 'topping' && (bundle.collections?.records || []).some(c => c.stage === 'CAP_DONE'))) {
-        actions.push({ action: 'node-reopen', label: '撤回节点完成' });
+        && !nodes[index + 1]?.actualStartedAt && !(d.siteRecords || []).some(r => String(r.node_id) === nextId)) {
+        reopenReason = toppingReopenReason(bundle.collections, p, node, opts);
+        if (!reopenReason) actions.push({ action: 'node-reopen', label: '撤回节点完成' });
       }
     }
   } else if (view === 'project') {
@@ -1207,7 +1228,7 @@ function recordView(bundle, ctx) {
     own: view === 'expenses' ? expenseWrite && !archived || actions.some(action => action.action === 'expense-terms') : effectiveOwn,
     termsLocked: !!plan && !plan.lines.some(l => l.termsEditable),
     canCorrectNode: actions.some(action => action.action === 'node-correct'),
-    canReopen: actions.some(action => action.action === 'node-reopen'),
+    reopenReason, canReopen: actions.some(action => action.action === 'node-reopen'),
     demo: false
   };
 }

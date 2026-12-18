@@ -32,6 +32,7 @@
   },
   "packOptions": {
     "ignore": [
+      { "value": "api/README.md", "type": "file" },
       {
         "value": "api/wallet.js",
         "type": "file"

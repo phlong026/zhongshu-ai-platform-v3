@@ -30,6 +30,7 @@ function serverBlockers(error, project) {
         planId:gap.materialPlanId,materialId:gap.materialId,homeSupply:gap.supplyId || undefined})}];
       case 'installment': return [{key:'installment-'+gap.installmentId,text:installmentText(gap),
         url:Hub.url(project,'collection',{installmentId:gap.installmentId})}];
+      case 'payment-review': return [{key:'payment-review',text:'原施工合同或付款计划无法核实，请先核对原单',url:Hub.url(project,'payments')}];
       case 'legacy-payment': return [{key:'legacy-payment',text:installmentText(gap),url:Hub.url(project,'payments')}];
       default: return [];
     }
