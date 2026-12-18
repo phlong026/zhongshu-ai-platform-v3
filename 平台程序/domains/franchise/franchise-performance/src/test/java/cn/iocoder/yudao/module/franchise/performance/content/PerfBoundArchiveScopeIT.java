@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** A boss revision reads cross-domain facts. Run with the actual business migration resources (Backend CI). */
+/** Preset receipt facts and archive revisions use real cross-domain Flyway resources (Backend CI). */
 @Import({PerfTaskService.class, PerfMetrics.class, PerfGoalService.class, FranchiseCommands.class, CommandLogImpl.class})
 class PerfBoundArchiveScopeIT extends FranchisePgIntegrationTest {
     @Resource private PerfTaskService tasks;
@@ -109,6 +109,50 @@ class PerfBoundArchiveScopeIT extends FranchisePgIntegrationTest {
         assertThat(tasks.archive(boss, period, "修订依据", true, "lost-revise-ack")).isEqualTo(second);
         assertThatThrownBy(() -> tasks.archive(boss, period, "修订依据", false, "lost-revise-ack"))
                 .isInstanceOf(ServiceException.class);
+    }
+
+    @Test
+    void presetCannotMixAmountAndCountOrUseInactiveRoleAndLegacyCustomTitleStillWorks() {
+        var store = fixture.store();
+        var salesperson = fixture.postFor(FakeSystemDirectory.INSTANCE.createUser("绩效测试成员", "", store.salesTeamA()),
+                store.orgId(), "sales", store.salesTeamA());
+        var accountant = fixture.post(store.orgId(), "finance", null);
+        var boss = fixture.post(store.orgId(), "boss", null);
+        currentPost.use(boss);
+        var period = "2026-11";
+        var due = LocalDate.of(2026, 11, 30);
+        var amount = "auto:collectionsAmount";
+        var count = "auto:signedContracts";
+        assertThat(tasks.taskOptions(boss)).anySatisfy(row ->
+                assertThat(row).containsEntry("id", amount).containsEntry("unit", "元"))
+                .anySatisfy(row -> assertThat(row).containsEntry("id", count).containsEntry("unit", "单"));
+        assertThatThrownBy(() -> tasks.create(boss, new PerfTaskService.TaskCommand(
+                period, "回款金额", salesperson.userId(), "", "business", count, 1200L, due, null, amount), "mixed-preset"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("不匹配");
+        assertThatThrownBy(() -> tasks.create(boss, new PerfTaskService.TaskCommand(
+                period, "新增合同签约", salesperson.userId(), "", "business", count, 1250L, due, null, count), "decimal-contract"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("不匹配");
+        assertThatThrownBy(() -> tasks.create(boss, new PerfTaskService.TaskCommand(
+                period, "回款金额", accountant.userId(), "", "business", amount, 1200L, due, null, amount), "wrong-role"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("在岗员工");
+        assertThat(tasks.create(boss, new PerfTaskService.TaskCommand(period, "回款金额",
+                salesperson.userId(), "", "business", amount, 1250L, due, null, amount), "fixed-cash-preset"))
+                .containsEntry("title", "回款金额").containsEntry("type", amount).containsEntry("targetCents", 1250L);
+        assertThat(tasks.create(boss, new PerfTaskService.TaskCommand(period, "乡墅推广签约",
+                salesperson.userId(), "", "business", count, 1200L, due, null), "existing-custom"))
+                .containsEntry("title", "乡墅推广签约").containsEntry("unit", "单").containsEntry("targetCents", 1200L);
+        var task = tasks.create(boss, new PerfTaskService.TaskCommand(period, "回访客户",
+                salesperson.userId(), "", "business", "manual", 0L, due, null, "custom"), "manual-note");
+        long taskId = Long.parseLong(task.get("id").toString());
+        currentPost.use(salesperson);
+        tasks.completeManual(salesperson, taskId, new PerfTaskService.ManualDoneCommand(
+                "原反馈", List.of("historical-id")), "legacy-photo");
+        var feedback = tasks.completeManual(salesperson, taskId, new PerfTaskService.ManualDoneCommand("新版反馈", null), "note-only");
+        assertThat(String.valueOf(feedback.get("manualDone"))).contains("historical-id", "新版反馈");
+        assertThat(tasks.taskOriginals(salesperson, taskId)).containsEntry("rows", List.of())
+                .containsEntry("assigneeId", String.valueOf(salesperson.userId()));
+        currentPost.use(accountant);
+        assertThatThrownBy(() -> tasks.taskOriginals(accountant, taskId)).isInstanceOf(ServiceException.class);
     }
 
     private List<String> archiveTitles(cn.iocoder.yudao.module.platform.org.PostSnapshot post) {
