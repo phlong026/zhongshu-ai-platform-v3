@@ -35,14 +35,14 @@ public class FinCashOverviewService {
         this.access = access;
     }
 
-    private record Window(LocalDate start, LocalDate end, LocalDate today, String range) {
+    private record Window(LocalDate start, LocalDate end, LocalDate today, String range, String role) {
         static Window of(String period) {
             LocalDate today = LocalDate.now(COMPANY_ZONE);
             if (period == null || !period.matches("[0-9]{4}-[0-9]{2}")) throw exception(RECONCILIATION_MONTH_INVALID);
             try {
                 LocalDate start = YearMonth.parse(period).atDay(1);
                 if (start.getYear() == 0 || start.isAfter(today)) throw exception(RECONCILIATION_MONTH_INVALID);
-                return new Window(start, start.plusMonths(1), today, null);
+                return new Window(start, start.plusMonths(1), today, null, null);
             } catch (DateTimeParseException ex) {
                 throw exception(RECONCILIATION_MONTH_INVALID);
             }
@@ -52,10 +52,14 @@ public class FinCashOverviewService {
             if (!Set.of("boss","owner").contains(post.roleCode())) {
                 throw new ServiceException(403,"仅本公司老板可查看该期间资金");
             }
+            return dated(period,range,asOf,"owner");
+        }
+
+        private static Window dated(String period,String range,String asOf,String role) {
             try {
                 var window=HomeCalendarRange.at(range,asOf,HomeCalendarRange.today());
                 if (!YearMonth.from(window.asOf()).toString().equals(period)) throw exception(RECONCILIATION_MONTH_INVALID);
-                return new Window(window.startDate(),window.endDateExclusive(),window.asOf(),window.range());
+                return new Window(window.startDate(),window.endDateExclusive(),window.asOf(),window.range(),role);
             } catch (IllegalArgumentException ex) {
                 throw exception(RECONCILIATION_MONTH_INVALID);
             }
@@ -65,8 +69,17 @@ public class FinCashOverviewService {
             return range==null&&asOf==null?of(period):owner(post,period,range,asOf);
         }
 
-        void putOwnerRange(Map<String,Object> out,String period) {
-            if(range!=null) out.putAll(Map.of("role","owner","period",period,"range",range,"asOf",today.toString(),
+        static Window select(PostSnapshot post,String period,String range,String asOf,String rangeView) {
+            if (rangeView==null) return select(post,period,range,asOf);
+            if (!"finance".equals(rangeView)) throw exception(RECONCILIATION_MONTH_INVALID);
+            if (!FinProjectAccountingAccess.canConfirm(post)) {
+                throw new ServiceException(403,"仅本公司财务可查看财务期间资金");
+            }
+            return dated(period,range,asOf,"finance");
+        }
+
+        void putRange(Map<String,Object> out,String period) {
+            if(range!=null) out.putAll(Map.of("role",role,"period",period,"range",range,"asOf",today.toString(),
                     "startDate",start.toString(),"endDateExclusive",end.toString()));
         }
 
@@ -369,7 +382,7 @@ public class FinCashOverviewService {
         access.require(post,false);
         var out=new LinkedHashMap<String,Object>(Map.of("period",period,"pageNo",pageNo,"pageSize",pageSize,"total",total,
                 "list",rows.get(0).get("sourceType")==null ? List.of() : rows));
-        window.putOwnerRange(out,period);
+        window.putRange(out,period);
         return out;
     }
 
@@ -387,21 +400,28 @@ public class FinCashOverviewService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String,Object> overview(PostSnapshot post,String period,String range,String asOf) {
+        return overview(post,period,range,asOf,null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> overview(PostSnapshot post,String period,String range,String asOf,String rangeView) {
         access.require(post,false);
-        Window window = Window.select(post,period,range,asOf);
+        Window window = Window.select(post,period,range,asOf,rangeView);
         Object[] args = window.args(post.orgId());
         var result = new LinkedHashMap<String,Object>();
         result.put("period",period);
         result.put("periodStart",window.start().toString());
         result.put("periodEndExclusive",window.end().toString());
         result.put("asOf",window.today().toString());
-        window.putOwnerRange(result,period);
+        window.putRange(result,period);
         result.put("generatedAt",Instant.now().toString());
         result.put("revision",cashRevision(args));
         result.put("month",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE "+MONTH,args));
-        result.put("throughMonthEnd",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE date < (SELECT period_end FROM cfg)"
-                +" AND date <= (SELECT today FROM cfg)",args));
-        result.put("throughToday",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE date <= (SELECT today FROM cfg)",args));
+        if (!"finance".equals(window.role())) {
+            result.put("throughMonthEnd",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE date < (SELECT period_end FROM cfg)"
+                    +" AND date <= (SELECT today FROM cfg)",args));
+            result.put("throughToday",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE date <= (SELECT today FROM cfg)",args));
+        }
         result.put("undated",jdbc.queryForMap(CASH+"SELECT "+SUMS+" FROM cash WHERE date IS NULL",args));
         result.put("groups",jdbc.queryForList(CASH+"""
             SELECT group_key AS "groupKey",group_type AS "groupType",label,project_id::text AS "projectId",
@@ -432,12 +452,17 @@ public class FinCashOverviewService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String,Object> ownerEntries(PostSnapshot post,String period,String groupKey,int pageNo,int pageSize,String range,String asOf) {
+        return rangedEntries(post,period,groupKey,pageNo,pageSize,range,asOf,null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> rangedEntries(PostSnapshot post,String period,String groupKey,int pageNo,int pageSize,String range,String asOf,String rangeView) {
         access.require(post,false);
-        Window window=Window.owner(post,period,range,asOf);
+        Window window=rangeView==null?Window.owner(post,period,range,asOf):Window.select(post,period,range,asOf,rangeView);
         var page=entries(post,window,groupKey,pageNo,pageSize);
         var out=new LinkedHashMap<String,Object>(Map.of("list",page.getList(),"total",page.getTotal(),"revision",page.getRevision(),
                 "pageNo",pageNo,"pageSize",pageSize,"groupKey",groupKey));
-        window.putOwnerRange(out,period);
+        window.putRange(out,period);
         return out;
     }
 
@@ -469,8 +494,13 @@ public class FinCashOverviewService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Map<String,Object> record(PostSnapshot post,String period,String type,long id,boolean undated,String range,String asOf) {
+        return record(post,period,type,id,undated,range,asOf,null);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> record(PostSnapshot post,String period,String type,long id,boolean undated,String range,String asOf,String rangeView) {
         access.require(post,false);
-        Window window=Window.select(post,period,range,asOf);
+        Window window=Window.select(post,period,range,asOf,rangeView);
         if (id<=0 || type==null || !Set.of("RECEIPT","PAYMENT","REFUND","EXPENSE_REFUND").contains(type)) {
             throw exception(REFERENCE_INVALID_FIN);
         }
@@ -493,7 +523,7 @@ public class FinCashOverviewService {
             """,post.orgId(),row.get("receiptId"));
         access.require(post,false);
         var out=new LinkedHashMap<String,Object>(Map.of("row",row,"receiptRevisions",revisions));
-        window.putOwnerRange(out,period);
+        window.putRange(out,period);
         return out;
     }
 }
