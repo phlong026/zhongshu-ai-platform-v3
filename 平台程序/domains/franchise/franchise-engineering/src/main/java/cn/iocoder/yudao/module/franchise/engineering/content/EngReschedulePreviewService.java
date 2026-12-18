@@ -91,19 +91,44 @@ public class EngReschedulePreviewService {
                     JOIN fr_eng_supply s ON s.company_id=r.company_id AND s.project_id=r.project_id AND s.id=r.supply_id
                     WHERE r.company_id=? AND r.project_id=?
                     """, Long.class, post.orgId(), projectId, post.orgId(), projectId));
+            Set<Long> mismatched = mismatchedReferences(post.orgId(), projectId);
             var materialChanges = affected.stream().map(row -> materialChange(row,
-                    supplyByMaterial.getOrDefault(row.getId(), List.of()), tracedMaterials.contains(row.getId()), delta)).toList();
+                    supplyByMaterial.getOrDefault(row.getId(), List.of()), tracedMaterials.contains(row.getId()),
+                    mismatched.contains(row.getId()), delta)).toList();
             return new Preview(Long.toString(projectId), token, true, delta, changes, materialChanges);
         } catch (DateTimeException invalidProposal) {
             throw exception(PLAN_INVALID);
         }
     }
 
+    private Set<Long> mismatchedReferences(long companyId, long projectId) {
+        // Anchor every lookup to a true material of the authorized project. A
+        // mistaken historical link can block candidacy, but never supplies data
+        // (or a payable/receipt identity) from another project or company.
+        return Set.copyOf(jdbc.queryForList("""
+                SELECT m.id
+                FROM fr_eng_material m
+                WHERE m.company_id=? AND m.project_id=?
+                    AND m.required_date IS NOT NULL AND m.status='SUBMITTED'
+                    AND (
+                        EXISTS (SELECT 1 FROM fr_eng_supply s
+                            WHERE s.company_id=m.company_id AND s.material_id=m.id AND s.project_id<>m.project_id)
+                        OR EXISTS (SELECT 1 FROM fr_eng_supply s
+                            JOIN fr_eng_supply_receipt r ON r.company_id=s.company_id AND r.supply_id=s.id
+                            WHERE s.company_id=m.company_id AND s.material_id=m.id AND s.project_id=m.project_id
+                                AND r.project_id<>m.project_id)
+                        OR EXISTS (SELECT 1 FROM fr_eng_material_movement v
+                            WHERE v.company_id=m.company_id AND v.material_id=m.id AND v.project_id<>m.project_id)
+                    )
+                """, Long.class, companyId, projectId));
+    }
+
     private static boolean canMove(FrEngPlanNodeDO node) {
         return !FrEngPlanNodeDO.STATUS_DONE.equals(node.getStatus()) && node.getStartDate() != null && node.getEndDate() != null;
     }
 
-    private static MaterialChange materialChange(FrEngMaterialDO row, List<FrEngSupplyDO> supplyRows, boolean hasFlow, long delta) {
+    private static MaterialChange materialChange(FrEngMaterialDO row, List<FrEngSupplyDO> supplyRows,
+            boolean hasFlow, boolean mismatched, long delta) {
         FrEngSupplyDO supply = supplyRows.size() == 1 ? supplyRows.get(0) : null;
         MaterialDisposition state;
         if (FrEngMaterialDO.STATUS_CANCELLED.equals(row.getStatus()) || hasFlow) {
@@ -112,7 +137,7 @@ public class EngReschedulePreviewService {
             state = MaterialDisposition.SOURCE_REVIEW;
         } else if (hasCommittedTerms(supply)) {
             state = MaterialDisposition.KEEP_ORIGINAL;
-        } else if (!FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus())
+        } else if (mismatched || !FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus())
                 || !Boolean.FALSE.equals(supply.getPaid()) || row.getQuantity() == null || supply.getQuantity() == null
                 || row.getQuantity().signum() <= 0 || row.getQuantity().compareTo(supply.getQuantity()) != 0) {
             state = MaterialDisposition.SOURCE_REVIEW;

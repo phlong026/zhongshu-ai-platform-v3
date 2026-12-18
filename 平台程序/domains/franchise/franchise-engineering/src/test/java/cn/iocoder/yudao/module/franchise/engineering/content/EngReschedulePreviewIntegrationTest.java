@@ -122,6 +122,63 @@ class EngReschedulePreviewIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void wrongProjectOriginalReferencesRequireReviewWithoutTrustingOrExposingThem() {
+        long anotherProject = next();
+        jdbc.update("""
+                INSERT INTO fr_eng_project(id,company_id,name,source_type,manager_user_id,author_user_id,status)
+                VALUES (?,?,'合成另一个工程','MANUAL',?,?,'IN_PROGRESS')
+                """, anotherProject, owner.orgId(), owner.userId(), owner.userId());
+        long wrongSupply = material(active, "自身有错项目供应历史", "SUBMITTED");
+        long wrongReceipt = material(active, "自身有错项目收货历史", "SUBMITTED");
+        long wrongMovement = material(active, "自身有错项目领用历史", "SUBMITTED");
+        long normal = material(active, "同店原据一致未采购", "SUBMITTED");
+        long ordered = material(active, "同店真实已下单", "SUBMITTED");
+        supply(wrongSupply, 3, "PENDING_TERMS", null, null);
+        long currentSource = supply(wrongReceipt, 3, "PENDING_TERMS", null, null);
+        supply(wrongMovement, 3, "PENDING_TERMS", null, null);
+        supply(normal, 3, "PENDING_TERMS", null, null);
+        LocalDate booked = START.plusDays(3);
+        supply(ordered, 3, "READY_FINANCE", booked, null);
+        long otherSource = next();
+        jdbc.update("""
+                INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,quantity,status,supplier)
+                VALUES (?,?,?,?,3,'READY_FINANCE','别项目供应方禁止回显')
+                """, otherSource, owner.orgId(), anotherProject, wrongSupply);
+        jdbc.update("""
+                INSERT INTO fr_eng_supply_receipt(id,company_id,project_id,supply_id,kind,transaction_no,
+                    expected_quantity,actual_quantity,quality,occurred_at,file_asset_id,author_user_id)
+                VALUES (?,?,?,?,'RECEIPT',?,3,1,'OK',?,?,?)
+                """, next(), owner.orgId(), anotherProject, currentSource, "synthetic-b07-wrong-project-" + currentSource,
+                START.minusDays(5), next(), owner.userId());
+        jdbc.update("""
+                INSERT INTO fr_eng_material_movement(id,company_id,project_id,material_id,kind,quantity,author_user_id)
+                VALUES (?,?,?,?,'CONSUME',1,?)
+                """, next(), owner.orgId(), anotherProject, wrongMovement, owner.userId());
+        var outside = fixture.store();
+        jdbc.update("""
+                INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,quantity,status,supplier)
+                VALUES (?,?,?,?,3,'READY_FINANCE','其他公司供应方禁止回显')
+                """, next(), outside.orgId(), next(), normal);
+
+        var before = sourceSnapshot();
+        var result = previewAs(owner, 1, START.plusDays(2));
+        var byMaterial = result.materials().stream().collect(Collectors.toMap(
+                m -> Long.parseLong(m.materialId()), m -> m));
+        assertThat(byMaterial.keySet()).containsExactlyInAnyOrder(wrongSupply, wrongReceipt, wrongMovement, normal, ordered);
+        for (long id : List.of(wrongSupply, wrongReceipt, wrongMovement)) {
+            var row = byMaterial.get(id);
+            assertThat(row.disposition()).as("错项目原据 %s", row.name()).isEqualTo(SOURCE_REVIEW);
+            assertThat(row.proposedRequiredDate()).isEqualTo(row.previousRequiredDate());
+        }
+        assertThat(byMaterial.get(normal).disposition()).isEqualTo(UNORDERED_CANDIDATE);
+        assertThat(byMaterial.get(ordered).disposition()).isEqualTo(KEEP_ORIGINAL);
+        assertThat(byMaterial.get(ordered).originalPromiseDate()).isEqualTo(booked);
+        assertThat(result.toString()).doesNotContain(String.valueOf(anotherProject), String.valueOf(otherSource),
+                "别项目供应方禁止回显", "其他公司供应方禁止回显");
+        assertThat(sourceSnapshot()).isEqualTo(before);
+    }
+
+    @Test
     void rejectsCompletedNodeSameStoreNonOwnerAndCrossStoreAndReturnsNoOpForUnchangedDate() {
         var before = sourceSnapshot();
         var org = fixture.store();
