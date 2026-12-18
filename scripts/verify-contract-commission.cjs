@@ -99,6 +99,25 @@ test('财务的逐笔待办只办理对应到账原单',async()=>{
   assert.equal(s.links.length,0);
 });
 
+test('退款差异按原单单独确认，不影响另一笔核算',async()=>{
+  const data=sample(),r=data.rows[0];r.nextCents=0;r.ruleId='store:'+original+':BUSINESS';
+  r.due=[{key:'receipt:78',label:'到账原单 78',amountCents:20,receiptId:'78'}];
+  r.differences=[{factKey:'receipt:77',label:'到账原单 77',receiptId:'77',payableId:'1001',refundRefs:'51:200',
+    confirmedCents:31,effectiveCents:12,paidCents:31,reviewDue:true}];
+  const s=open('finance',data),p=s.page;
+  await s.show({...target,ruleId:r.ruleId,commissionFact:'receipt:77'});
+  assert.ok(!s.buttons().some(b=>b['data-action']==='release-fact'));
+  assert.equal(p.data.currentContract.rules[0].differences[0].payableId,'1001');
+  p.toggleContractReview(event({rule:r.ruleId,fact:'receipt:77'}));
+  p.changeContractField(input('note','核对到账及退款依据，保留已有款记录'));
+  await p.contractVoucher();p.confirmContractFields();
+  await p.submitContract(event({rule:r.ruleId,action:'review-fact',fact:'receipt:77'}));
+  assert.equal(s.writes[0].url,'/franchise/performance/commission/contracts/review');
+  assert.equal(s.writes[0].data.factKey,'receipt:77');
+  assert.match(s.modal.content,/不自动冲账/);
+  assert.equal(s.links.length,0);
+});
+
 test('财务按待办核算，不自动打款；付款待办只允许其原应付',async()=>{
   const s=open('finance'),p=s.page;
   await s.show(target);
