@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.CommissionQueryPort;
 import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort;
 import cn.iocoder.yudao.module.franchise.finance.FinAbnormalFundService;
+import cn.iocoder.yudao.module.franchise.finance.FinReceiptAccountService;
 import cn.iocoder.yudao.module.franchise.finance.FinAttemptRecorder;
 import cn.iocoder.yudao.module.franchise.finance.FinBankService;
 import cn.iocoder.yudao.module.franchise.finance.FinFileService;
@@ -71,6 +72,39 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 仅验证「端点形态 / 权限 / 参数校验 / 旧端点兼容」，真实 SQL 由 FinancePageMapperIntegrationTest 覆盖。
  */
 class FinancePageHttpContractTest {
+
+    @Test
+    void receiptAccountPermissionsDirectoryAndVersionSpecificWriteRoute() {
+        String path="/franchise/finance/workbench/receipt-accounts",id="9223372036854775800";
+        context.withBean(FinReceiptAccountService.class,()->mock(FinReceiptAccountService.class))
+                .withBean(FinReceiptAccountController.class).withBean(FinWorkbenchController.class)
+                .run(ctx->{
+            var http=MockMvcBuilders.standaloneSetup(ctx.getBean(FinReceiptAccountController.class),
+                    ctx.getBean(FinWorkbenchController.class)).build();
+            var accounts=ctx.getBean(FinReceiptAccountService.class);
+            assertThatThrownBy(()->http.perform(get(path))).hasRootCauseInstanceOf(AccessDeniedException.class);
+            when(directory.roleHasPermission("finance","franchise:fin:register")).thenReturn(true);
+            when(accounts.list(FINANCE)).thenReturn(new FinReceiptAccountService.Directory(
+                    java.util.List.of(new FinReceiptAccountService.Account(id,"公司工行")),id,true));
+            http.perform(get(path)).andExpect(status().isOk()).andExpect(jsonPath("$.data.accounts[0].id").value(id))
+                    .andExpect(jsonPath("$.data.defaultId").value(id)).andExpect(jsonPath("$.data.canManage").value(true));
+            http.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"公司工行\"}")).andExpect(status().isBadRequest());
+            var putDefault=org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path+"/default");
+            http.perform(putDefault.header("Idempotency-Key","clear").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"accountId\":null}")).andExpect(status().isOk());
+            verify(accounts).setDefault(FINANCE,"clear",null);
+            http.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path+"/default")
+                    .header("Idempotency-Key","no-field").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isBadRequest());
+            var wb=ctx.getBean(cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class);
+            String body="{\"type\":\"receipt\",\"category\":\"其他收款\",\"accountName\":\"公司工行\",\"receiptAccountId\":\""+id+"\"}";
+            when(wb.register(org.mockito.ArgumentMatchers.eq(FINANCE),org.mockito.ArgumentMatchers.eq("r1"),any())).thenReturn(9223372036854775801L);
+            http.perform(post(path+"/entries").header("Idempotency-Key","r1").contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value("9223372036854775801"));
+            verify(wb).register(org.mockito.ArgumentMatchers.eq(FINANCE),org.mockito.ArgumentMatchers.eq("r1"),
+                    org.mockito.ArgumentMatchers.argThat(command->id.equals(command.receiptAccountId())));
+        });
+    }
 
     @Test
     void legacyRefundFilterMatchesLargeLongByValue() {

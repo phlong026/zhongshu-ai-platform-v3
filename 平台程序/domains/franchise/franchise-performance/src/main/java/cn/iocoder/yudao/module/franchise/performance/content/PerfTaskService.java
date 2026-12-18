@@ -275,7 +275,7 @@ public class PerfTaskService {
         }
     }
 
-    public List<Map<String, Object>> taskOriginals(PostSnapshot post, long taskId) {
+    public Map<String, Object> taskOriginals(PostSnapshot post, long taskId) {
         var task = requireTask(post, taskId);
         if (!PerfSupport.canManage(post) && task.getAssigneeUserId() != post.userId()
                 && (PerfTaskFacts.definition(task.getType()) == null || !boundVisible(post, task))) {
@@ -285,13 +285,16 @@ public class PerfTaskService {
                 && !DEPT_ROLES.getOrDefault(task.getAssigneeDept(), List.of()).contains(post.roleCode()))) {
             throw exception(PERFORMANCE_FORBIDDEN);
         }
-        if ("manual".equals(task.getType())) return List.of();
-        var rows = metrics.taskSources(post, task.getPeriod(), adjustments(post, task.getPeriod()), List.of(task.getType()))
+        var rows = "manual".equals(task.getType()) ? List.<PerfMetrics.SourceRow>of() : metrics.taskSources(post, task.getPeriod(), adjustments(post, task.getPeriod()), List.of(task.getType()))
                 .stream().filter(row -> task.getType().equals(row.type()) && task.getAssigneeUserId().equals(row.userId()))
                 .sorted(java.util.Comparator.comparing(PerfMetrics.SourceRow::date).reversed()
                         .thenComparing(PerfMetrics.SourceRow::key)).limit(50).toList();
-        return PerfCycleEvidence.freeze(new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbcTemplate),
+        var originals = PerfCycleEvidence.freeze(new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbcTemplate),
                 post.orgId(), rows);
+        sameAssignment(post, task);
+        return Map.of("id", String.valueOf(task.getId()), "period", task.getPeriod(),
+                "assigneeId", String.valueOf(task.getAssigneeUserId()), "assigneeDept", task.getAssigneeDept(),
+                "type", task.getType(), "revision", String.valueOf(task.getRevision()), "rows", originals);
     }
 
     private void requireDepartmentMember(PostSnapshot post, long user, String department) {
@@ -412,6 +415,7 @@ public class PerfTaskService {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", String.valueOf(task.getId()));
         view.put("period", task.getPeriod());
+        view.put("revision", String.valueOf(task.getRevision()));
         view.put("title", task.getTitle());
         view.put("assigneeUserId", task.getAssigneeUserId());
         view.put("assigneeName", task.getAssigneeName());

@@ -46,6 +46,13 @@ public class FinWorkbenchController {
             return result;
         }
     }
+    // Old servers ignore unknown JSON properties. Only this route proves support for validating directory IDs.
+    @PostMapping("/receipt-accounts/entries") @PreAuthorize("@post.has('franchise:fin:register')")
+    public CommonResult<?> directoryReceipt(@RequestHeader("Idempotency-Key") String key,@RequestBody FinWorkbenchService.EntryCommand cmd){
+        if(cmd.receiptAccountId()==null) throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception(
+                cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.RECEIPT_ACCOUNT_UNAVAILABLE);
+        return success(Map.of("id",String.valueOf(service.register(current.require(),key,cmd))));
+    }
     @PostMapping("/entries/candidates") @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> expenseCandidates(@RequestBody FinWorkbenchService.EntryCommand cmd){
         return success(Map.of("candidates",service.expenseCandidates(current.require(),cmd)));

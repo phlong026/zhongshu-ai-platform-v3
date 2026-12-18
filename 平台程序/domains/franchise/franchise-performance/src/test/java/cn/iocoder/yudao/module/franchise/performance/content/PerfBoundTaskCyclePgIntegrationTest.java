@@ -75,7 +75,8 @@ class PerfBoundTaskCyclePgIntegrationTest extends FranchisePgIntegrationTest {
     @Test
     void presetCannotMixAmountAndCountOrUseInactiveRoleAndLegacyCustomTitleStillWorks() {
         var store = fixture.store();
-        var salesperson = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var salesperson = fixture.postFor(FakeSystemDirectory.INSTANCE.createUser("绩效测试成员", "", store.salesTeamA()),
+                store.orgId(), "sales", store.salesTeamA());
         var accountant = fixture.post(store.orgId(), "finance", null);
         var boss = fixture.post(store.orgId(), "boss", null);
         currentPost.use(boss);
@@ -109,7 +110,8 @@ class PerfBoundTaskCyclePgIntegrationTest extends FranchisePgIntegrationTest {
                 "原反馈", List.of("historical-id")), "legacy-photo");
         var feedback = tasks.completeManual(salesperson, taskId, new PerfTaskService.ManualDoneCommand("新版反馈", null), "note-only");
         assertThat(String.valueOf(feedback.get("manualDone"))).contains("historical-id", "新版反馈");
-        assertThat(tasks.taskOriginals(salesperson, taskId)).isEmpty();
+        assertThat(tasks.taskOriginals(salesperson, taskId)).containsEntry("rows", List.of())
+                .containsEntry("assigneeId", String.valueOf(salesperson.userId()));
         currentPost.use(accountant);
         assertThatThrownBy(() -> tasks.taskOriginals(accountant, taskId)).isInstanceOf(ServiceException.class);
     }
@@ -157,9 +159,15 @@ class PerfBoundTaskCyclePgIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(tasks.list(other, period, "member", null, author.userId())).isEmpty();
             assertThatThrownBy(() -> tasks.taskOriginals(other, assignedId)).isInstanceOf(ServiceException.class);
             currentPost.use(author);
-            assertThat(tasks.taskOriginals(author, assignedId)).singleElement().satisfies(row ->
-                    assertThat(row).containsEntry("sourceType", "publication").containsEntry("sourceId", "201")
-                            .containsEntry("pending", true));
+            var evidence = tasks.taskOriginals(author, assignedId);
+            assertThat(evidence).containsEntry("assigneeId", String.valueOf(author.userId()))
+                    .containsEntry("type", type).containsEntry("revision", assigned.get("revision"));
+            assertThat((List<?>) evidence.get("rows")).singleElement().satisfies(raw -> {
+                var row = (java.util.Map<?, ?>) raw;
+                assertThat(row.get("sourceType")).isEqualTo("publication");
+                assertThat(row.get("sourceId")).isEqualTo("201");
+                assertThat(row.get("pending")).isEqualTo(true);
+            });
 
             assertThatThrownBy(() -> cycles.list(author, period, false))
                     .isInstanceOf(ServiceException.class).hasMessageContaining("更新小程序");

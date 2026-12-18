@@ -73,7 +73,7 @@ public class PerfTaskController {
     @GetMapping("/tasks/{id}/originals")
     @Operation(summary = "当前权限下可核对的最近 50 条绩效原单")
     @PreAuthorize("@post.has('" + PerformancePermissions.QUERY + "')")
-    public CommonResult<List<Map<String, Object>>> taskOriginals(@PathVariable long id) {
+    public CommonResult<Map<String, Object>> taskOriginals(@PathVariable long id) {
         return success(tasks.taskOriginals(post(), id));
     }
 

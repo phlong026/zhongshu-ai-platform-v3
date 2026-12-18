@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.performance.content;
 
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
+import cn.iocoder.yudao.module.franchise.test.FakeSystemDirectory;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.Test;
@@ -63,7 +64,8 @@ class PerfBoundArchiveScopeIT extends FranchisePgIntegrationTest {
     void retryArchiveActionsIsExactAndSupportsLegacyRecordedResult() {
         var store = fixture.store();
         var boss = fixture.post(store.orgId(), "boss", null);
-        var staff = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var staff = fixture.postFor(FakeSystemDirectory.INSTANCE.createUser("归档测试成员", "", store.salesTeamA()),
+                store.orgId(), "sales", store.salesTeamA());
         currentPost.use(boss);
         String period = "2026-11", note = "记住首次归档说明";
         tasks.create(boss, new PerfTaskService.TaskCommand(period, "客户回访", staff.userId(), "", "business",
@@ -76,16 +78,28 @@ class PerfBoundArchiveScopeIT extends FranchisePgIntegrationTest {
         assertThatThrownBy(() -> tasks.archive(boss, period, note, true, "lost-freeze-ack"))
                 .isInstanceOf(ServiceException.class);
         assertThatThrownBy(() -> tasks.archive(boss, period, note, false, "second-freeze"))
-                .isInstanceOf(ServiceException.class).hasMessageContaining("已归档");
+                .isInstanceOfSatisfying(ServiceException.class, failure -> assertThat(failure.getCode())
+                        .isEqualTo(cn.iocoder.yudao.module.franchise.performance.enums.FranchisePerformanceErrorCodes.CYCLE_ACTION_INVALID.getCode()));
+        assertThat((List<?>) tasks.archiveView(boss, period).get("archives")).hasSize(1);
 
         var archive = (Map<?, ?>) ((List<?>) first.get("archives")).get(0);
         long id = Long.parseLong(archive.get("id").toString());
+        // A genuine pre-upgrade event belongs to its own saved aggregate and revision.
+        long legacyId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
+        String legacyPeriod = "2026-10";
+        jdbc.update("""
+                INSERT INTO fr_perf_task_archive(id,company_id,period,archive_no,tasks,source_signature,note,author_user_id)
+                VALUES(?,?,?,1,CAST(? AS jsonb),'legacy-sig',?,?)
+                """, legacyId, store.orgId(), legacyPeriod, "[]", note, boss.userId());
         var originalLegacy = new java.util.LinkedHashMap<String,Object>();
         originalLegacy.put("archiveNo", 1);
-        originalLegacy.put("period", period);
-        commands.record(boss, PerfTaskService.AGGREGATE, id, 1, "perf-task-archive", originalLegacy, "legacy-lost-ack");
-        assertThat(tasks.archive(boss, period, note, false, "legacy-lost-ack")).isEqualTo(first);
-        assertThatThrownBy(() -> tasks.archive(boss, period, "不能冒充旧说明", false, "legacy-lost-ack"))
+        originalLegacy.put("period", legacyPeriod);
+        commands.record(boss, PerfTaskService.AGGREGATE, legacyId, 1, "perf-task-archive", originalLegacy, "legacy-lost-ack");
+        assertThat(tasks.archive(boss, legacyPeriod, note, false, "legacy-lost-ack"))
+                .isEqualTo(tasks.archiveView(boss, legacyPeriod));
+        assertThatThrownBy(() -> tasks.archive(boss, legacyPeriod, "不能冒充旧说明", false, "legacy-lost-ack"))
+                .isInstanceOf(ServiceException.class);
+        assertThatThrownBy(() -> tasks.archive(boss, period, note, false, "legacy-lost-ack"))
                 .isInstanceOf(ServiceException.class);
 
         jdbc.update("UPDATE fr_perf_task_archive SET source_signature=? WHERE company_id=? AND id=?",
