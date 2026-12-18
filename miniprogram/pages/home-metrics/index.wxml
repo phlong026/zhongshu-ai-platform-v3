@@ -9,6 +9,7 @@
    <picker wx:elif="{{!fixedPeriod&&monthly}}" class="metric-period" mode="date" fields="month" value="{{period}}" bindchange="month" aria-label="选择统计月份"><view class="zs-select-trigger zs-select-compact">{{period}}</view></picker>
    <text wx:elif="{{ready&&!ownerMode&&!intervalLabel}}" class="muted">当前</text>
   </view>
+  <text wx:if="{{financeMode&&ready&&key==='payable'}}" class="detail-note">待付已含报销款和已取消材料的未付款</text>
   <text wx:if="{{intervalLabel}}" class="detail-note">统计期间：{{intervalLabel}}</text>
   <text wx:elif="{{ownerPeriodMode&&ready&&!monthly}}" class="detail-note">截至今天</text>
   <text wx:if="{{ownerPeriodMode&&(key==='signed'||key==='videoPublications')&&metric.caption}}" class="detail-note">{{metric.caption}}</text>

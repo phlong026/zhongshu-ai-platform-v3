@@ -130,3 +130,15 @@ test('真实 WXML 的两个建议及三个账户操作都只在其他收款出�
  h.page.changeReceiptMode(event(null,{mode:'contract'}));const other=flat(render(file,h.page.data)).map(n=>n.text||'').join('');
  assert.ok(!other.includes('常用事由'));assert.ok(!other.includes('管理收款账户'));
 });
+
+test('展开时的正式目录账户即使与历史重名，被停用后也不能静默按手填选择',async()=>{
+ let state=listed(null);
+ const h=setup({read:async()=>structuredClone(state)}),p=h.page;
+ p.data.journeyAccounts=['经营户','手填历史户'];h.open();await tick();p.beginReceiptAccountPick();
+ // Another financial user disabled the account while the native picker remained open.
+ state={...state,accounts:[]};p.setData({'wbForm.receiptAccountId':'23','wbForm.accountName':'经营户'});
+ await p.refreshRejectedReceiptAccount('23');assert.ok(!p.data.wbForm.accountName);
+ assert.deepEqual(p.data.receiptDirectory.labels,['经营户（手填）','手填历史户（手填）']);
+ h.select('account',0);assert.ok(!p.data.wbForm.accountName);assert.match(p.data.wbError,/重新打开/);
+ h.choose(0);assert.equal(p.data.wbForm.accountName,'经营户');assert.equal(p.data.wbForm.receiptAccountId,null);
+});

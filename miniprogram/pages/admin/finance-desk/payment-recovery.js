@@ -81,6 +81,7 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
     }
     page.setData({ ...(workbenchForm(entry) ? { wbError: entry.rejection } : {}), registerBusy: false, paymentPending: false, paymentRetry: false,
       registerError: entry.rejection, paymentNotice: entry.rejection });
+    if (directoryReceipt(entry)) page.refreshRejectedReceiptAccount?.(entry.body.receiptAccountId);
   };
   const send = (key, entry) => {
     if (entry.flight) return entry.flight;

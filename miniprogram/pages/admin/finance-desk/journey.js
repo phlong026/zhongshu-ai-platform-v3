@@ -375,7 +375,7 @@ module.exports=function(page,api){
   if(field==='scope'){const r=this.data.journeyScopes[i];if(r)this.setData({...(f.receiptMode==='other'&&f.scope!==r.scope?{'wbForm.counterparty':''}:{}),'wbForm.scope':r.scope,'wbForm.scopeLabel':r.name,'wbForm.stageId':'','wbForm.stageLabel':''});}
   if(field==='stageId'){const r=this.data.journeyStages[i];if(r)this.setData({'wbForm.stageId':String(r.id),'wbForm.stageLabel':(r.stageLabel||J.stageName(r.stage)),'wbForm.name':(r.stageLabel||J.stageName(r.stage)),'wbForm.counterparty':r.customer_name,'wbForm.category':'合同回款'});}
   if(field==='category')this.setData({'wbForm.category':this.data.journeyCategories[i],...(i===0?{'wbForm.fundingType':'COMPANY'}:{})});
-  if(field==='account'&&f.type==='receipt'&&f.receiptMode==='other'&&this.data.receiptDirectory)this.pickReceiptAccount(i);
+  if(field==='account'&&f.type==='receipt'&&f.receiptMode==='other'&&this.data.receiptDirectory){if(!this.pickReceiptAccount(i))return;}
   else if(field==='account')this.setData({[this.data.journeyDeclaration?'declarationForm.accountName':f.type?'wbForm.accountName':'registerForm.accountName']:this.data.journeyAccounts[i]});
   this.setData({journeyErrorField:'',wbError:'',registerError:''});this.syncJourneyForm();
  };

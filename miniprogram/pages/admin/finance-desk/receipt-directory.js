@@ -21,7 +21,9 @@ function attach(page) {
     if (!current(state)) return;
     const list = state.list?.accounts || [], chosen = selected(state), def = list.find(a=>a.id === state.list?.defaultId);
     const names = [...new Set([...list.map(a=>a.name), ...(page.data.journeyAccounts || [])])];
-    page.setData({receiptDirectory:{names,ready:!!state.list,canManage:state.list?.canManage === true,
+    const activeNames=new Set(list.map(a=>a.name));
+    const labels=names.map(n=>activeNames.has(n)?n:n+'（手填）');
+    page.setData({receiptDirectory:{names,labels,ready:!!state.list,canManage:state.list?.canManage === true,
       selectedId:chosen?.id || '',defaultName:def?.name || '',selectedDefault:!!chosen && def?.id === chosen.id,
       manage:state.manage,busy:state.busy,message:state.message}});
   }
@@ -79,24 +81,32 @@ function attach(page) {
   };
   page.beginReceiptAccountPick = function () {
     const s=page.__receiptDirectory;
-    if (current(s) && !busy()) s.picker={names:[...(page.data.receiptDirectory?.names||[])],scope:page.data.wbForm.scope};
+    if (current(s) && !busy() && !s.busy) s.picker={names:[...(page.data.receiptDirectory?.names||[])],accounts:s.list?.accounts||[],scope:page.data.wbForm.scope};
   };
   page.pickReceiptAccount = function (index) {
     const s=page.__receiptDirectory;
-    if (!current(s) || busy()) return;
+    if (!current(s) || busy() || s.busy) return;
     const opened=s.picker;s.picker=null;
     if (!opened || opened.scope!==page.data.wbForm.scope) return;
     const name=opened.names[index];
     if (!name || !page.data.receiptDirectory?.names.includes(name)) return;
+    const original=opened.accounts.find(a=>a.name===name);
     const account=s.list?.accounts.find(a=>a.name===name);
+    if ((original?.id||null)!==(account?.id||null)) {
+      page.setData({wbError:'收款账户清单已变化，请重新打开选择'});return;
+    }
     s.autoId=null;s.touched=true;
-    page.setData({'wbForm.accountName':name,'wbForm.receiptAccountId':account?.id || null});render(s);
+    page.setData({'wbForm.accountName':name,'wbForm.receiptAccountId':account?.id || null});render(s);return true;
   };
   page.validReceiptAccount = function () {
     if (page.__receiptDirectory && !current(page.__receiptDirectory)) return false;
     if (!page.data.wbForm?.receiptAccountId) return true;
     const s=page.__receiptDirectory;
     return !!(current(s) && !s.busy && selected(s));
+  };
+  page.refreshRejectedReceiptAccount = function (accountId) {
+    const s=page.__receiptDirectory;
+    if (current(s) && page.data.wbForm.receiptAccountId===accountId) return read(s,false);
   };
   page.manageReceiptAccounts = function () {
     const s=page.__receiptDirectory;
