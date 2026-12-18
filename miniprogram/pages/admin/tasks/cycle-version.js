@@ -23,12 +23,12 @@ function object(raw) {
   try { return JSON.parse(safe) || {}; } catch (_) { return {}; }
 }
 
-function valueText(type, value) {
+function valueText(type, value, overrideUnit) {
   const raw = exact(value);
   if (!/^-?\d+$/.test(raw)) return raw || '未记录';
   const meta = P.typeMeta(type);
   const money = meta.money || P.METRIC_MONEY.has(type) || ['sales', 'collections'].includes(type);
-  const unit = money ? '元' : meta.unit || (type.startsWith('metric:') ? '个' : '');
+  const unit = overrideUnit || (money ? '元' : meta.unit || (type.startsWith('metric:') ? '个' : ''));
   if (!unit) return raw;
   const digits = raw.replace(/^-/, '').padStart(3, '0');
   const fraction = digits.slice(-2);
@@ -80,10 +80,19 @@ function versions(row, role) {
     return {
       label: (index ? '历史' : '当前') + ' · 版本 ' + entry.revision + ' · ' + (statuses[entry.status] || '未提交'),
       note: evidence.note || '', at: evidence.at || '', review, goalVersion: evidence.goalVersion,
+      tasks: (Array.isArray(evidence.tasks) ? evidence.tasks : []).map(task => ({
+        id: task.id, title: task.title, due: task.due,
+        state: task.state || (task.pendingCount ? '待核实 ' + task.pendingCount + (task.unit || '') : ''),
+        target: task.targetCents == null ? '' : valueText(task.type, task.targetCents, task.unit),
+        actual: task.actualCents == null ? (task.confirmedActualCents == null ? '' :
+          '已核实 ' + valueText(task.type, task.confirmedActualCents, task.unit)) : valueText(task.type, task.actualCents, task.unit),
+        proof: task.manualProof && task.manualProof.note || ''
+      })),
+      unavailable: evidence.snapshotUnavailable ? evidence.message || '当前岗位不能查看此快照' : '',
       goals, actuals: metrics(evidence.actuals), hasSources,
       sources: (hasSources ? evidence.sources : []).map(src => ({
         key: src.key, name: sourceNames[src.sourceType] || '业务原单', sourceId: id(src.sourceId) || src.businessId || src.key,
-        date: src.date || '', valueText: valueText(src.type || '', src.value), url: sourceUrl(src, role) }))
+        date: src.date || '', valueText: src.pending ? '待核实' : valueText(src.type || '', src.value), url: sourceUrl(src, role) }))
     };
   });
 }
