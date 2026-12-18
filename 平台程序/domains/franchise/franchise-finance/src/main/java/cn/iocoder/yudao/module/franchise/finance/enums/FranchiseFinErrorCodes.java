@@ -50,6 +50,9 @@ public interface FranchiseFinErrorCodes {
     ErrorCode DESIGN_SOURCE_INVALID = new ErrorCode(1_102_000_021, "设计收款来源信息不完整");
     ErrorCode FIN_SOURCE_FORBIDDEN = new ErrorCode(1_102_000_022, "该来源类型不允许手工登记");
     ErrorCode BUSINESS_RECEIPT_IMMUTABLE = new ErrorCode(1_102_000_023, "业务回款由交易流管理，不能直接修订");
+    ErrorCode RECEIPT_ACCOUNT_UNAVAILABLE = new ErrorCode(1_102_000_055, "所选收款账户已不可用或与登记名称不一致，请重新选择");
+    ErrorCode RECEIPT_ACCOUNT_INVALID_NAME = new ErrorCode(1_102_000_056, "请输入2至32字的账户别名，不要填写完整账号或密码，数字最多4位");
+    ErrorCode RECEIPT_ACCOUNT_EXISTS = new ErrorCode(1_102_000_057, "此账户别名已使用，请使用现有账户或换一个名称");
     ErrorCode REFERENCE_INVALID_FIN = new ErrorCode(1_102_000_024, "业务回款来源不存在");
     ErrorCode VOUCHER_INVALID_FIN = new ErrorCode(1_102_000_025, "凭证文件不存在、未完成或不属于当前组织");
     // M08-T05 / R04：业务发生日期与录入时间分别保存——正常归单归月日期必填拒空，未来日期拒绝（计划另记）
