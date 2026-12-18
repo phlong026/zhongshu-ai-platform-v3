@@ -3,7 +3,7 @@
 const fs=require('fs'),path=require('path'),sax=require('sax'),vm=require('vm'),{createRequire}=require('module');
 const root=path.resolve(__dirname,'../miniprogram'),clone=v=>v===undefined?undefined:JSON.parse(JSON.stringify(v));
 const parsed=new Map(),exprs=new Map(),componentDefinitions=new Map(),componentRegistries=new Map();
-const expandableComponents=new Set(['search-box','todo-row','empty-state','stat-grid','list-row','action-panel']);
+const expandableComponents=new Set(['period-switch','search-box','todo-row','empty-state','stat-grid','list-row','action-panel']);
 const shouldExpand=(tag,file)=>{const normalized=file.replace(/\\/g,'/');return expandableComponents.has(tag)&&(tag!=='action-panel'||normalized.includes('/scripts/fixtures/')||normalized.endsWith('/pages/admin/index.wxml')||normalized.endsWith('/pages/account/index.wxml'));};
 function parse(file){if(parsed.has(file))return parsed.get(file);const tree={tag:'root',attrs:{},children:[]},stack=[tree],p=sax.parser(false,{lowercase:true});p.onopentag=t=>{const n={tag:t.name,attrs:t.attributes,children:[]};if(n.tag==='include'&&n.attrs.src)n.includeFile=path.resolve(path.dirname(file),n.attrs.src);stack.at(-1).children.push(n);stack.push(n);};p.onclosetag=t=>{if(stack.at(-1).tag===t)stack.pop();};p.ontext=t=>stack.at(-1).children.push({tag:'#text',text:t});p.oncomment=()=>{};p.write('<wxmlroot>'+fs.readFileSync(file,'utf8')+'</wxmlroot>').close();parsed.set(file,tree);return tree;}
 function ev(s,scope){try{if(!exprs.has(s))exprs.set(s,new Function('s','with(s){return ('+s+')}'));return exprs.get(s)(scope);}catch(_){return undefined;}}

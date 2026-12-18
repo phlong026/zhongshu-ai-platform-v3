@@ -75,14 +75,14 @@ test('工程首页使用单卡实际布局，日周月年、三项现时及两�
  const nodes=flat(render(path.resolve(base+'overview/index.wxml'),c.data));
  const has=name=>nodes.filter(n=>n.attrs?.class?.split(' ').includes(name));
  assert.equal(has('eng-overview').length,1);
- assert.deepEqual(has('eng-range').map(words),['日','周','月','年']);
- assert.equal(has('selected')[0].attrs['data-range'],'month');
+ assert.deepEqual(has('range-choice').map(words),['日','周','月','年']);
+ assert.equal(has('chosen')[0].attrs['data-range'],'month');
  assert.equal(has('eng-current').length,3);
  assert.equal(has('eng-fact').length,4);
  assert.equal(has('eng-fact')[2].attrs.disabled,true);
  assert.ok(!/近7天节点|待交付|待到货|本月交付/.test(words(has('eng-overview')[0])));
  const style=fs.readFileSync(base+'overview/index.wxss','utf8');
- for(const rule of ['\\.eng-ranges \\.eng-range','\\.eng-facts-grid \\.eng-fact','\\.eng-current-grid \\.eng-current'])
+ for(const rule of ['\\.eng-facts-grid \\.eng-fact','\\.eng-current-grid \\.eng-current'])
   assert.match(style,new RegExp(rule+'\\{[^}]*min-height:44px'));
  const entry=fs.readFileSync(base+'home/index.wxml','utf8');
  assert.doesNotMatch(entry,/按合同建档|eng-create-entry/);

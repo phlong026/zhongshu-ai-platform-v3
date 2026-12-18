@@ -53,7 +53,7 @@ function departmentBoard(request,total,area=request.department){
   return applyRange({metrics,department:area},request);
 }
 
-function departmentFixture() {
+function departmentFixture(withPane=false) {
   const fs=require('node:fs'),vm=require('node:vm'),Home=require('../miniprogram/utils/home-metrics');
   const state={session:1,post:{postId:'boss',orgId:'store',tenantId:'tenant',orgType:'store',roleCode:'boss'}},pending=[],navigation=[],app={globalData:{}};
   let definition,barDefinition,page;
@@ -76,13 +76,22 @@ function departmentFixture() {
   const controllerModule={exports:{}};
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/department/controller.js'),'utf8'),{module:controllerModule,require:dependencies,wx});
   definition=controllerModule.exports;
-  page={...definition,data:structuredClone(definition.data),route:'pages/admin/department/index',setData(patch){Object.assign(this.data,patch);}};
+  const applyData=function(patch){Object.assign(this.data,patch);};
+  let active;
+  if(withPane){
+    const workspaceModule={exports:{}};
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/owner-workspace.js'),'utf8'),{module:workspaceModule,require:dependencies,wx});
+    const pane=workspaceModule.exports.panel(definition);
+    page={...pane.methods,data:structuredClone(pane.data),properties:{active:true,area:'business'},setData:applyData};
+    pane.lifetimes.attached.call(page);
+    active=value=>{page.properties.active=value;pane.properties.active.observer.call(page);};
+  }else page={...definition,data:structuredClone(definition.data),route:'pages/admin/department/index',setData:applyData};
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/owner-nav/index.js'),'utf8'),{Component:value=>barDefinition=value,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page]});
   const bar={...barDefinition.methods,data:structuredClone(barDefinition.data),properties:{active:'business'},setData(patch){Object.assign(this.data,patch);}};
   const tap=area=>{bar.properties.active=page.data.area;bar.go({currentTarget:{dataset:{page:area}}});};
   const settle=async()=>{for(const item of pending.filter(x=>!x.done)){item.done=true;item.resolve(item.kind==='home'?{metrics:Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:1,cents:123400}]))}:item.kind==='members'?[{id:'m1',name:item.area+'同事',assigned:1,pending:0}]:{rows:[{id:item.area+'-1',title:item.area+'记录'}],total:1,more:false});}await flush();};
-  page.onLoad({area:'business'});
-  return {page,bar,tap,state,pending,navigation,app,settle};
+  if(!withPane)page.onLoad({area:'business'});
+  return {page,bar,tap,state,pending,navigation,app,settle,active};
 }
 
 test('owner department return preserves visible content and shares an in-flight refresh',async()=>{
@@ -1077,7 +1086,7 @@ test('老板首页同排日周月年，定稿四格数据分清期间与当前�
     held.push(req);return true;
   });
   assert.equal(h.page.data.ownerRange,'month');
-  assert.deepEqual(h.nodes().filter(n=>hasClass(n,'owner-range')).map(text),['日','周','月','年']);
+  assert.deepEqual(h.nodes().filter(n=>hasClass(n,'range-choice')).map(text),['日','周','月','年']);
   const before=h.page.data.platformTodos;
   const calls=h.calls.length;
   const dayTap=(await ui.$('button[data-range="day"]')).tap();await flush();
@@ -1591,7 +1600,7 @@ test('老板主页、业务和工程不展示简报，业务仍可查看所选�
 
 test('老板业务和工程均有日周月年，销售与交付明细跟随所选期间，当前项不套期间',async()=>{
   const h=await setup({},'department','boss'), page=h.page;
-  const shown=()=>h.nodes().filter(n=>hasClass(n,'owner-range'));
+  const shown=()=>h.nodes().filter(n=>hasClass(n,'range-choice'));
   assert.deepEqual(shown().map(text),['日','周','月','年']);
   assert.equal(page.data.ownerRange,'month');
   const held=[];
@@ -1616,7 +1625,7 @@ test('老板业务和工程均有日周月年，销售与交付明细跟随所�
   assert.equal(page.data.large[1].label,'本年交付');
   assert.equal(page.data.large[1].value,'7');
   const stale=clickRange(page,'day');await flush();send(held.at(-1),99,'business');await stale;
-  assert.ok(page.data.error);assert.equal(page.data.viewReady,false);
+  assert.ok(page.data.error);assert.equal(page.data.summaryReady,false);
   await clickRange(page,'month');assert.equal(page.data.ownerRange,'month');
   assert.equal(page.data.ownerWindow,null);
 });
@@ -1685,7 +1694,7 @@ test('老板和岗位工作台暂不展示合同建档或经营简报入口',()=
   }
 });
 
-test('概况标题与指标之间不再显示日期和统计说明，选中的月仍可回看历史月份',async()=>{
+test('统一期间控件，历史月份通过独立选择区可回看且不额外解释统计口径',async()=>{
   const h=await setup({},'department','boss');
   const view=()=>h.nodes().map(text).join('');
   for(const area of ['business','engineering']){
@@ -1697,7 +1706,7 @@ test('概况标题与指标之间不再显示日期和统计说明，选中的�
     for(const range of ['week','year','day','month']){
       await clickRange(h.page,range);await flush();
       assert.equal(h.page.data.viewReady,true);
-      assert.equal(h.nodes().filter(n=>hasClass(n,'owner-range')).length,4);
+      assert.equal(h.nodes().filter(n=>hasClass(n,'range-choice')).length,4);
       assert.doesNotMatch(view(),/按当前状态|均为当前状态|\d+月\d+日/);
       assert.equal(h.nodes().some(n=>hasClass(n,'range-caption')),false);
       assert.equal(h.nodes().some(n=>n.attrs?.bindchange==='month'),range==='month');
@@ -1705,14 +1714,14 @@ test('概况标题与指标之间不再显示日期和统计说明，选中的�
   }
   await h.page.month({detail:{value:'2026-10'}});
   assert.equal(h.page.data.period,'2026-10');
-  assert.match(text(h.nodes().find(n=>hasClass(n,'is-selected'))),/2026年10月/);
+  assert.match(text(h.nodes().find(n=>hasClass(n,'month-choice'))),/2026年10月/);
 });
 
 test('各工作台概况不展示期间解释行，保留期间选择控件',()=>{
   const read=name=>require('node:fs').readFileSync(path.resolve(__dirname,'../miniprogram/'+name+'.wxml'),'utf8');
   for(const [name,action] of [['pages/admin/home/index','changeOwnerRange'],['components/home-overview/index','changeBusinessRange'],['pages/build/overview/index','select']]){
     const source=read(name);
-    assert.ok(source.includes('bindtap="'+action+'"'));
+    assert.ok(source.includes('bind:change="'+action+'"'));
     assert.doesNotMatch(source,/range-caption|business-period-label|eng-overview-dates|按当前状态|>截至今天</);
   }
 });
@@ -1784,4 +1793,68 @@ test('人员切换筛选后排队的旧事项不能跳转，当前事项仍按�
  old();assert.equal(h.navigation.length,0,'新筛选已加载仍无旧质检事项');
  const fresh=departmentAction(page,n=>n.attrs?.id==='personal-0');
  fresh();assert.match(h.navigation.at(-1).url,/id=engineering-1&view=overview$/);
+});
+
+test('老板工程和业务概况不等慢团队才展示，切换同月不重复查询列表',async()=>{
+ const h=await setup({},'department','boss'),page=h.page;
+ const held=[];
+ h.intercept((url,req)=>{
+   if(url==='/franchise/home/team'){held.push(req);return true;}
+   if(url===ownerRoute){cashSend(req,departmentBoard(req.data,6));return true;}
+   return false;
+ });
+ const engineering=page.reload('engineering');await flush();
+ assert.equal(page.data.summaryReady,true,'已验证的工程概况先展示');
+ assert.equal(page.data.viewReady,false,'团队仍在等待');
+ assert.equal(held.length,1);
+ cashSend(held[0],[]);await engineering;
+ assert.equal(page.data.viewReady,true);
+ await clickRange(page,'week');
+ assert.equal(held.length,1,'日期变化不重新查询同月团队');
+ assert.equal(page.data.large[1].value,'6');
+ const business=page.reload('business');await flush();
+ assert.equal(page.data.summaryReady,true);
+ assert.equal(page.data.viewReady,false);
+ assert.equal(held.length,2);
+ held[1].fail({errMsg:'模拟团队接口慢后失败'});await business;
+ assert.equal(page.data.summaryReady,true,'非权限型团队故障不应擦除已核指标');
+ assert.match(page.data.rowsError,/模拟团队接口/);
+});
+
+test('老板业务真实嵌入面板：旧同月团队撤权不能被新周期复用盖掉，关闭已有原单入口',async()=>{
+ const h=departmentFixture(true),page=h.page;
+ await h.settle();
+ const refresh=page.reload(),revoked=h.pending.find(r=>r.kind==='members'&&!r.done);assert.ok(revoked);
+ revoked.done=true;
+ await clickRange(page,'week');
+ assert.equal(page.data.summaryReady,true);
+ assert.equal(page.data.viewReady,true);
+ page.showFocus();
+ const queued=departmentAction(page,n=>n.attrs?.bindtap==='original');
+ await h.settle();
+ h.active(false);
+ revoked.reject({statusCode:403,msg:'当前任职撤权'});await refresh;
+ assert.equal(page.data.viewReady,false);
+ assert.equal(page.data.summaryReady,false);
+ assert.equal(page.data.focus.length,0);
+ assert.match(page.data.error,/当前任职撤权/);
+ h.active(true);queued();page.openChannels();assert.equal(h.navigation.length,0);
+ await h.settle();
+});
+
+test('老板迟到的旧门店拒绝不擦新门店团队，也不擦更新请求已复核的团队',async()=>{
+ for(const lossOfScope of [true,false]){
+  const h=departmentFixture(),page=h.page;
+  page.onShow();await h.settle();
+  const refresh=page.reload(),late=h.pending.find(r=>r.kind==='members'&&!r.done);assert.ok(late);
+  late.done=true;
+  if(lossOfScope)h.state.post={...h.state.post,postId:'new-boss',orgId:'new-store'};
+  else page.onHide();
+  const newer=page.reload();
+  await h.settle();await newer;
+  assert.equal(page.data.viewReady,true);assert.equal(page.data.summaryReady,true);
+  late.reject({statusCode:403,msg:'旧请求拒绝'});await refresh;
+  assert.equal(page.data.viewReady,true);assert.equal(page.data.members.length,1);
+  assert.doesNotMatch(page.data.error,/旧请求拒绝/);
+ }
 });

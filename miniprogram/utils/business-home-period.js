@@ -50,8 +50,8 @@ function board(period={},current={}){
  return {metrics,primary:[metrics.signed,metrics.customerNet],
   secondary:[metrics.newCustomers,metrics.visits,metrics.publications]};
 }
-function readOverview(data,range,includeCurrent){
- const window=windowOf(data,range);
+function readOverview(data,range,includeCurrent,anchor){
+ const window=windowOf(data,range,anchor);
  const keys=includeCurrent?[...periodKeys,...currentKeys]:periodKeys;
  if(!window||!keys.every(key=>Home.metric(key,data?.metrics?.[key],'business').known))
   throw Error('业务概览响应与所选期间不符');
