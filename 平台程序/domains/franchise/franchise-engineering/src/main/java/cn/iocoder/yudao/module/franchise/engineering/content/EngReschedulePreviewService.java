@@ -131,13 +131,16 @@ public class EngReschedulePreviewService {
             boolean hasFlow, boolean mismatched, long delta) {
         FrEngSupplyDO supply = supplyRows.size() == 1 ? supplyRows.get(0) : null;
         MaterialDisposition state;
-        if (FrEngMaterialDO.STATUS_CANCELLED.equals(row.getStatus()) || hasFlow) {
+        // An otherwise valid local promise or movement cannot reconcile a known wrong-project reference.
+        if (mismatched) {
+            state = MaterialDisposition.SOURCE_REVIEW;
+        } else if (FrEngMaterialDO.STATUS_CANCELLED.equals(row.getStatus()) || hasFlow) {
             state = MaterialDisposition.KEEP_ORIGINAL;
         } else if (supply == null || !FrEngMaterialDO.STATUS_SUBMITTED.equals(row.getStatus())) {
             state = MaterialDisposition.SOURCE_REVIEW;
         } else if (hasCommittedTerms(supply)) {
             state = MaterialDisposition.KEEP_ORIGINAL;
-        } else if (mismatched || !FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus())
+        } else if (!FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus())
                 || !Boolean.FALSE.equals(supply.getPaid()) || row.getQuantity() == null || supply.getQuantity() == null
                 || row.getQuantity().signum() <= 0 || row.getQuantity().compareTo(supply.getQuantity()) != 0) {
             state = MaterialDisposition.SOURCE_REVIEW;

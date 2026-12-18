@@ -133,7 +133,7 @@ class EngReschedulePreviewIntegrationTest extends FranchisePgIntegrationTest {
         long wrongMovement = material(active, "自身有错项目领用历史", "SUBMITTED");
         long normal = material(active, "同店原据一致未采购", "SUBMITTED");
         long ordered = material(active, "同店真实已下单", "SUBMITTED");
-        supply(wrongSupply, 3, "PENDING_TERMS", null, null);
+        long localSupply = supply(wrongSupply, 3, "PENDING_TERMS", null, null);
         long currentSource = supply(wrongReceipt, 3, "PENDING_TERMS", null, null);
         supply(wrongMovement, 3, "PENDING_TERMS", null, null);
         supply(normal, 3, "PENDING_TERMS", null, null);
@@ -176,6 +176,28 @@ class EngReschedulePreviewIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(result.toString()).doesNotContain(String.valueOf(anotherProject), String.valueOf(otherSource),
                 "别项目供应方禁止回显", "其他公司供应方禁止回显");
         assertThat(sourceSnapshot()).isEqualTo(before);
+
+        // New, valid local facts must not conceal the previously detected wrong-project evidence.
+        jdbc.update("UPDATE fr_eng_supply SET promise_date=? WHERE company_id=? AND project_id=? AND id=?",
+                booked, owner.orgId(), project, localSupply);
+        jdbc.update("""
+                INSERT INTO fr_eng_material_movement(id,company_id,project_id,material_id,kind,quantity,author_user_id)
+                VALUES (?,?,?,?,'CONSUME',1,?)
+                """, next(), owner.orgId(), project, wrongReceipt, owner.userId());
+        var mixedBefore = sourceSnapshot();
+        var mixed = previewAs(owner, 1, START.plusDays(2));
+        var mixedRows = mixed.materials().stream().collect(Collectors.toMap(
+                m -> Long.parseLong(m.materialId()), m -> m));
+        for (long id : List.of(wrongSupply, wrongReceipt)) {
+            var row = mixedRows.get(id);
+            assertThat(row.disposition()).as("错项目原据与本项目有效原据同时存在").isEqualTo(SOURCE_REVIEW);
+            assertThat(row.proposedRequiredDate()).isEqualTo(row.previousRequiredDate());
+        }
+        assertThat(mixedRows.get(wrongSupply).originalPromiseDate()).isEqualTo(booked);
+        assertThat(mixedRows.get(ordered).disposition()).isEqualTo(KEEP_ORIGINAL);
+        assertThat(mixed.toString()).doesNotContain(String.valueOf(anotherProject), String.valueOf(otherSource),
+                "别项目供应方禁止回显", "其他公司供应方禁止回显");
+        assertThat(sourceSnapshot()).isEqualTo(mixedBefore);
     }
 
     @Test
