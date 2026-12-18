@@ -171,7 +171,9 @@ public class ContractCommissionService implements TodoProvider {
         String blocked=c.problem();
         if (!c.termsHash().equals(r.termsHash()) || engineering && !Objects.equals(r.projectId(),c.projectId()))
             blocked="原签约或付款计划已变更，待核实";
-        if (!staff.contains(new Staff(r.assigneeUserId(),r.name(),r.family()))) blocked="提成归属岗位或姓名有变，待核实";
+        // A name on a rule or payable is an audit snapshot, not part of the beneficiary's identity.
+        if (staff.stream().noneMatch(member -> member.userId().equals(r.assigneeUserId())
+                && member.family().equals(r.family()))) blocked="提成归属人员或岗位有变，待核实";
         if (bills.stream().anyMatch(b -> !b.valid())) blocked="原应付状态待核实";
         boolean changed=!c.receipts().containsAll(r.checked()) || !returns.equals(r.checkedReturns());
         long eligible=0;
