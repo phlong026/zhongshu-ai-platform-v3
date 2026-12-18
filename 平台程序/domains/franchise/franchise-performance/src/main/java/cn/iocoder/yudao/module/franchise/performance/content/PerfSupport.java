@@ -24,9 +24,13 @@ final class PerfSupport {
         return (max == null ? 0 : max) + 1;
     }
 
+    static boolean canManage(PostSnapshot post) {
+        return List.of(FranchiseRoles.BOSS, FranchiseRoles.OWNER).contains(post.roleCode());
+    }
+
     /** manage 服务层角色校验（D-9/P1-4：boss/owner；越权 000——不依赖控制器菜单码） */
     static void requireManage(PostSnapshot post) {
-        if (!List.of(FranchiseRoles.BOSS, FranchiseRoles.OWNER).contains(post.roleCode())) {
+        if (!canManage(post)) {
             throw exception(PERFORMANCE_FORBIDDEN);
         }
     }

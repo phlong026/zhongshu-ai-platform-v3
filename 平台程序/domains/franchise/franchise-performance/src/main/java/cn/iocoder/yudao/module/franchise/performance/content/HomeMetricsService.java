@@ -101,14 +101,14 @@ public class HomeMetricsService {
 
     // A manual publication link is a receipt, not the external platform's first publication date.
     // For video, require the original task result and its matching result snapshot, without fetching either URL.
-    private static final String OWNER_PUBLICATION_FACTS = """
+    static final String OWNER_PUBLICATION_FACTS = """
         SELECT pub.id::text id,pub.title,pub.platform subtitle,(pub.published_at AT TIME ZONE 'Asia/Shanghai')::date date,
                0::bigint amount,'publication' source_type,pub.work_id::text source_id,NULL::text customer_id,NULL::text project_id,
                CASE WHEN pub.published_url ~ '[^[:space:]]' AND w.kind IN ('digital','ai_video') AND t.kind=w.kind
                          AND t.result_url=(t.result_snapshot->>'videoUrl')
                          AND t.result_url ~* '^https?://([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])*[a-z0-9]([a-z0-9-]*[a-z0-9])?[.]?(:[0-9]{1,5})?([/?#]([a-z0-9._~:/?@!$&''()*+,;=#-]|%[a-f0-9]{2})*)?$'
                          AND (t.kind='digital' OR t.result_url ~* '^https://') THEN true
-                    WHEN w.kind='remix' AND t.kind IN ('copy','asr','link_parse') THEN false END video
+                    WHEN w.kind='remix' AND t.kind IN ('copy','asr','link_parse') THEN false END video, pub.author_user_id member
         FROM fr_content_publication pub
         LEFT JOIN fr_content_draft w ON w.company_id=pub.company_id AND w.author_user_id=pub.author_user_id
           AND w.id=pub.work_id AND NOT w.deleted

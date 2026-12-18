@@ -97,7 +97,8 @@ public class PerfTaskService {
             throw exception(PERF_INPUT_INVALID, "请填写任务标题、责任人、目标与截止日");
         }
         boolean manual = FrPerfTaskDO.TYPE_MANUAL.equals(cmd.type());
-        if (!manual && !PerfMetrics.AUTO_TYPES.contains(cmd.type())) {
+        var source = PerfTaskFacts.definition(cmd.type());
+        if (!manual && source == null && !PerfMetrics.AUTO_TYPES.contains(cmd.type())) {
             throw exception(PERF_INPUT_INVALID, "任务类型不合法（financeReviews 不建——19 §九）");
         }
         if (!dueInPeriod(cmd.due(), cmd.period())) {
@@ -106,12 +107,21 @@ public class PerfTaskService {
         if (StrUtil.isBlank(cmd.assigneeDept()) || !DEPT_ROLES.containsKey(cmd.assigneeDept())) {
             throw exception(PERF_INPUT_INVALID, "分组须为 business/engineering/finance");
         }
+        if (source != null && (!source.department().equals(cmd.assigneeDept())
+                || cmd.targetCents() <= 0 || cmd.targetCents() % 100 != 0 || cmd.suggestion() != null)) {
+            throw exception(PERF_INPUT_INVALID, "请选择对应岗位、填写整数目标；该指标不支持自动下发");
+        }
+        PerfCycleTasks.lockAssignees(jdbcTemplate, post.orgId(), cmd.period(), cmd.assigneeUserId());
+        var afterLock = commands.replayed(post, idempotencyKey, payload);
+        if (afterLock.isPresent()) return detail(post, String.valueOf(afterLock.get().getAggregateId()), null);
+        PerfCycleTasks.requireMutableAssignments(jdbcTemplate, post.orgId(), cmd.period(), cmd.assigneeUserId());
         requireNotArchived(post, cmd.period()); // P1-11：归档期禁止新增任务
         if (manual && cmd.targetCents() != 0) {
             throw exception(PERF_INPUT_INVALID, "手动任务无目标值");
         }
         // P1-5：归属人须本组织在岗（职务真源），姓名快照服务端生成（客户端名不落库）
         var member = requireActiveMember(post, cmd.assigneeUserId());
+        if (source != null) requireBoundMember(post, cmd.assigneeUserId(), source);
         FrPerfTaskDO task = new FrPerfTaskDO().setPeriod(cmd.period())
                 .setTitle(StrUtil.trim(cmd.title())).setAssigneeUserId(cmd.assigneeUserId())
                 .setAssigneeName(member.name())
@@ -128,15 +138,20 @@ public class PerfTaskService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> reassign(PostSnapshot post, long taskId, long toUserId, String toName,
                                         String idempotencyKey) {
-        FrPerfTaskDO task = requireTask(post, taskId);
-        requireNotArchived(post, task.getPeriod());
         PerfSupport.requireManage(post); // P1-4
-        var replayed = commands.replayed(post, idempotencyKey, Map.of("taskId", taskId, "toUserId", toUserId));
-        if (replayed.isPresent()) {
-            return detail(post, String.valueOf(taskId), null);
-        }
+        FrPerfTaskDO before = requireTask(post, taskId);
+        var payload = Map.of("taskId", taskId, "toUserId", toUserId);
+        if (commands.replayed(post, idempotencyKey, payload).isPresent()) return detail(post, String.valueOf(taskId), null);
+        if (toUserId <= 0) throw exception(PERF_INPUT_INVALID, "请选择责任人");
+        PerfCycleTasks.lockAssignees(jdbcTemplate, post.orgId(), before.getPeriod(), before.getAssigneeUserId(), toUserId);
+        if (commands.replayed(post, idempotencyKey, payload).isPresent()) return detail(post, String.valueOf(taskId), null);
+        FrPerfTaskDO task = sameAssignment(post, before);
+        PerfCycleTasks.requireMutableAssignments(jdbcTemplate, post.orgId(), task.getPeriod(), task.getAssigneeUserId(), toUserId);
+        requireNotArchived(post, task.getPeriod());
         // P1-5：改派目标须在岗，姓名服务端快照
         var member = requireActiveMember(post, toUserId);
+        var source = PerfTaskFacts.definition(task.getType());
+        if (source != null) requireBoundMember(post, toUserId, source);
         String history = JsonUtil.append(task.getHistory(), Map.of(
                 "action", "reassign", "fromUserId", task.getAssigneeUserId(), "toUserId", toUserId,
                 "actorUserId", post.userId(), "at", String.valueOf(java.time.OffsetDateTime.now())));
@@ -158,19 +173,20 @@ public class PerfTaskService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> completeManual(PostSnapshot post, long taskId, ManualDoneCommand cmd,
                                               String idempotencyKey) {
-        FrPerfTaskDO task = requireTask(post, taskId);
-        if (!FrPerfTaskDO.TYPE_MANUAL.equals(task.getType())) {
+        FrPerfTaskDO before = requireTask(post, taskId);
+        if (!FrPerfTaskDO.TYPE_MANUAL.equals(before.getType())) {
             throw exception(PERF_TASK_INVALID, "仅手动任务支持补填");
         }
-        requireNotArchived(post, task.getPeriod());
-        if (task.getAssigneeUserId() != post.userId()) {
+        if (before.getAssigneeUserId() != post.userId()) {
             throw exception(PERFORMANCE_FORBIDDEN); // 仅被考核本人
         }
-        var replayed = commands.replayed(post, idempotencyKey,
-                Map.of("taskId", taskId, "note", StrUtil.nullToEmpty(cmd.note())));
-        if (replayed.isPresent()) {
-            return detail(post, String.valueOf(taskId), null);
-        }
+        var payload = Map.of("taskId", taskId, "note", StrUtil.nullToEmpty(cmd.note()));
+        if (commands.replayed(post, idempotencyKey, payload).isPresent()) return detail(post, String.valueOf(taskId), null);
+        PerfCycleTasks.lockAssignees(jdbcTemplate, post.orgId(), before.getPeriod(), post.userId());
+        if (commands.replayed(post, idempotencyKey, payload).isPresent()) return detail(post, String.valueOf(taskId), null);
+        FrPerfTaskDO task = sameAssignment(post, before);
+        PerfCycleTasks.requireMutable(jdbcTemplate, post.orgId(), task.getPeriod(), post.userId());
+        requireNotArchived(post, task.getPeriod());
         if (StrUtil.isBlank(cmd.note()) || cmd.note().length() > 500) {
             throw exception(PERF_INPUT_INVALID, "完成说明必填且不超过 500 字");
         }
@@ -185,14 +201,75 @@ public class PerfTaskService {
         String history = JsonUtil.append(task.getHistory(), Map.of(
                 "action", "manual-complete", "previous", task.getManualDone() == null ? "" : task.getManualDone(),
                 "actorUserId", post.userId(), "at", String.valueOf(java.time.OffsetDateTime.now())));
-        tasks.updateByRevision(taskId, task.getRevision(), u -> {
-        });
+        if (tasks.updateByRevision(taskId, task.getRevision(), u -> {}) != 1) {
+            throw exception(PERF_TASK_INVALID, "任务已被他人更新，请刷新后重试");
+        }
         JsonUtil.updateJsonb(jdbcTemplate, "fr_perf_task", new java.util.HashMap<>(Map.of(
                 "manual_done", cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(manualDone),
                 "history", history)), taskId, post.orgId());
         commands.record(post, AGGREGATE, taskId, task.getRevision() + 1, "perf-task-manual-complete",
                 Map.of("taskId", taskId, "note", StrUtil.nullToEmpty(cmd.note())), idempotencyKey); // P1-2 与重放 payload 一致
         return detail(post, String.valueOf(taskId), null);
+    }
+
+    private FrPerfTaskDO sameAssignment(PostSnapshot post, FrPerfTaskDO before) {
+        var current = requireTask(post, before.getId());
+        if (!java.util.Objects.equals(current.getRevision(), before.getRevision())
+                || !java.util.Objects.equals(current.getAssigneeUserId(), before.getAssigneeUserId())) {
+            throw exception(PERF_TASK_INVALID, "任务已被他人更新，请刷新后重试");
+        }
+        return current;
+    }
+
+    public List<Map<String, String>> sourceCatalog(PostSnapshot post) {
+        PerfSupport.requireManage(post);
+        return PerfTaskFacts.catalog().stream().map(source -> Map.of("id", source.id(), "label", source.label(),
+                "unit", source.unit(), "department", source.department(), "note", source.note())).toList();
+    }
+
+    private void requireBoundMember(PostSnapshot post, long user, PerfTaskFacts.Source source) {
+        if (!activeBoundPosts(post, user, source.department()).stream().findAny().isPresent()) {
+            throw exception(PERF_INPUT_INVALID, "请选择本公司对应部门的在岗员工");
+        }
+    }
+
+    private List<Long> activeBoundPosts(PostSnapshot post, long user, String department) {
+        var roles = DEPT_ROLES.get(department);
+        if (roles == null) return List.of();
+        return jdbcTemplate.query("""
+                SELECT s.team_id,s.role_code FROM pf_staff_post s
+                LEFT JOIN pf_org_unit u ON u.dept_id=s.team_id AND u.org_id=s.org_id AND u.kind='TEAM' AND u.status='ACTIVE'
+                WHERE s.org_id=? AND s.user_id=? AND s.status='ACTIVE' AND s.revoked_at IS NULL
+                  AND (s.team_id IS NULL OR u.dept_id IS NOT NULL)
+                """, (rs, n) -> roles.contains(rs.getString("role_code")) ? rs.getLong("team_id") : -1L,
+                post.orgId(), user).stream().filter(id -> id >= 0).toList();
+    }
+
+    private boolean boundVisible(PostSnapshot post, FrPerfTaskDO task) {
+        return boundVisible(post, task.getType(), task.getAssigneeDept(), task.getAssigneeUserId());
+    }
+
+    private boolean boundVisible(PostSnapshot post, String type, String assigneeDept, long assignee) {
+        var source = PerfTaskFacts.definition(type);
+        if (source == null) return true;
+        if (!source.department().equals(assigneeDept) || assignee <= 0) return false;
+        if (PerfSupport.canManage(post)) return true;
+        if (!DEPT_ROLES.get(source.department()).contains(post.roleCode()) || !systemDirectory.userUsable(post.userId())
+                || !systemDirectory.userUsable(assignee)) return false;
+        Boolean ownPost = jdbcTemplate.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM pf_staff_post WHERE id=? AND org_id=? AND user_id=? AND role_code=?
+                  AND status='ACTIVE' AND revoked_at IS NULL)
+                """, Boolean.class, post.postId(), post.orgId(), post.userId(), post.roleCode());
+        if (!Boolean.TRUE.equals(ownPost)) return false;
+        var teams = activeBoundPosts(post, assignee, source.department());
+        if (post.userId() == assignee) return !teams.isEmpty();
+        return List.of("sales-lead", "project-manager").contains(post.roleCode())
+                && post.teamId() != null && post.managedTeamIds() != null
+                && teams.stream().anyMatch(team -> team > 0 && post.managedTeamIds().contains(team));
+    }
+
+    private static List<String> taskTypes(List<FrPerfTaskDO> tasks) {
+        return tasks.stream().map(FrPerfTaskDO::getType).distinct().toList();
     }
 
     // ===================== 查询（实时派生） =====================
@@ -237,12 +314,7 @@ public class PerfTaskService {
             }
             default -> throw exception(PERF_INPUT_INVALID, "scope 须为 mine/company/department/member");
         }
-        List<PerfMetrics.SourceRow> sourceRows = rows(post, period);
-        List<PerfMetrics.Adjustment> adjustments = adjustments(post, period);
-        if (!adjustments.isEmpty()) {
-            sourceRows = metrics.sources(post, period, adjustments);
-        }
-        List<Map<String, Object>> views = new ArrayList<>();
+        List<FrPerfTaskDO> visible = new ArrayList<>();
         for (FrPerfTaskDO task : tasks.selectByPeriod(post.orgId(), period)) {
             if (targetUser != null && !task.getAssigneeUserId().equals(targetUser)) {
                 continue;
@@ -250,8 +322,10 @@ public class PerfTaskService {
             if (targetDept != null && !targetDept.equals(task.getAssigneeDept())) {
                 continue;
             }
-            views.add(taskView(task, sourceRows));
+            if (boundVisible(post, task)) visible.add(task);
         }
+        var sourceRows = metrics.taskSources(post, period, adjustments(post, period), taskTypes(visible));
+        List<Map<String, Object>> views = new ArrayList<>(visible.stream().map(t -> taskView(t, sourceRows)).toList());
         views.sort((a, b) -> String.valueOf(a.get("due")).compareTo(String.valueOf(b.get("due"))));
         return views;
     }
@@ -259,10 +333,13 @@ public class PerfTaskService {
     /** 任务行视图（auto 进度实时派生+三态；归属待核对恒空——§九） */
     private Map<String, Object> taskView(FrPerfTaskDO task, List<PerfMetrics.SourceRow> sourceRows) {
         boolean manual = FrPerfTaskDO.TYPE_MANUAL.equals(task.getType());
-        long collected = manual ? 0
-                : PerfMetrics.taskValue(sourceRows, task.getType(), task.getAssigneeUserId());
+        var source = PerfTaskFacts.definition(task.getType());
+        var facts = PerfMetrics.taskFacts(sourceRows, task.getType(), task.getAssigneeUserId());
+        Object collected = source == null ? (manual ? 0L : PerfMetrics.taskValue(sourceRows, task.getType(), task.getAssigneeUserId()))
+                : !facts.exact() && facts.confirmedCount() == 0 ? null : facts.confirmedValue();
         boolean completed = manual ? task.getManualDone() != null
-                : task.getTargetCents() != null && task.getTargetCents() > 0 && collected >= task.getTargetCents();
+                : facts.exact() && task.getTargetCents() != null && task.getTargetCents() > 0
+                && facts.confirmedValue().compareTo(java.math.BigInteger.valueOf(task.getTargetCents())) >= 0;
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", String.valueOf(task.getId()));
         view.put("period", task.getPeriod());
@@ -276,7 +353,13 @@ public class PerfTaskService {
         view.put("manualDone", task.getManualDone());
         view.put("suggested", task.getSuggested());
         view.put("collected", collected);
-        view.put("status", completed ? "已完成" : "进行中");
+        view.put("status", !facts.exact() ? "待核实" : completed ? "已完成" : "进行中");
+        if (source != null) {
+            view.put("pendingCount", facts.pendingCount());
+            view.put("sourceLabel", source.label());
+            view.put("sourceNote", source.note());
+            view.put("unit", source.unit());
+        }
         view.put("unresolvedSources", List.of()); // 简化后恒空（§九）
         return view;
     }
@@ -297,11 +380,13 @@ public class PerfTaskService {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("period", period);
         view.put("departments", byDept);
-        List<FrPerfTaskDO> all = tasks.selectByPeriod(post.orgId(), period);
+        List<FrPerfTaskDO> all = tasks.selectByPeriod(post.orgId(), period).stream()
+                .filter(t -> boundVisible(post, t)).toList();
+        var taskRows = metrics.withBoundSources(allRows, post, period, taskTypes(all));
         view.put("taskStats", Map.of(
                 "total", all.size(),
                 "completed", all.stream()
-                        .filter(t -> taskView(t, allRows).get("status").equals("已完成")).count()));
+                        .filter(t -> taskView(t, taskRows).get("status").equals("已完成")).count()));
         return view;
     }
 
@@ -398,10 +483,10 @@ public class PerfTaskService {
                 throw exception(CYCLE_ACTION_INVALID, "原业务来源未变化，无需修订");
             }
         }
-        List<Map<String, Object>> taskViews = new ArrayList<>();
-        for (FrPerfTaskDO task : tasks.selectByPeriod(post.orgId(), period)) {
-            taskViews.add(taskView(task, metrics.sources(post, period, adjustments(post, period))));
-        }
+        var periodTasks = tasks.selectByPeriod(post.orgId(), period);
+        var sourceRows = metrics.withBoundSources(metrics.sources(post, period, adjustments(post, period)),
+                post, period, taskTypes(periodTasks));
+        List<Map<String, Object>> taskViews = periodTasks.stream().map(task -> taskView(task, sourceRows)).toList();
         List<FrPerfTaskArchiveDO> existing = archives.selectByPeriod(post.orgId(), period);
         int nextNo = existing.isEmpty() ? 1 : existing.get(0).getArchiveNo() + 1;
         FrPerfTaskArchiveDO archive = new FrPerfTaskArchiveDO()
@@ -425,8 +510,10 @@ public class PerfTaskService {
 
     /** 归档签名统一基准（P1-11）：业务源行 + 任务定义集——归档/修订/needsRevision 同源可比 */
     private String currentSignature(PostSnapshot post, String period) {
-        List<PerfMetrics.SourceRow> sourceRows = metrics.sources(post, period, adjustments(post, period));
-        List<String> taskParts = tasks.selectByPeriod(post.orgId(), period).stream()
+        var periodTasks = tasks.selectByPeriod(post.orgId(), period);
+        var sourceRows = metrics.withBoundSources(metrics.sources(post, period, adjustments(post, period)),
+                post, period, taskTypes(periodTasks));
+        List<String> taskParts = periodTasks.stream()
                 .sorted(java.util.Comparator.comparing(FrPerfTaskDO::getId))
                 .map(t -> "task:" + t.getId() + ":" + t.getType() + ":" + t.getTargetCents()
                         + ":" + t.getAssigneeUserId()).toList();
@@ -435,6 +522,7 @@ public class PerfTaskService {
     }
 
     public Map<String, Object> archiveView(PostSnapshot post, String period) {
+        boolean canRevise = PerfSupport.canManage(post);
         List<FrPerfTaskArchiveDO> rows0 = archives.selectByPeriod(post.orgId(), period);
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("period", period);
@@ -443,15 +531,32 @@ public class PerfTaskService {
             row.put("id", String.valueOf(a.getId()));
             row.put("archiveNo", a.getArchiveNo());
             row.put("supersedes", a.getSupersedes() == null ? null : String.valueOf(a.getSupersedes()));
-            row.put("tasks", a.getTasks());
-            row.put("sourceSignature", a.getSourceSignature());
+            row.put("tasks", visibleArchivedTasks(post, a.getTasks()));
+            if (canRevise) row.put("sourceSignature", a.getSourceSignature());
             row.put("note", a.getNote());
             row.put("createTime", a.getCreateTime());
             return row;
         }).toList());
-        view.put("needsRevision", !rows0.isEmpty()
+        view.put("needsRevision", canRevise && !rows0.isEmpty()
                 && !currentSignature(post, period).equals(rows0.get(0).getSourceSignature()));
         return view;
+    }
+
+    // A frozen record stays immutable; only its display follows the viewer's active scope.
+    private String visibleArchivedTasks(PostSnapshot post, String stored) {
+        var rows = JsonUtil.parseList(stored);
+        var visible = rows.stream().filter(row -> {
+            String type = String.valueOf(row.get("type"));
+            if (PerfTaskFacts.definition(type) == null) return true; // Pre-binding archives keep their existing contract.
+            try {
+                long user = Long.parseLong(String.valueOf(row.get("assigneeUserId")));
+                return boundVisible(post, type, String.valueOf(row.get("assigneeDept")), user);
+            } catch (NumberFormatException missingFrozenAssignee) {
+                return false;
+            }
+        }).toList();
+        return visible.size() == rows.size() ? stored
+                : cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(visible);
     }
 
     // ===================== 内部 =====================
@@ -575,7 +680,7 @@ public class PerfTaskService {
             return Map.of("id", taskId);
         }
         if (sourceRows == null) {
-            sourceRows = rows(post, taskRow.getPeriod());
+            sourceRows = metrics.taskSources(post, taskRow.getPeriod(), adjustments(post, taskRow.getPeriod()), List.of(taskRow.getType()));
         }
         return taskView(taskRow, sourceRows);
     }

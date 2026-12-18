@@ -47,6 +47,13 @@ public class PerfTaskController {
                 localDate(body.get("due")), map(body.get("suggestion"))), requireIdem(idem)));
     }
 
+    @GetMapping("/tasks/sources")
+    @Operation(summary = "可绑定的绩效业务数据源")
+    @PreAuthorize("@post.has('" + PerformancePermissions.MANAGE + "')")
+    public CommonResult<List<Map<String, String>>> sources() {
+        return success(tasks.sourceCatalog(post()));
+    }
+
     @GetMapping("/tasks")
     @Operation(summary = "任务列表（?period=&scope=mine|company|department|member&dept=&userId=；含实时 auto 进度三态）")
     @PreAuthorize("@post.has('" + PerformancePermissions.QUERY + "')")

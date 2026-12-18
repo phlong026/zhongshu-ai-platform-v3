@@ -39,6 +39,61 @@ class PerfCycleReviewPgIntegrationTest extends FranchisePgIntegrationTest {
     @MockitoBean private PerfMetrics metrics;
 
     @Test
+    void issuedLegacyMetricUsesStoredSourceAdjustmentsInTheModernSnapshot() {
+        var store = fixture.store();
+        var employee = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var peer = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        historic(peer, "同店来源已裁决");
+        var key = "perf-publication:31415";
+        jdbc.update("""
+                UPDATE fr_perf_cycle SET adjustments=CAST(? AS jsonb)
+                WHERE company_id=? AND period=? AND user_id=?
+                """, "[{\"sourceKey\":\"" + key + "\",\"excluded\":true}]", store.orgId(), MONTH, peer.userId());
+        jdbc.update("""
+                INSERT INTO fr_perf_task(id,company_id,period,title,assignee_user_id,assignee_name,
+                    assignee_dept,type,target_cents,due,suggested,revision)
+                VALUES(?,?,?,?,?,?,'business','auto:publications',100,?,false,1)
+                """, IdWorker.getId(), store.orgId(), MONTH, "旧自动指标", employee.userId(), "测试员工",
+                LocalDate.of(2026, 11, 25));
+        var rows = List.of(new PerfMetrics.SourceRow(key,"auto:publications",100L,employee.userId(),
+                LocalDate.of(2026, 11, 4),key));
+        when(metrics.taskSources(any(), any(), any(), any())).thenAnswer(call ->
+                PerfMetrics.applyAdjustments(rows, call.getArgument(2)));
+        currentPost.use(employee);
+        String snapshot = (String) service.submit(employee, MONTH, 0, "以已裁决原单核对", 0L,
+                "legacy-appeal-in-modern-cycle", true).get("submission");
+        assertThat(snapshot).contains("TASKS_V1", "\"actualCents\": \"0\"").doesNotContain(key);
+    }
+
+    @Test
+    void explicitlyIssuedManualTaskReplacesOldGoalAndCannotBeBlindlyReviewed() {
+        var store = fixture.store();
+        var employee = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var boss = fixture.post(store.orgId(), "boss", null);
+        jdbc.update("""
+                INSERT INTO fr_perf_task(id,company_id,period,title,assignee_user_id,assignee_name,
+                    assignee_dept,type,target_cents,due,suggested,revision)
+                VALUES(?,?,?,?,?,?,'business','manual',0,?,false,1)
+                """, IdWorker.getId(), store.orgId(), MONTH, "原手工任务", employee.userId(), "测试员工",
+                LocalDate.of(2026, 11, 25));
+        currentPost.use(employee);
+        assertThatThrownBy(() -> service.submit(employee, MONTH, 0, "旧端", 0L, "old-task-cycle"))
+                .hasMessageContaining("更新小程序");
+        var submitted = service.submit(employee, MONTH, 0, "如实提交", 0L, "new-task-cycle", true);
+        assertThat(String.valueOf(submitted.get("submission"))).contains("TASKS_V1", "原手工任务", "待登记")
+                .doesNotContain("manualProof");
+        currentPost.use(boss);
+        assertThat(service.list(boss, MONTH)).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("canReview", false);
+            assertThat(String.valueOf(row.get("submission"))).doesNotContain("原手工任务");
+        });
+        assertThatThrownBy(() -> service.review(boss, MONTH, employee.userId(), true, "", 1L, "blind-review"))
+                .hasMessageContaining("更新小程序");
+        assertThat(service.review(boss, MONTH, employee.userId(), true, "", 1L, "modern-cycle-review", true))
+                .containsEntry("status", "REVIEWED");
+    }
+
+    @Test
     void employeeReadsOwnCycleAndManagerReadsOnlyThisOrganization() {
         var store = fixture.store();
         var employee = fixture.post(store.orgId(), "engineer", store.engineeringTeam());
