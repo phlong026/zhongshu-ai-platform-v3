@@ -19,10 +19,10 @@ function taskRows(rows, staff) {
     ...task,
     ...progress(task),
     assigneeName: task.assigneeName || names[task.assigneeId] || '历史人员',
-    typeLabel: labels[task.type]?.label || task.type,
-    unit: labels[task.type]?.unit || '',
-    targetText: task.type === 'manual' ? '提交说明（照片选填）' : task.target + (labels[task.type]?.unit || ''),
-    collectedText: task.type === 'manual' ? (task.manualDone ? '已提交凭证' : '待提交凭证') : task.collected + (labels[task.type]?.unit || ''),
+    typeLabel: task.typeLabel || labels[task.type]?.label || task.type,
+    unit: task.unit || labels[task.type]?.unit || '',
+    targetText: task.targetText || (task.type === 'manual' ? '提交说明（照片选填）' : task.target + (labels[task.type]?.unit || '')),
+    collectedText: task.collectedText || (task.type === 'manual' ? (task.manualDone ? '已提交凭证' : '待提交凭证') : task.collected + (labels[task.type]?.unit || '')),
     suggestionText: task.suggestion ? '依据 ' + task.suggestion.period + ' 真实实绩 ' + task.suggestion.value + task.suggestion.unit : '',
     suggestionSources: task.suggestion?.sources || [],
     historyText: (task.history || []).slice(-1).map(row => row.action === 'reassign' ? '改派 ' + (names[row.from] || row.from) + ' → ' + (names[row.to] || row.to) : row.action === 'manual-complete' ? '已提交手动完成凭证' : '已派发给 ' + (names[row.to] || row.to)).join('')
@@ -31,7 +31,7 @@ function taskRows(rows, staff) {
 
 Page({
   data: {
-    ready: false, error: '', view: 'mine', title: '绩效任务', myName: '', memberStaffId:'', period: '', periodEnd: '', tabs: [], rows: [], taskCount: 0, goalRows: [], staff: [], types: P.TYPES,
+    ready: false, error: '', view: 'mine', title: '绩效任务', myName: '', memberStaffId:'', period: '', periodEnd: '', tabs: [], rows: [], taskCount: 0, goalRows: [], staff: [], types: P.TYPES, catalog: [],
     form: {}, assigneeIndex: 0, assigneeNeedsReselect: false, typeIndex: 0, previous: null, reassignTask: null, evidenceTask: null,
     evidence: { note: '', photos: [] }, archive: null,
     canManage: false, submitting: false, taskOptionsOpen: false, taskOptions: [], taskOptionCount: 0, taskOptionsHeight: 0, taskQuery: '',
@@ -55,7 +55,7 @@ Page({
     if (this.commandKeys) delete this.commandKeys.create;
     this.setData({
       form: { title: '', assigneeId: '', due: monthEnd(period), type: 'manual', target: '', note: '' },
-      assigneeIndex: 0, assigneeNeedsReselect: false, typeIndex: 0, previous: null, taskOptionsOpen: false, taskQuery: ''
+      assigneeIndex: 0, assigneeNeedsReselect: false, typeIndex: 0, sourceIndex: 0, previous: null, taskOptionsOpen: false, taskQuery: ''
     });
   },
   commandKey(action, payload) {
@@ -107,10 +107,11 @@ Page({
     try {
       // 团队范围仅管理者可见可查——sales 等岗位点「团队任务」会被后端 1_116_000_000 拒绝，改落本人视角
       const view = requested === 'archive' ? 'archive' : requested === 'team' && canManage ? 'team' : requested === 'member' ? 'member' : 'mine';
-      const [raw, roster] = await Promise.all([
+      const [raw, roster, catalog] = await Promise.all([
         P.loadTasks(period, view, this.requestedMemberStaffId || undefined),
         canManage ? P.loadMembers().then(staff=>({staff,failed:false})).catch(()=>({staff:[],failed:true}))
-          : Promise.resolve({staff:[],failed:false})
+          : Promise.resolve({staff:[],failed:false}),
+        canManage ? Promise.resolve().then(() => P.api.tasks.sources()).then(rows => Array.isArray(rows) ? rows.filter(row => row && row.id && row.department) : []).catch(() => []) : []
       ]);
       if(!alive())return;
       const staff=roster.staff;
@@ -141,7 +142,10 @@ Page({
       this.setData({
         ready: true, error: '', view, title, myName, memberStaffId: this.requestedMemberStaffId || '',
         period, periodEnd: monthEnd(period), tabs: view === 'member' ? [] : tabs, rows, taskCount: rows.length,
-        types: P.TYPES,
+        types: [...P.TYPES, ...catalog],
+        typeIndex: [...P.TYPES, ...catalog].findIndex(row => row.id === this.data.form.type),
+        catalog, sourceIndex: catalog.findIndex(row => row.id === this.data.form.type) + 1, sourceFailed: canManage && !catalog.length,
+        sourceChoices: [{ label: '不绑定新增数据源' }, ...catalog],
         goalRows: ['mine', 'member'].includes(view) ? rows : [],
         canArchive: view === 'team' && raw.length > 0,
         staff, assigneeChoices: [{ name: '请选择责任人' }, ...staff], archive: archive ? this.displayArchive(archive, displayStaff) : null,
@@ -196,22 +200,39 @@ Page({
   closeTaskOptions() { this.setData({ taskOptionsOpen: false }); },
   inputTask(event) {
     if (this.data.submitting) return;
-    this.setData({ 'form.title': event.detail.value, 'form.type': 'manual', 'form.target': '', typeIndex: 0, previous: null, taskOptionsOpen: true, error: '' });
+    // Explicitly selected business sources survive title edits and catalog retries.
+    if (!P.TYPES.some(type => type.id === this.data.form.type)) {
+      this.setData({ 'form.title': event.detail.value, error: '' });
+      return;
+    }
+    this.setData({ 'form.title': event.detail.value, 'form.type': 'manual', 'form.target': '', typeIndex: 0,
+      sourceIndex: 0, previous: null, taskOptionsOpen: true, error: '' });
     this.updateTaskOptions(event.detail.value);
     return this.loadReusableTasks();
+  },
+  retrySources() { return this.refreshOnline(); },
+  selectSource(event) {
+    if (!this.manageTasks() || this.data.submitting) return;
+    const index = Number(event.detail.value);
+    if (!Number.isInteger(index) || index < 0 || index > this.data.catalog.length) return;
+    const source = this.data.catalog[index - 1];
+    const type = source?.id || 'manual';
+    if (type === this.data.form.type) return;
+    this.setData({ sourceIndex: index, 'form.type': type, 'form.target': '', typeIndex: this.data.types.findIndex(row => row.id === type), error: '' });
+    this.updatePrevious();
   },
   selectTaskOption(event) {
     if (!this.manageTasks() || this.data.submitting) return;
     const id = event.currentTarget.dataset.id;
     if (id === 'manual') {
-      this.setData({ 'form.type': 'manual', 'form.target': '', typeIndex: 0, previous: null, taskOptionsOpen: false, error: '' });
+      this.setData({ 'form.type': 'manual', 'form.target': '', typeIndex: 0, sourceIndex: 0, previous: null, taskOptionsOpen: false, error: '' });
       return;
     }
     const option = this.data.taskOptions.find(row => row.id === id);
     if (!option) return;
     if (option.kind === 'reuse') return this.useReusableTask({ currentTarget: { dataset: { id: option.taskId } } });
     const index = this.data.types.findIndex(type => type.id === option.type);
-    this.setData({ typeIndex: index, 'form.type': option.type, 'form.title': option.label, 'form.target': '', taskOptionsOpen: false, error: '' });
+    this.setData({ typeIndex: index, sourceIndex: this.data.catalog.findIndex(row => row.id === option.type) + 1, 'form.type': option.type, 'form.title': option.label, 'form.target': '', taskOptionsOpen: false, error: '' });
     this.updatePrevious();
   },
   async loadReusableTasks() {
@@ -225,7 +246,7 @@ Page({
     try {
       const rows=await P.loadTasks(period,'team');
       if(!alive()||generation!==this.reuseGeneration)return;
-      this.setData({reusableTasks:rows.filter(row=>row.type==='manual'),reuseLoaded:true});
+      this.setData({reusableTasks:rows.filter(row=>row.type==='manual'||row.sourceLabel||this.data.catalog.some(source=>source.id===row.type)),reuseLoaded:true});
       this.updateTaskOptions();
     } catch(error) {if(alive()&&generation===this.reuseGeneration)this.setData({reuseError:P.errorText(error)});}
     finally {if(alive()&&generation===this.reuseGeneration)this.setData({reuseBusy:false});}
@@ -236,8 +257,8 @@ Page({
     if(!task)return;
     const index=this.data.staff.findIndex(person=>String(person.id)===String(task.assigneeId));
     const last=Number(monthEnd(this.data.period).slice(-2)),day=Math.min(Number(String(task.due||'').slice(-2))||last,last);
-    this.setData({typeIndex:0,assigneeIndex:Math.max(0,index),assigneeNeedsReselect:index<0,previous:null,
-      form:{title:task.title,assigneeId:index>=0?this.data.staff[index].id:'',type:'manual',target:'',note:'',due:this.data.period+'-'+String(day).padStart(2,'0')},
+    this.setData({typeIndex:this.data.types.findIndex(row=>row.id===task.type),sourceIndex:this.data.catalog.findIndex(row=>row.id===task.type)+1,assigneeIndex:Math.max(0,index),assigneeNeedsReselect:index<0,previous:null,
+      form:{title:task.title,assigneeId:index>=0?this.data.staff[index].id:'',type:task.type,target:task.type==='manual'?'':String(task.target),note:'',due:this.data.period+'-'+String(day).padStart(2,'0')},
       error:index<0?'请选择本月责任人':'',taskOptionsOpen:false});
     wx.showToast({title:'已填入，请确认后派发',icon:'none'});
   },
@@ -269,6 +290,12 @@ Page({
         const person = this.data.staff.find(x => String(x.id) === String(form.assigneeId));
         if (!person) throw { message: '请选择有效责任人' };
         if (form.type !== 'manual' && P.toTargetCents(form.type, form.target) === null) throw { message: '请输入大于0的目标值' };
+        if (!P.TYPES.some(type => type.id === form.type)) {
+          const source = this.data.catalog.find(row => row.id === form.type);
+          if (!source) throw { message: '数据源未加载，请重试后派发' };
+          if (source.department !== person.dept) throw { message: '此数据源不适用于所选责任人的岗位' };
+          if (!Number.isSafeInteger(Number(form.target)) || Number(form.target) <= 0) throw { message: '目标须为正整数' };
+        }
         const payload = { ...form, assigneeName: person.name, assigneeDept: person.dept || 'business' };
         await P.perform('create', { ...payload, idem: this.commandKey('create', payload) });
         if (!alive()) return;

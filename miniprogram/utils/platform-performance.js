@@ -123,7 +123,9 @@ function taskView(row) {
   const manual = row.type === 'manual';
   const completed = row.status === '已完成';
   const target = displayValue(row.type, row.targetCents);
-  const collected = displayValue(row.type, row.collected);
+  const pendingCount = Number.isSafeInteger(row.pendingCount) && row.pendingCount > 0 ? row.pendingCount : 0;
+  const collected = pendingCount && row.collected == null ? null : displayValue(row.type, row.collected);
+  const unit = row.unit || meta.unit;
   const raw = manual ? (completed ? 100 : 0)
     : target > 0 ? collected / target * 100 : 0;
   const percent = Math.round(raw * 10) / 10;
@@ -141,14 +143,14 @@ function taskView(row) {
     assigneeId: String(row.assigneeUserId == null ? '' : row.assigneeUserId),
     assigneeUserId: String(row.assigneeUserId == null ? '' : row.assigneeUserId),
     target, collected,
-    status: completed ? '已完成' : '进行中',
+    status: pendingCount ? '待核实' : completed ? '已完成' : '进行中', pendingCount,
     manualDone,
     suggestion: suggestionRow ? suggestionRow.suggestion : null,
     history: historyRows.map(h => ({ ...h, from: h.fromUserId, to: h.toUserId })),
     percent, progressRight: Math.min(180, degrees), progressLeft: Math.max(0, degrees - 180),
-    typeLabel: meta.label, unit: meta.unit,
-    targetText: manual ? '提交说明（照片选填）' : String(target) + meta.unit,
-    collectedText: manual ? (completed ? '已提交凭证' : '待提交凭证') : String(collected) + meta.unit,
+    typeLabel: row.sourceLabel || meta.label, unit,
+    targetText: manual ? '提交说明（照片选填）' : String(target) + unit,
+    collectedText: manual ? (completed ? '已提交凭证' : '待提交凭证') : pendingCount ? (collected == null ? '' : '已核实 ' + collected + unit + ' · ') + '待核实 ' + pendingCount + unit : String(collected) + unit,
     suggestionText: suggestionRow ? '依据 ' + suggestionRow.suggestion.period + ' 真实实绩 '
       + displayValue(row.type, suggestionRow.suggestion.value) + (suggestionRow.suggestion.unit || '') : '',
     suggestionSources: [],
