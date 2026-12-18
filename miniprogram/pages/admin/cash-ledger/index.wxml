@@ -103,7 +103,7 @@
         <view class="owner-heading"><text>{{groupKey==='ALL'?'全部收支':groupKey==='UNDATED'?'实际日期待补':selectedGroup.label}}</text><text wx:if="{{rowsReady}}" class="owner-muted">{{total}} 笔</text></view>
         <view wx:if="{{groupKey!=='ALL'||canOpenLedger}}" class="cash-actions">
           <button wx:if="{{groupKey!=='ALL'}}" class="owner-link" data-key="ALL" bindtap="group">全部收支 ›</button>
-          <button wx:if="{{canOpenLedger}}" class="owner-link" bindtap="openLedger">流水与对账 ›</button>
+          <button wx:if="{{canOpenLedger}}" class="owner-link" bindtap="openLedger">{{ownerRangeMode?'月度流水与对账':'流水与对账'}} ›</button>
         </view>
         <view wx:if="{{selectedGroup||groupKey==='UNDATED'&&overview.undated}}" class="cash-group">
           <template is="amounts" data="{{metrics:selectedGroup?selectedGroup.metrics:overview.undated.metrics}}"/>

@@ -1,25 +1,28 @@
 const Home=require('../../utils/home-metrics');
 const Business=require('../../utils/business-home-period');
+const financeService=()=>require('../../utils/finance-home-period');
 const http=require('../../api/http');
 const auth=require('../../api/auth');
 const shanghaiTime=()=>new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
 const validMonth=value=>/^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+const partition=(metrics,period)=>Object.fromEntries(Object.entries(metrics).filter(([key])=>financeService().periodic(key)===period));
 function context(component){
  const post=http.token()?auth.currentApiPost():null,role=component.properties.role,month=component.data.month;
+ const finance=role==='finance'&&component.properties.financeSelection?.range?component.properties.financeSelection:null;
  const business=role==='business'&&!!component.properties.businessPeriod,range=component.data.businessRange;
  const identity=JSON.stringify([http.sessionGeneration(),http.currentUserId?.()||'',http.tenantId?.()||'',post?.userId||'',post?.tenantId||'',post?.orgId||'',post?.postId||'',post?.roleCode||'',post?.orgType||'',role,
-  ...(business?[http.currentPostId?.(),post?.teamId,post?.lead,post?.permissions]:[])]);
- return {post,role,month,key:JSON.stringify([identity,business?range:month]),business,range,identity};
+  ...((business||finance)?[http.currentPostId?.(),post?.teamId,post?.lead,post?.permissions]:[])]);
+ return {post,role,month,key:JSON.stringify([identity,finance|| (business?range:month)]),business,range,identity,finance};
 }
 Component({
- properties:{dashboard:Boolean,businessPeriod:Boolean,suspended:{type:Boolean,value:false,observer(value){
+ properties:{dashboard:Boolean,businessPeriod:Boolean,financeSelection:{type:Object,value:null,observer(){if(this.__attached&&!this.__hidden)this.load();}},suspended:{type:Boolean,value:false,observer(value){
   if(value){this.__flight=null;return;}
   const period=this.properties.period;
   if(validMonth(period)&&period!==this.data.month)this.setData({month:period});
   this.load();
  }},role:{type:String,value:'business',observer(){if(this.__attached&&!this.__hidden)this.load();}},period:{type:String,value:'',observer(value){if(validMonth(value)&&value!==this.data.month){this.setData({month:value});if(this.__attached&&!this.__hidden)this.load();}}}},
  data:{month:'',monthLabel:'',board:null,loading:false,error:'',lastSuccess:'',tab:'operating',detailsExpanded:false,
-  businessRange:'month',businessRanges:Business.ranges,businessWindow:null},
+  businessRange:'month',businessRanges:Business.ranges,businessWindow:null,financeWindow:null},
  lifetimes:{attached(){this.__attached=true;this.__hidden=false;this.setData({month:validMonth(this.properties.period)?this.properties.period:Home.currentPeriod()});return this.load();},detached(){this.__attached=false;this.__flight=null;}},
  pageLifetimes:{show(){this.__hidden=false;if(this.__attached)return this.load();},hide(){this.__hidden=true;this.__flight=null;}},
  methods:{
@@ -34,6 +37,7 @@ Component({
    const ctx=context(this);
    const {post,role,month,key,business}=ctx;
    if(this.__flight?.key===key)return this.__flight.promise;
+   if(ctx.finance)return this.loadFinance(ctx);
    if(business)return this.loadBusiness(ctx,rangeOnly);
    const patch={loading:!!post,error:post?'':'登录后查看业务数据',monthLabel:role==='finance'?month.replace('-','年')+'月':month};
    // A visible board belongs to one identity, role and month. Refresh it in place.
@@ -121,6 +125,51 @@ Component({
    })();
    return flight.promise;
   },
+  loadFinance({post,key,identity,finance}){
+   const Finance=financeService();
+   if(this.__financeIdentity!==identity){this.__financeIdentity=identity;this.__financeCurrent=null;}
+   const includeCurrent=!this.__financeCurrent||this.__financeCurrent.asOf!==finance.asOf||this.__scope===key;
+   const allowed=Finance.canRead(post);
+   this.__scope=key;
+   const current=()=>this.__financeCurrent?.asOf===finance.asOf?this.__financeCurrent.metrics:{};
+   this.publish({board:Home.view('finance',{metrics:allowed?current():{}}),financeWindow:null,
+    loading:allowed,error:allowed?'':'当前岗位无法查看财务数据',lastSuccess:''});
+   if(!allowed){this.__financeCurrent=null;this.__flight=null;return;}
+   const flight=this.__flight={key};
+   const alive=()=>{
+    if(!this.__attached||this.__hidden||this.properties.suspended||this.__flight!==flight)return false;
+    if(context(this).key===key)return true;
+    this.__financeCurrent=null;
+    this.publish({board:Home.view('finance'),financeWindow:null,loading:false,error:'工作身份已变化，请重新加载'});
+    return false;
+   };
+   return flight.promise=(async()=>{
+    try{
+     const result=await Finance.home(finance,includeCurrent);
+     if(!alive())return;
+     const window=Finance.windowOf(result,finance);
+     if(!Home.groups.finance.primary.concat(['clientRefund','expenseRefund']).every(k=>Home.metric(k,result.metrics?.[k],'finance').known)
+      ||includeCurrent&&!result.metrics?.payable)throw Error('财务概览响应不完整');
+     if(includeCurrent)this.__financeCurrent={asOf:finance.asOf,metrics:partition(result.metrics,false),old:result.oldReceivableView};
+     this.publish({board:Home.view('finance',{...result,metrics:{...current(),...partition(result.metrics,true)},oldReceivableView:this.__financeCurrent?.old}),financeWindow:window,
+      loading:false,error:'',lastSuccess:shanghaiTime()});
+    }catch(error){
+     if(!alive())return;
+     if(Business.unavailable(error)&&!Business.denied(error)&&!this.__financeCurrent)try{
+      const legacy=await Home.load('finance',finance.asOf.slice(0,7));
+      if(!alive())return;
+      if(legacy?.role==='finance'&&legacy.period===finance.asOf.slice(0,7)&&legacy.metrics)
+       this.__financeCurrent={asOf:finance.asOf,metrics:partition(legacy.metrics,false),old:legacy.oldReceivableView};
+     }catch(fallback){if(Business.denied(fallback))error=fallback;}
+     if(!alive())return;
+     if(Business.denied(error))this.__financeCurrent=null;
+     this.publish({board:Home.view('finance',{metrics:current(),oldReceivableView:this.__financeCurrent?.old}),
+      loading:false,error:error?.silent?'':Business.denied(error)?'当前岗位无法查看财务数据':
+       Business.unavailable(error)?'当前服务暂不支持日周月年统计':'财务概览暂时无法加载',financeWindow:null});
+    }finally{if(this.__flight===flight)this.__flight=null;}
+   })();
+  },
+  changeFinanceRange(e){this.triggerEvent('rangechange',{value:e.currentTarget.dataset.range});},
   changeBusinessRange(e){
    const value=e.currentTarget.dataset.range;
    if(!Business.validRange(value)||value===this.data.businessRange)return;
@@ -129,8 +178,16 @@ Component({
   metric(e){
    const metricKey=e.currentTarget.dataset.key;
    if(!this.data.board?.metrics[metricKey]?.known)return;
-   const {business,key,post}=context(this);
+   const {business,key,post,finance}=context(this);
    let url=Home.detailUrl(this.properties.role,metricKey,this.data.month);
+   if(finance){
+    const Finance=financeService();
+    if(this.__scope!==key||!Finance.canRead(post))return;
+    if(Finance.periodic(metricKey)){
+     if(!this.data.financeWindow)return;
+     url+=Finance.query(this.data.financeWindow);
+    }else url=Home.detailUrl('finance',metricKey,finance.asOf.slice(0,7));
+   }
    if(business){
     if(this.__scope!==key||!Business.canRead(post))return;
     const isCurrent=Business.currentKeys.includes(metricKey);

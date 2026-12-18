@@ -429,7 +429,7 @@ async function financeOverview(overrides={},oldReceivableView=false) {
  const file=require('path').resolve('miniprogram/components/home-overview/index.wxml');
  const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);
  function screen(){
-  const nodes=require('./role-page-runtime.cjs').render(file,{...page.data,role:'finance'});
+  const nodes=require('./role-page-runtime.cjs').render(file,{...page.data,role:'finance',financeSelection:null});
   const controls=flat(nodes).filter(n=>n.attrs?.['data-key']);
   const balances=flat(nodes).find(n=>n.attrs?.class?.includes('balance-grid'));
   return {text:viewText(nodes).replace(/\s/g,''),keys:controls.map(n=>n.attrs['data-key']),
@@ -518,7 +518,7 @@ test('门店财务未返回的指标不按零隐藏，不可点击未知值',asy
 test('门店财务保持归集入口及四类操作，图标可区分且不改变总部',()=>{
  const {shortcuts}=require('../miniprogram/utils/platform-finance');
  const links=shortcuts(false);
- assert.deepEqual(links.map(i=>i.label),['收款登记','付款登记','报销办理','薪酬核算']);
+ assert.deepEqual(links.map(i=>i.label),['收款登记','付款登记','资金归集','提成核算']);
  assert.equal(new Set(links.map(i=>i.icon)).size,4);
  assert.ok(links.every(i=>fs.existsSync('miniprogram'+i.icon)));
  assert.deepEqual(shortcuts(true).map(i=>i.label),['确认到账','登记退款','收支流水']);
@@ -568,7 +568,7 @@ test('门店财务加载和切月不闪现全部未结明细，展开后零笔�
  const {page,pending}=overviewFixture();
  page.properties.role='finance';
  const screen=()=>viewText(require('./role-page-runtime.cjs').render(
-  require('path').resolve('miniprogram/components/home-overview/index.wxml'),{...page.data,role:'finance'}));
+  require('path').resolve('miniprogram/components/home-overview/index.wxml'),{...page.data,role:'finance',financeSelection:null}));
  const first=page.load();
  page.toggleDetails();
  assert.equal(page.data.detailsExpanded,false);
@@ -894,10 +894,10 @@ test('04 门店：招呼与刷新状态同一行，长姓名原值和重试保�
   if(state==='ready')assert.equal(status,undefined);
   if(state==='loading')assert.match(viewText([status]),/更新中/);
   if(state==='error')assert.equal(status.attrs.bindtap,'retryPlatformFinance');
-  assert.equal(nodes.find(n=>n.tag==='home-overview'&&n.attrs.role==='finance').attrs['bind:monthchange'],'financeMonth');
+  assert.equal(nodes.find(n=>n.tag==='home-overview'&&n.attrs.role==='finance').attrs['bind:rangechange'],'financeRange');
   assert.equal(nodes.find(n=>n.attrs?.id==='today-todos').attrs['bind:activate'],'openFinanceTask');
   const shortcuts=nodes.filter(n=>cls(n,'fin-shortcut'));
-  assert.deepEqual(shortcuts.map(n=>viewText([n]).trim()),['收款登记','付款登记','报销办理','薪酬核算']);
+  assert.deepEqual(shortcuts.map(n=>viewText([n]).trim().replace(/待补归属 \d+笔$/,'')),['收款登记','付款登记','资金归集','提成核算']);
   assert.deepEqual(shortcuts.map(n=>[n.attrs['data-url'],n.attrs['data-type']]),PF.shortcuts(false).map(s=>[s.url,s.type]));
   assert.ok(shortcuts.every(n=>n.attrs.bindtap==='openFinanceShortcut'));
   assert.ok(nodes.some(n=>n.attrs?.bindtap==='resumeRefundCorrection'));
@@ -914,3 +914,4 @@ test('04 门店：招呼与刷新状态同一行，长姓名原值和重试保�
 
 // Business interval is opt-in; keep all role homepage and original-record checks in the same CI entry.
 require('./verify-sales-home-period.cjs');
+require('./verify-finance-home-period.cjs');

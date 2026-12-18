@@ -29,7 +29,9 @@ Page({
   onLoad(options = {}) {
     this.openEntries = options.view === 'entries';
     const latestPeriod = currentPeriod();
-    this.ownerRangeRequested=options.range!==undefined||options.asOf!==undefined;
+    this.financeRange=options.rangeView==='finance';
+    this.ownerRangeRequested=this.financeRange||options.range!==undefined||options.asOf!==undefined;
+    this.financePeriod=this.financeRange?require('../../../utils/finance-home-period'):null;
     const OwnerPeriod=this.ownerPeriod=this.ownerRangeRequested?require('../../../utils/owner-home-period'):null;
     this.ownerWindow=this.ownerRangeRequested&&OwnerPeriod.validRange(options.range)&&OwnerPeriod.validAnchor(options.asOf)
       &&options.asOf.slice(0,7)===options.period?{range:options.range,asOf:options.asOf}:null;
@@ -40,8 +42,8 @@ Page({
     this.visible = true;
     const scope = access();
     if (!scope) return this.clear('请使用本公司老板或财务岗位查看资金');
-    if(this.ownerRangeRequested&&(!this.ownerWindow||!this.ownerPeriod.canRead(auth.currentApiPost())))
-      return this.clear('当前身份或所选期间无效，请从老板工作台重新进入');
+    if(this.ownerRangeRequested&&(!this.ownerWindow||!(this.financePeriod||this.ownerPeriod).canRead(auth.currentApiPost())))
+      return this.clear('当前身份或所选期间无效，请从原工作台重新进入');
     if (scope !== this.scope) { this.clear(); this.scope = scope; }
     this.setData({ canOpenLedger: financeRole(), ...(this.openEntries ? {view:'entries'} : {}) });
     this.openEntries = false;
@@ -64,7 +66,7 @@ Page({
   },
   active() {
     if (!this.visible) return false;
-    if(this.scope&&this.scope===access()&&(!this.ownerRangeRequested||this.ownerWindow&&this.ownerPeriod.canRead(auth.currentApiPost())))return true;
+    if(this.scope&&this.scope===access()&&(!this.ownerRangeRequested||this.ownerWindow&&(this.financePeriod||this.ownerPeriod).canRead(auth.currentApiPost())))return true;
     this.clear('工作身份已变化，请重新进入');
     return false;
   },
@@ -72,13 +74,18 @@ Page({
     return this[field] === request && this.active();
   },
   readWindow(data) {
-    return this.ownerWindow?this.ownerPeriod.financeWindow(data,this.ownerWindow):null;
+    return this.ownerWindow?(this.financeRange?this.financePeriod.windowOf(data,this.ownerWindow):
+      this.ownerPeriod.financeWindow(data,this.ownerWindow)):null;
   },
   periodParams() {
-    return this.ownerWindow?this.ownerPeriod.financeParams(this.ownerWindow):{period:this.data.period};
+    return this.ownerWindow?(this.financeRange?this.financePeriod.params(this.ownerWindow):
+      this.ownerPeriod.financeParams(this.ownerWindow)):{period:this.data.period};
   },
   periodRow(row,window,undated) {
     return !window||(undated?row?.date==null:this.ownerPeriod.inside(row?.date,window));
+  },
+  periodEntry(row,period,role,window) {
+    return model.entry(row,period,role,!!window,this.financeRange?window:null);
   },
   async reload(retry = true) {
     if (!this.scope && this.visible) return this.onShow();
@@ -121,7 +128,7 @@ Page({
       if(window&&(response.groupKey!=='unassigned'||response.pageNo!==1||response.pageSize!==1||!this.periodRow(row,window,false)))
         throw Error('待补归属不在所选期间');
       if (!row || row.groupKey !== 'unassigned') return;
-      const entry=model.entry(row,period,auth.currentApiPost().roleCode,!!window);
+      const entry=this.periodEntry(row,period,auth.currentApiPost().roleCode,window);
       if(!entry.id||!window&&entry.date.slice(0,7)!==period)return;
       const isPayment = ['PAYMENT', 'EXPENSE_REFUND'].includes(entry.type);
       this.setData({pendingEntry:{...entry,postedTo:'已计入'+(window?'所选期间':'本月')+(isPayment?'净付款':'净收款')}});
@@ -157,7 +164,7 @@ Page({
       if (!data.list.length && append && (pageNo - 1) * pageSize < total) throw Error('明细已变化，请下拉重新加载');
       const role = auth.currentApiPost().roleCode;
       const fresh = data.list.map(row => {
-        const entry = model.entry(row, period, role, !!window);
+        const entry = this.periodEntry(row,period,role,window);
         if (!entry.id) throw Error('收支明细原单编号无效，请重新加载');
         return entry;
       });
@@ -176,7 +183,7 @@ Page({
       if (!this.current('entriesRequest', request)) return;
       if (denied(error)) return this.clear('当前岗位无法查看明细');
       this.failedAppend = append;
-      this.setData({ rowsLoading: false, rowError: errorText(error, '同月明细加载失败') });
+      this.setData({ rowsLoading: false, rowError: errorText(error, this.ownerRangeRequested?'所选期间明细加载失败':'同月明细加载失败') });
     }
   },
   month(event) {
@@ -249,7 +256,7 @@ Page({
       const window=this.readWindow(result);
       if(!this.periodRow(result?.row,window,this.data.groupKey==='UNDATED'))throw Error('财务原单不在所选期间');
       const revisions = model.revisions(result, row);
-      const current = model.entry(result.row, this.data.period, auth.currentApiPost().roleCode, !!window);
+      const current = this.periodEntry(result.row,this.data.period,auth.currentApiPost().roleCode,window);
       const index = this.data.rows.findIndex(item => item.key === row.key);
       if (index < 0) return this.setData({ revisionLoading: false });
       // The original record is a separate read; it cannot update a row in an older monthly snapshot.

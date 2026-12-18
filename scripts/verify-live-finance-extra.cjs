@@ -25,7 +25,7 @@ function setPath(target, key, value) {
 function loadFinanceDesk({ profile = { nickname: '王财务' }, orgName = '武汉旗舰店', cashEntries = () => ({ total: 0 }) } = {}) {
   const source = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/admin/finance-desk/index.js'), 'utf8');
   const PF = loadPlatformFinance();
-  const calls = [];
+  const calls = [], opened=[];
   let page;
   const financeApi = {
     receipts: () => Promise.resolve([]),
@@ -55,7 +55,10 @@ function loadFinanceDesk({ profile = { nickname: '王财务' }, orgName = '武�
       if (request === '../../../utils/api-scope') return () => 'finance-test-scope';
       if (request === '../../../utils/platform-finance') return PF;
       if (request === '../../../utils/access') return { context: () => ({}) };
-      if (request === '../../../utils/page-navigation') return {};
+      if (request === '../../../utils/page-navigation') return {open:url=>opened.push(url)};
+      if(request==='../../../utils/account')return {localDate:()=> '2026-01-02'};
+      if(request==='../../../utils/finance-home-period')return require('../miniprogram/utils/finance-home-period');
+      if(request==='../../../utils/business-home-period')return require('../miniprogram/utils/business-home-period');
       if (request === '../../../utils/view-container') return { routeValue: value => value || '' };
       if (request.includes('platform-todos-page')) return { ...require('../miniprogram/utils/platform-todos-page'), refresh() {} };
       if (request.includes('franchise/performance')) return { operating: {} };
@@ -71,7 +74,7 @@ function loadFinanceDesk({ profile = { nickname: '王财务' }, orgName = '武�
   page.setData = patch => {
     for (const [key, value] of Object.entries(patch)) setPath(page.data, key, value);
   };
-  return { page, calls, financeApi };
+  return { page, calls, financeApi, opened };
 }
 
 async function flush() {
@@ -128,19 +131,29 @@ test('empty API desk keeps real registration shortcuts and loads the profile nic
   assert.deepEqual(calls, ['/franchise/finance/workbench/cash-entries', '/platform/profile/mine']);
 });
 
-test('门店财务首页切月后只显示所选月的待补归属笔数', async () => {
+test('门店财务范围、待补归属、实际快捷跳转同周，返回首页刷新且不接迟到月份', async () => {
   const requests = [];
-  const { page } = loadFinanceDesk({ cashEntries: params => new Promise(resolve => requests.push({ params, resolve })) });
-  page.data.selectedMonth = '2026-11';
+  const { page,opened } = loadFinanceDesk({ cashEntries: params => new Promise(resolve => requests.push({params,resolve})) });
+  const h={role:'finance',period:'2026-01',asOf:'2026-01-02',endDateExclusive:'2026-01-03',groupKey:'unassigned',pageNo:1,pageSize:1};
+  const switchTo=range=>page.financeRange({detail:{value:range}});
   await page.loadPlatformFinance();
-  await page.financeMonth({ detail: { value: '2026-12' } });
-  assert.deepEqual({ ...requests[0].params }, { period:'2026-11', groupKey:'unassigned', pageNo:1, pageSize:1 });
-  assert.equal(requests[1].params.period, '2026-12');
-  requests[1].resolve({ total: 2 });
-  await flush();
-  requests[0].resolve({ total: 19 });
-  await flush();
-  assert.equal(page.data.deskHome.cashPendingCount, 2);
+  const week=switchTo('week');
+  const query=range=>({range,period:h.period,asOf:h.asOf,rangeView:'finance',groupKey:'unassigned',pageNo:1,pageSize:1});
+  assert.deepEqual({...requests[0].params},query('month'));
+  assert.deepEqual({...requests[1].params},query('week'));
+  requests[1].resolve({...h,range:'week',startDate:'2025-12-29',total:2});await week;
+  requests[0].resolve({...h,range:'month',startDate:'2026-01-01',total:19});await flush();
+  assert.equal(page.data.cashPendingCount,2);
+  page.openFinanceShortcut({currentTarget:{dataset:{type:'cash'}}});
+  assert.deepEqual(opened,['/pages/admin/cash-ledger/index?rangeView=finance&period=2026-01&range=week&asOf=2026-01-02']);
+  page.data.view='projects';
+  page.loadFinanceProjects=()=>{};
+  page.renderPlatformShell();
+  page.data.view='desk';
+  page.renderPlatformShell();
+  assert.deepEqual({...requests[2].params},query('week'));
+  requests[2].resolve({...h,range:'week',startDate:'2025-12-29',total:3});await flush();
+  assert.equal(page.data.cashPendingCount,3);
 });
 
 test('profile failure keeps a finance greeting without using the company as a person', async () => {

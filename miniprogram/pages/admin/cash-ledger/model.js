@@ -70,13 +70,15 @@ function overview(data, period) {
   };
 }
 
-function entry(row, period, roleCode, ranged=false) {
+function entry(row, period, roleCode, ranged=false, financeWindow=null) {
   const recordId = id(row.id), projectId = id(row.projectId), contractId = id(row.contractId), stageId = id(row.stageId);
   const payableId = id(row.payableId), bookId = id(row.bookId), sourceId = id(row.sourceId);
   const [title, metric, type] = types[row.type] || ['账目记录'];
   const role = ['boss', 'owner'].includes(roleCode) ? 'owner' : 'finance';
   const date = day(row.date);
-  const originalUrl = !ranged && recordId && type && date ? sourceUrl({source_type: type, source_id: recordId}, role, metric, period, roleCode) : '';
+  const originalUrl = recordId && type && date ? (financeWindow
+    ?require('../../../utils/finance-home-period').original(metric,type,recordId,financeWindow)
+    :!ranged?sourceUrl({source_type: type, source_id: recordId}, role, metric, period, roleCode):'') : '';
   const receiptId = id(row.receiptId), paymentId = id(row.paymentId);
   const engineeringCollectionId = id(row.engineeringCollectionId) || (row.sourceType === 'engineering_collection' ? sourceId : '');
   const refundOrigin = ['REFUND', 'EXPENSE_REFUND'].includes(row.type) ? receiptId || paymentId : '';
