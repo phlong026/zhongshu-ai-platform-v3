@@ -42,7 +42,7 @@ public class PerfCycleController {
                                                     @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         return success(cycles.submit(post(), str(body.get("period")),
                 longOrNull(body.get("userId")) == null ? 0 : longOrNull(body.get("userId")),
-                str(body.get("note")), expectedRevision(body), requireIdem(idem)));
+                str(body.get("note")), expectedRevision(body), requireIdem(idem), "TASKS_V1".equals(body.get("snapshotCapability"))));
     }
 
     @PostMapping("/cycles/review")
@@ -52,7 +52,7 @@ public class PerfCycleController {
                                                     @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         return success(cycles.review(post(), str(body.get("period")),
                 longOrNull(body.get("userId")) == null ? 0 : longOrNull(body.get("userId")),
-                Boolean.TRUE.equals(body.get("approve")), str(body.get("note")), expectedRevision(body), requireIdem(idem)));
+                Boolean.TRUE.equals(body.get("approve")), str(body.get("note")), expectedRevision(body), requireIdem(idem), "TASKS_V1".equals(body.get("snapshotCapability"))));
     }
 
     @PostMapping("/cycles/appeal-resolve")
@@ -70,8 +70,8 @@ public class PerfCycleController {
     @GetMapping("/cycles")
     @Operation(summary = "周期列表（?period=）")
     @PreAuthorize("@post.has('" + PerformancePermissions.QUERY + "')")
-    public CommonResult<List<Map<String, Object>>> list(@RequestParam String period) {
-        return success(cycles.list(post(), period));
+    public CommonResult<List<Map<String, Object>>> list(@RequestParam String period, @RequestParam(required = false) String snapshotCapability) {
+        return success(cycles.list(post(), period, "TASKS_V1".equals(snapshotCapability)));
     }
 
     private static Long expectedRevision(Map<String, Object> body) {

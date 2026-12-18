@@ -45,7 +45,54 @@ public class PerfMetrics {
      * businessId=业务事实 id（如 fin-receipt:123 的 123）：adjustments 按 businessId 命中可一次
      * 裁决覆盖同一事实的全部关联派生行（回款金额+登记笔数——P1-8 契约）。
      */
-    public record SourceRow(String key, String type, long value, Long userId, LocalDate date, String businessId) {
+    public record SourceRow(String key, String type, long value, Long userId, LocalDate date, String businessId, boolean pending) {
+        public SourceRow(String key, String type, long value, Long userId, LocalDate date, String businessId) {
+            this(key, type, value, userId, date, businessId, false);
+        }
+    }
+
+    static record TaskFacts(java.math.BigInteger confirmedValue, long confirmedCount, long pendingCount) {
+        boolean exact() { return pendingCount == 0; }
+    }
+
+    static TaskFacts taskFacts(List<SourceRow> rows, String type, Long userId) {
+        java.math.BigInteger total = java.math.BigInteger.ZERO;
+        long confirmed = 0, pending = 0;
+        for (var row : rows) {
+            if (!type.equals(row.type()) || userId != null && !userId.equals(row.userId())) continue;
+            if (row.pending()) pending++;
+            else { total = total.add(java.math.BigInteger.valueOf(row.value())); confirmed++; }
+        }
+        return new TaskFacts(total, confirmed, pending);
+    }
+
+    static String taskUnit(String type) {
+        var source = PerfTaskFacts.definition(type);
+        if (source != null) return source.unit();
+        return switch (type) {
+            case "auto:collectionsAmount", "auto:contract" -> "元";
+            case "auto:completedNodes", "auto:onTimeNodes" -> "个";
+            case "auto:publications", "auto:effectiveLeads" -> "条";
+            case "auto:qualifiedDeliveries" -> "批";
+            case "auto:approvedDeliverables" -> "套";
+            case "auto:financeRegistrations" -> "笔";
+            default -> "";
+        };
+    }
+
+    public List<SourceRow> taskSources(PostSnapshot post, String period, List<Adjustment> adjustments,
+                                       java.util.Collection<String> types) {
+        var base = types.stream().anyMatch(AUTO_TYPES::contains) ? sources(post, period, adjustments) : List.<SourceRow>of();
+        return withBoundSources(base, post, period, types);
+    }
+
+    List<SourceRow> withBoundSources(List<SourceRow> base, PostSnapshot post, String period,
+                                     java.util.Collection<String> types) {
+        List<SourceRow> result = new ArrayList<>(base);
+        for (var source : PerfTaskFacts.catalog()) {
+            if (types.contains(source.id())) result.addAll(PerfTaskFacts.load(jdbc, post.orgId(), period, source));
+        }
+        return result;
     }
 
     /** 申诉裁决行（fr_perf_cycle.adjustments JSONB 元素） */
@@ -340,6 +387,7 @@ public class PerfMetrics {
             }
             sb.append(row.key()).append(',').append(row.value()).append(',')
                     .append(row.userId() == null ? "" : row.userId());
+            if (row.pending()) sb.append(",pending");
         });
         return cn.hutool.crypto.digest.DigestUtil.sha256Hex(sb.toString());
     }
