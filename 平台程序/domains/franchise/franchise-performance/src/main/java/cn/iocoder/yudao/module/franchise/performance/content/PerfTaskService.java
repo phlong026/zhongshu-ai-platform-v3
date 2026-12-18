@@ -527,9 +527,33 @@ public class PerfTaskService {
         requirePeriod(period);
         PerfSupport.requireManage(post); // P1-4
         lockTaskMonth(post.orgId(), period);
-        var replayed = commands.replayed(post, idempotencyKey,
-                Map.of("period", period, "revise", revise));
+        String action = revise ? "perf-task-archive-revise" : "perf-task-archive";
+        String normalizedNote = StrUtil.nullToEmpty(note);
+        Map<String, Object> fingerprint = new LinkedHashMap<>();
+        fingerprint.put("period", period);
+        fingerprint.put("revise", revise);
+        fingerprint.put("note", normalizedNote);
+        var replayed = commands.replayed(post, idempotencyKey, fingerprint, null, event -> {
+            if (!AGGREGATE.equals(event.getAggregateType()) || !action.equals(event.getCommand())) return null;
+            var original = archives.selectByPeriod(post.orgId(), period).stream()
+                    .filter(row -> row.getId().equals(event.getAggregateId()) && row.getArchiveNo().longValue() == event.getRevision())
+                    .findFirst().orElse(null);
+            if (original == null || !normalizedNote.equals(StrUtil.nullToEmpty(original.getNote()))) return null;
+            // Old Map.of iteration order could differ between JVM launches; accept only either exact old ordering.
+            Map<String, Object> legacy = new LinkedHashMap<>();
+            legacy.put("period", period);
+            legacy.put("archiveNo", original.getArchiveNo());
+            if (cn.hutool.crypto.digest.DigestUtil.sha256Hex(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(legacy))
+                    .equals(event.getPayloadHash())) return legacy;
+            legacy.clear();
+            legacy.put("archiveNo", original.getArchiveNo());
+            legacy.put("period", period);
+            return legacy;
+        });
         if (replayed.isPresent()) {
+            if (!AGGREGATE.equals(replayed.get().getAggregateType()) || !action.equals(replayed.get().getCommand())) {
+                throw exception(cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.IDEMPOTENCY_KEY_REUSED);
+            }
             return archiveView(post, period);
         }
         List<FrPerfCycleDO> cycleRows = cycles.selectByPeriod(post.orgId(), period);
@@ -547,24 +571,25 @@ public class PerfTaskService {
         if (!revise && pendingAppeal) {
             throw exception(CYCLE_ACTION_INVALID, "存在待复核申诉，阻断归档");
         }
-        String signature = currentSignature(post, period);
+        var periodTasks = tasks.selectByPeriod(post.orgId(), period);
+        if (periodTasks.isEmpty()) throw exception(CYCLE_ACTION_INVALID, "本月没有可归档的任务");
+        // Freeze and sign the same read of the business facts; a subsequent change creates a revision.
+        var sourceRows = metrics.withBoundSources(metrics.sources(post, period, adjustments(post, period)),
+                post, period, taskTypes(periodTasks));
+        String signature = archiveSignature(periodTasks, sourceRows);
         if (revise) {
             List<FrPerfTaskArchiveDO> existing = archives.selectByPeriod(post.orgId(), period);
             if (existing.isEmpty() || signature.equals(existing.get(0).getSourceSignature())) {
                 throw exception(CYCLE_ACTION_INVALID, "原业务来源未变化，无需修订");
             }
         }
-        var periodTasks = tasks.selectByPeriod(post.orgId(), period);
-        if (periodTasks.isEmpty()) throw exception(CYCLE_ACTION_INVALID, "本月没有可归档的任务");
-        var sourceRows = metrics.withBoundSources(metrics.sources(post, period, adjustments(post, period)),
-                post, period, taskTypes(periodTasks));
         List<Map<String, Object>> taskViews = periodTasks.stream().map(task -> taskView(task, sourceRows)).toList();
         List<FrPerfTaskArchiveDO> existing = archives.selectByPeriod(post.orgId(), period);
         int nextNo = existing.isEmpty() ? 1 : existing.get(0).getArchiveNo() + 1;
         FrPerfTaskArchiveDO archive = new FrPerfTaskArchiveDO()
                 .setCompanyId(post.orgId()).setPeriod(period).setArchiveNo(nextNo)
                 .setSupersedes(existing.isEmpty() ? null : existing.get(0).getId())
-                .setSourceSignature(signature).setNote(StrUtil.nullToEmpty(note))
+                .setSourceSignature(signature).setNote(normalizedNote)
                 .setAuthorUserId(post.userId());
         long archiveId = cn.hutool.core.util.IdUtil.getSnowflakeNextId();
         jdbcTemplate.update("INSERT INTO fr_perf_task_archive (id, company_id, period, archive_no, supersedes, "
@@ -574,9 +599,7 @@ public class PerfTaskService {
                 cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(taskViews),
                 signature, "ARCHIVED", archive.getNote(), post.userId());
         archive.setId(archiveId);
-        commands.record(post, AGGREGATE, archive.getId(), nextNo,
-                revise ? "perf-task-archive-revise" : "perf-task-archive",
-                Map.of("period", period, "archiveNo", nextNo), idempotencyKey);
+        commands.record(post, AGGREGATE, archive.getId(), nextNo, action, fingerprint, idempotencyKey);
         return archiveView(post, period);
     }
 
@@ -585,6 +608,10 @@ public class PerfTaskService {
         var periodTasks = tasks.selectByPeriod(post.orgId(), period);
         var sourceRows = metrics.withBoundSources(metrics.sources(post, period, adjustments(post, period)),
                 post, period, taskTypes(periodTasks));
+        return archiveSignature(periodTasks, sourceRows);
+    }
+
+    private static String archiveSignature(List<FrPerfTaskDO> periodTasks, List<PerfMetrics.SourceRow> sourceRows) {
         List<String> taskParts = periodTasks.stream()
                 .sorted(java.util.Comparator.comparing(FrPerfTaskDO::getId))
                 .map(t -> "task:" + t.getId() + ":" + t.getType() + ":" + t.getTargetCents()
@@ -598,31 +625,52 @@ public class PerfTaskService {
         List<FrPerfTaskArchiveDO> rows0 = archives.selectByPeriod(post.orgId(), period);
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("period", period);
-        view.put("archives", rows0.stream().map(a -> {
+        var versions = new ArrayList<Map<String, Object>>();
+        Boolean active = canRevise || Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM pf_staff_post WHERE id=? AND org_id=? AND user_id=? AND role_code=?
+                  AND status='ACTIVE' AND revoked_at IS NULL)
+                """, Boolean.class, post.postId(), post.orgId(), post.userId(), post.roleCode()));
+        Map<String, Boolean> permitted = new LinkedHashMap<>();
+        if (active) for (var archive : rows0) {
+            String visible = canRevise ? archive.getTasks() : visibleArchivedTasks(post, archive.getTasks(), permitted);
+            if (!canRevise && JsonUtil.parseList(visible).isEmpty()) continue;
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("id", String.valueOf(a.getId()));
-            row.put("archiveNo", a.getArchiveNo());
-            row.put("supersedes", a.getSupersedes() == null ? null : String.valueOf(a.getSupersedes()));
-            row.put("tasks", visibleArchivedTasks(post, a.getTasks()));
-            if (canRevise) row.put("sourceSignature", a.getSourceSignature());
-            row.put("note", a.getNote());
-            row.put("createTime", a.getCreateTime());
-            return row;
-        }).toList());
+            row.put("id", String.valueOf(archive.getId()));
+            row.put("archiveNo", archive.getArchiveNo());
+            row.put("supersedes", canRevise && archive.getSupersedes() != null ? String.valueOf(archive.getSupersedes()) : null);
+            row.put("tasks", visible);
+            if (canRevise) {
+                row.put("sourceSignature", archive.getSourceSignature());
+                row.put("note", archive.getNote());
+            }
+            row.put("createTime", archive.getCreateTime());
+            versions.add(row);
+        }
+        view.put("archives", versions);
         view.put("needsRevision", canRevise && !rows0.isEmpty()
                 && !currentSignature(post, period).equals(rows0.get(0).getSourceSignature()));
         return view;
     }
 
-    // A frozen record stays immutable; only its display follows the viewer's active scope.
-    private String visibleArchivedTasks(PostSnapshot post, String stored) {
+    // Never rewrite frozen JSON. An old row missing assignment evidence is manager-only.
+    private String visibleArchivedTasks(PostSnapshot post, String stored, Map<String, Boolean> permitted) {
         var rows = JsonUtil.parseList(stored);
         var visible = rows.stream().filter(row -> {
-            String type = String.valueOf(row.get("type"));
-            if (PerfTaskFacts.definition(type) == null) return true; // Pre-binding archives keep their existing contract.
+            String department = String.valueOf(row.get("assigneeDept"));
+            if (!DEPT_ROLES.getOrDefault(department, List.of()).contains(post.roleCode())) return false;
             try {
                 long user = Long.parseLong(String.valueOf(row.get("assigneeUserId")));
-                return boundVisible(post, type, String.valueOf(row.get("assigneeDept")), user);
+                if (user <= 0) return false;
+                var source = PerfTaskFacts.definition(String.valueOf(row.get("type")));
+                if (source != null && !department.equals(source.department())) return false;
+                return permitted.computeIfAbsent(department + ':' + user, key -> {
+                    if (!systemDirectory.userUsable(user) || !systemDirectory.userUsable(post.userId())) return false;
+                    var teams = activeBoundPosts(post, user, department);
+                    if (post.userId() == user) return !teams.isEmpty();
+                    return List.of("sales-lead", "project-manager").contains(post.roleCode())
+                            && post.teamId() != null && post.managedTeamIds() != null
+                            && teams.stream().anyMatch(team -> team > 0 && post.managedTeamIds().contains(team));
+                });
             } catch (NumberFormatException missingFrozenAssignee) {
                 return false;
             }
