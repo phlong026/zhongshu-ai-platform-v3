@@ -36,13 +36,13 @@
    progressReady:deskHome.focusUrl&&platformFinance&&platformFinance.status==='ready'&&!platformFinance.message&&!financeRefreshing&&workbenchReady&&!bookEmployeeFactsLoading&&!workbenchError}}"/>
  </block>
  <block wx:else>
- <brand-header wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" action account-font bind:return="returnLedgerSubpage" busy="{{wbBusy||registerBusy||paymentPending}}" return-label="{{ledgerSplit?'公司日常账':ledgerCategoryOpen?'返回记支出':wbForm.type==='allocation'?journeyReturnLabel:'返回账本'}}" title="{{ledgerFundsForm?ledgerFundsForm.title:ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>
+ <brand-header wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" class="{{ledgerSplit?'ledger-split-header':''}}" action inline-action="{{!!ledgerSplit}}" account-font bind:return="returnLedgerSubpage" busy="{{wbBusy||registerBusy||paymentPending}}" return-label="{{ledgerSplit?'公司日常账':ledgerCategoryOpen?'返回记支出':wbForm.type==='allocation'?journeyReturnLabel:'返回账本'}}" title="{{ledgerFundsForm?ledgerFundsForm.title:ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>
  <brand-header id="finance-page-header" wx:elif="{{journeyDeclaration||journeyEnabled&&(wbForm||registerType||journeyResult||designReceiptForm)}}" action account-font title="{{journeyResult?'登记结果':journeyDeclaration?'核实业主到账':designReceiptForm?'核实设计款到账':wbForm?journeyEntryTitles[wbForm.type]:registerType==='payment'&&registerForm.reimbursement?'办理报销':journeyEntryTitles[registerType]}}" return-label="{{journeyReturnLabel||'返回上一页'}}" busy="{{wbBusy||registerBusy||revisionBusy||designReceiptBusy||busy||declarationPending}}" bind:return="returnFinanceEntry"/>
  <brand-header wx:elif="{{projectLedgerReadOnly||sourceReturn}}" back hide-home title="{{title}}"/>
  <brand-header wx:elif="{{journeyEnabled&&view==='book'}}" action account-font return-label="返回账本" bind:return="back" title="{{title}}"/>
  <brand-header wx:elif="{{journeyEnabled&&view!=='projects'}}" back account-font title="{{view==='tasks'?'今日待办':title}}"/>
  <brand-header id="finance-page-header" wx:else branded fixed divider account-font title="{{title||'财务工作台'}}"/>
- <view class="fin-content {{view==='reimbursements'&&!wbForm&&!registerType&&!journeyResult?'reimbursement-content':''}}">
+ <view class="fin-content {{ledgerSplit?'ledger-split-content':view==='reimbursements'&&!wbForm&&!registerType&&!journeyResult?'reimbursement-content':''}}">
  <view wx:if="{{homeStageNotice&&view==='flows'&&flowTab==='receivables'&&!wbForm&&!registerType&&!journeyDeclaration&&!journeyResult}}" class="fin-card">
   <text class="fin-muted">{{homeStageNotice}}</text>
   <button wx:if="{{homeStageRetry}}" class="fin-text" bindtap="retryHomeStage">重试原单</button>
