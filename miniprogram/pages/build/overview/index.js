@@ -8,7 +8,7 @@ Component({
   if(value&&!this.__hidden)this.refresh();
   else this.invalidate();
  }}},
- data:{choices:Period.choices,range:'month',dateLabel:'',current:Period.currentTiles(),metrics:Period.unknownTiles(),
+ data:{range:'month',dateLabel:'',current:Period.currentTiles(),metrics:Period.unknownTiles(),
   loading:false,currentLoading:false,error:'',currentError:''},
  lifetimes:{
   attached(){this.__attached=true;this.__hidden=false;this.refresh();},
@@ -96,7 +96,7 @@ Component({
    return read.promise;
   },
   select(e){
-   const ctx=this.scoped(),range=e.currentTarget.dataset.range;
+   const ctx=this.scoped(),range=e.detail?.value??e.currentTarget.dataset.range;
    if(!ctx||!Period.validRange(range)||range===this.data.range)return;
    this.setData({range});return this.loadPeriod(ctx);
   },

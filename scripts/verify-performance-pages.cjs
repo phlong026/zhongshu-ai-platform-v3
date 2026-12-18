@@ -150,13 +150,16 @@ ok('platPerformance：money 指标 display 带 ¥', (() => {
 console.log('[3] 页面接入与降级路径（静态扫描）');
 const tasksSrc = read('miniprogram/pages/admin/tasks/index.js');
 ok('tasks 页 API 分流（refreshOnline）', tasksSrc.includes('refreshOnline'));
-ok('tasks 页保留五项办理动作，删除批量建议生成', ['create', 'reassign', 'manual', 'archive', 'revise']
-  .every(a => tasksSrc.includes("P.perform('" + a + "'")));
-ok('tasks 页五项动作 busy 门禁', (tasksSrc.match(/this\.busy = true/g) || []).length >= 5
-  && (tasksSrc.match(/finally \{ this\.busy = false;/g) || []).length >= 5);
+ok('tasks 页保留五项办理动作，归档和修订共用受保护提交', ['create','reassign','manual']
+  .every(a=>tasksSrc.includes("P.perform('"+a+"'"))
+  && tasksSrc.includes("revise?'revise':'archive'") && tasksSrc.includes('await P.perform(action,'));
+ok('tasks 页写入忙碌门禁覆盖三项办理及共用归档', (tasksSrc.match(/this\.busy = true/g)||[]).length>=4
+  && (tasksSrc.match(/finally \{ this\.busy = false;/g)||[]).length>=4
+  && tasksSrc.includes('return this.saveArchive(false)') && tasksSrc.includes('return this.saveArchive(true)'));
 ok('tasks 页幂等键绑定实际请求正文及岗位会话', tasksSrc.includes('P.taskPayload(action, payload)')
   && tasksSrc.includes('http.currentPostId()') && tasksSrc.includes('http.sessionGeneration()')
-  && ['create','reassign','manual','archive','revise'].every(action=>tasksSrc.includes("this.commandKey('"+action+"'")));
+  && ['create','reassign','manual'].every(action=>tasksSrc.includes("this.commandKey('"+action+"'"))
+  && tasksSrc.includes('this.commandKey(action,payload)'));
 ok('tasks 页成员真源（loadMembers）', tasksSrc.includes('P.loadMembers()'));
 ok('tasks 页 API 态类型表切换（P.TYPES）', tasksSrc.includes('types: P.TYPES'));
 const commissionSrc = read('miniprogram/pages/admin/commission/index.js');
@@ -179,7 +182,7 @@ ok('platform-performance 无 Number( 转 id（仅金额/计数转换）', (() =>
   return patterns.every(re => (pfSrc.match(re) || []).length === 0);
 })(), '发现 id 经 Number() 转换');
 ok('perform 全 case 传 key（幂等贯穿）', (() => {
-  return (pfSrc.match(/, key\)/g) || []).length >= 9 && pfSrc.includes('const key = p.idem');
+  return (pfSrc.match(/, key(?:\)|, body\.keepPhotos\))/g) || []).length >= 9 && pfSrc.includes('const key = p.idem');
 })());
 ok('月份缓存键不含全局可变状态', !pfSrc.includes('getStorageSync'));
 

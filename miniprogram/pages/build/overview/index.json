@@ -1,1 +1,6 @@
-{"component":true}
+{
+  "component": true,
+  "usingComponents": {
+    "period-switch": "/components/period-switch/index"
+  }
+}

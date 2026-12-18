@@ -13,34 +13,19 @@
     <view wx:if="{{tabs.length>1}}" class="tabs"><button wx:for="{{tabs}}" wx:key="id" class="{{view===item.id?'active':''}}" aria-selected="{{view===item.id}}" data-view="{{item.id}}" bindtap="tab">{{item.label}}</button></view>
 
 
-    <view wx:if="{{(view==='mine'||view==='member')&&goalRows.length}}" class="card performance-goals">
-      <view class="heading">{{myName}}的绩效目标</view>
-      <text class="hint">{{period}} · {{view==='member'?'负责人只读查看':'老板下发'}}</text>
-      <view class="goal-grid">
-        <view wx:for="{{goalRows}}" wx:key="id" class="goal-summary">
-          <view wx:if="{{!item.pendingCount}}" class="goal-ring" aria-label="{{item.title+'，完成进度'+item.percent+'%'}}">
-            <view class="goal-half goal-half-right"><view class="goal-arc goal-arc-right" style="transform:rotate({{item.progressRight}}deg)"/></view>
-            <view class="goal-half goal-half-left"><view class="goal-arc goal-arc-left" style="transform:rotate({{item.progressLeft}}deg)"/></view>
-            <view class="goal-ring-center"><text class="goal-percent">{{item.percent}}%</text><text class="goal-caption">完成进度</text></view>
-          </view>
-          <text class="goal-title">{{item.title}}</text>
-          <text class="goal-target">目标 {{item.targetText}}</text>
-          <text class="goal-collected">{{item.type==='manual'||item.pendingCount?'状态':'实绩'}} {{item.collectedText}}</text>
-        </view>
-      </view>
+    <view wx:if="{{view==='team'&&canManage&&ready}}" class="list-head">
+      <view>团队任务进度<text class="team-count"> {{taskCount}} 项</text></view>
+      <button wx:if="{{!frozen}}" class="team-create" bindtap="openCreate">＋ 派发任务</button>
+      <text wx:else class="archive-label">已归档</text>
     </view>
-
-    <block wx:if="{{view==='team'&&canManage}}">
+    <block wx:if="{{view==='team'&&canManage&&createOpen&&!frozen}}">
       <view class="card task-form"><form class="task-form-body" bindsubmit="submitTask">
-        <view class="heading">派发月度任务</view>
+        <view class="sheet-head"><text class="sheet-title">派发月度任务</text><button class="sheet-close" bindtap="closeCreate" aria-label="收起派发任务">×</button></view>
         <view class="task-field">
-          <text class="task-label">任务内容</text>
-          <view class="task-combobox">
-            <input class="task-input task-title-input" name="title" value="{{form.title}}" bindinput="inputTask" bindfocus="openTaskOptions" disabled="{{submitting}}" placeholder="选择任务或直接输入" maxlength="60"/>
-            <button class="task-dropdown-toggle" bindtap="toggleTaskOptions" disabled="{{submitting}}" aria-label="{{taskOptionsOpen?'收起任务选项':'展开任务选项'}}" aria-expanded="{{taskOptionsOpen}}"><image class="{{taskOptionsOpen?'expanded':''}}" src="/assets/creation-chevron.png" mode="aspectFit"/></button>
-          </view>
+          <text class="task-label">选择指标</text>
+          <button class="task-dropdown-toggle picker" bindtap="toggleTaskOptions" disabled="{{submitting}}" aria-label="{{taskOptionsOpen?'收起指标':'展开指标'}}" aria-expanded="{{taskOptionsOpen}}"><text>{{form.presetId==='custom'?'自定义任务':form.title}}</text><image class="{{taskOptionsOpen?'expanded':''}}" src="/assets/creation-chevron.png" mode="aspectFit"/></button>
           <view wx:if="{{taskOptionsOpen}}" class="task-options">
-            <button class="task-option task-custom-option" data-id="manual" bindtap="selectTaskOption"><text>{{taskQuery?'使用输入内容':'自定义任务'}}</text><text class="hint">直接填写要安排的工作</text></button>
+            <button class="task-option task-custom-option" data-id="manual" bindtap="selectTaskOption"><text>自定义任务</text><text class="hint">可按业务记录统计，也可由成员反馈</text></button>
             <text wx:if="{{reuseBusy}}" class="task-options-hint hint">正在读取上月任务…</text>
             <view wx:if="{{reuseError}}" class="task-options-retry"><text class="hint">上月任务暂未读取成功，可继续输入</text><button bindtap="loadReusableTasks">重试</button></view>
             <scroll-view wx:if="{{taskOptionCount>0}}" class="task-options-scroll" style="height:{{taskOptionsHeight}}rpx" scroll-y="{{true}}">
@@ -50,46 +35,72 @@
             <button class="task-options-close" bindtap="closeTaskOptions">收起选项</button>
           </view>
         </view>
-        <label wx:if="{{catalog.length}}" class="task-field"><text class="task-label">业务数据源</text><picker class="task-select" mode="selector" range="{{sourceChoices}}" range-key="label" value="{{sourceIndex}}" bindchange="selectSource" disabled="{{submitting}}"><view class="picker zs-select-trigger">{{sourceIndex ? sourceChoices[sourceIndex].label : '选择业务数据源'}}</view></picker></label>
-        <button wx:if="{{sourceFailed}}" bindtap="retrySources">业务数据源未加载，点此重试</button>
-        <view wx:if="{{form.type!=='manual'}}" class="selected-task-type">{{types[typeIndex].label || '已选数据源，等待加载'}} · 按业务记录统计</view>
-        <label class="task-field"><text class="task-label">责任人</text><picker class="task-select" range="{{assigneeChoices}}" range-key="name" value="{{form.assigneeId&&!membersFailed?assigneeIndex+1:0}}" disabled="{{submitting||!staff.length}}" bindchange="selectAssignee"><view class="picker zs-select-trigger">{{membersFailed?'成员名单未加载':form.assigneeId?staff[assigneeIndex].name:assigneeNeedsReselect?'请重新选择责任人':'请选择责任人'}}</view></picker></label>
-        <text wx:if="{{!staff.length}}" class="hint">{{membersFailed?'成员列表未加载成功，请下拉重试':'组织暂无成员，请先在成员与权限页添加'}}</text>
-        <label class="task-field"><text class="task-label">截止日期</text><picker class="task-select" mode="date" value="{{form.due}}" start="{{period}}-01" end="{{periodEnd}}" disabled="{{submitting}}" bindchange="field" data-key="due"><view class="picker zs-select-trigger">{{form.due}}</view></picker></label>
-        <label class="task-field" wx:if="{{form.type!=='manual'}}"><text class="task-label">目标值（{{types[typeIndex].unit}}）</text><input class="task-input" name="target" value="{{form.target}}" data-key="target" bindinput="field" disabled="{{submitting}}" type="digit" placeholder="请输入目标值"/></label>
-        <view wx:if="{{previous}}" class="hint">上月同类事实：{{previous.value}}{{previous.unit}}（{{previous.period}}）</view>
+        <label wx:if="{{form.presetId==='custom'}}" class="task-field"><text class="task-label">任务名称</text>
+          <input class="task-input task-title-input" value="{{form.title}}" bindinput="inputTask" disabled="{{submitting}}" placeholder="例如：每周回访重点客户" maxlength="60"/></label>
+        <label wx:if="{{form.presetId==='custom'&&catalog.length}}" class="task-field"><text class="task-label">统计方式</text>
+          <picker class="task-select custom-source" mode="selector" range="{{sourceChoices}}" range-key="label" value="{{sourceIndex}}" bindchange="selectSource" disabled="{{submitting}}"><view class="picker zs-select-trigger">{{sourceIndex ? '自动 · '+sourceChoices[sourceIndex].label : '本人反馈'}}</view></picker></label>
+        <button wx:if="{{sourceFailed}}" class="selected-task-type" bindtap="retrySources">指标未加载，点此重试</button>
+        <view wx:if="{{form.type!=='manual'}}" class="selected-task-type">按{{types[typeIndex].label}}自动统计</view>
+        <label class="task-field"><text class="task-label">责任人</text><picker class="task-select task-assignee" range="{{assigneeChoices}}" range-key="name" value="{{form.assigneeId&&!membersFailed?assigneeIndex+1:0}}" disabled="{{submitting||!candidateStaff.length}}" bindchange="selectAssignee"><view class="picker zs-select-trigger">{{membersFailed?'成员名单未加载':form.assigneeId?candidateStaff[assigneeIndex].name:assigneeNeedsReselect?'请重新选择责任人':'请选择责任人'}}</view></picker></label>
+        <text wx:if="{{!candidateStaff.length}}" class="hint">{{membersFailed?'成员列表未加载成功，请下拉重试':'没有符合这个指标的在岗成员'}}</text>
+        <label class="task-field" wx:if="{{form.type!=='manual'}}"><text class="task-label">目标值（{{types[typeIndex].unit}}）</text><input class="task-input" name="target" value="{{form.target}}" data-key="target" bindinput="field" disabled="{{submitting}}" type="{{types[typeIndex].unit==='元'?'digit':'number'}}" placeholder="请输入目标值"/></label>
+        <label class="task-field"><text class="task-label">截止日期</text><picker class="task-select" mode="date" value="{{form.due}}" start="{{period}}-01" end="{{periodEnd}}" disabled="{{submitting}}" bindchange="field" data-key="due"><view class="picker zs-select-trigger">{{form.due}}{{form.due===periodEnd?'（月底）':''}}</view></picker></label>
         <button class="primary" form-type="submit" loading="{{submitting}}" disabled="{{submitting}}">{{submitting?'正在派发':'派发任务'}}</button>
       </form></view>
     </block>
 
-    <view wx:if="{{view!=='archive'&&taskCount}}" class="list-head"><text>{{view==='team'?'组织任务':'绩效进展详情'}}</text><text>{{taskCount}} 项</text></view>
-    <view wx:if="{{ready&&!error&&view!=='archive'&&!rows.length}}" class="card"><empty-state message="所选月暂无绩效任务"/></view>
+    <text wx:if="{{!ready&&!error}}" class="hint">正在读取所选月份任务</text>
+    <view wx:if="{{view!=='archive'&&view!=='team'&&taskCount}}" class="list-head"><text>{{view==='team'?'组织任务':'绩效进展详情'}}</text><text>{{taskCount}} 项</text></view>
+    <view wx:if="{{ready&&!error&&view!=='archive'&&!rows.length}}" class="card"><empty-state message="{{view==='mine'?'这个月没有分配给你的任务':'所选月暂无绩效任务'}}"/></view>
     <view wx:if="{{view!=='archive'}}" wx:for="{{rows}}" wx:key="id" class="card task-card">
       <text wx:if="{{messageTaskId===item.id}}" class="hint">消息关联任务</text>
-      <view class="task-top"><view class="task-copy"><text class="task-title">{{item.title}}</text><text class="meta">{{item.assigneeName}} · {{item.typeLabel}} · 截止 {{item.due}}</text></view><text class="status {{item.status==='已完成'?'done':''}}">{{item.status}}</text></view>
+      <view class="task-top"><view class="task-copy"><text class="task-title">{{item.title}}</text><text class="meta">{{view==='mine'?'':item.assigneeName+' · '}}{{item.typeLabel}} · 截止 {{item.due}}</text></view><text class="status {{item.status==='已完成'?'done':''}}">{{item.status}}</text></view>
       <view class="facts"><view><text>目标</text><text>{{item.targetText}}</text></view><view><text>实绩</text><text>{{item.collectedText}}</text></view></view>
-      <view wx:if="{{item.sources.length}}" class="sources"><button wx:for="{{item.sources}}" wx:key="id" data-url="{{item.url}}" bindtap="openSource"><view class="source-copy"><text>{{item.name}}</text><text>{{item.date}}{{item.amountText?' · '+item.amountText:''}}</text></view><text>查看原单</text></button></view>
-      <text wx:if="{{item.suggestionText}}" class="history suggestion-basis">{{item.suggestionText}}</text>
-      <view wx:if="{{item.suggestionSources.length}}" class="sources suggestion-sources"><button wx:for="{{item.suggestionSources}}" wx:key="id" data-url="{{item.url}}" bindtap="openSource"><view class="source-copy"><text>{{item.name}}</text><text>{{item.date}}{{item.amountText?' · '+item.amountText:''}}</text></view><text>查看上月原单</text></button></view>
-      <text wx:if="{{item.historyText}}" class="history">{{item.historyText}}</text>
-      <view wx:if="{{!item.frozen&&(view==='team'||(view==='mine'&&item.type==='manual'))}}" class="task-actions">
-        <button wx:if="{{view==='team' && !item.frozen}}" data-id="{{item.id}}" bindtap="beginReassign">改派</button>
-        <button wx:if="{{view==='mine' && item.type==='manual' && !item.frozen}}" data-id="{{item.id}}" bindtap="beginManual">{{item.manualDone?'更新凭证':'提交完成凭证'}}</button>
+      <text wx:if="{{item.manualDone.note}}" class="history">{{item.manualDone.note}}</text>
+      <text wx:if="{{item.historicalPhotoIds}}" class="history">历史凭据编号：{{item.historicalPhotoIds}}</text>
+      <text wx:if="{{view==='team'&&item.historyText}}" class="history">{{item.historyText}}</text>
+      <view class="task-actions">
+        <button wx:if="{{item.type!=='manual'}}" data-id="{{item.id}}" bindtap="openOriginals" disabled="{{refreshing}}">查看原单</button>
+        <button wx:if="{{view==='team'&&!item.frozen}}" data-id="{{item.id}}" bindtap="beginReassign">改派</button>
+        <button wx:if="{{view==='mine'&&item.type==='manual'&&!item.frozen}}" data-id="{{item.id}}" bindtap="beginManual">{{item.manualDone?'更新反馈':'反馈完成'}}</button>
       </view>
     </view>
-    <button wx:if="{{canArchive}}" class="archive" bindtap="archive">冻结并归档本月任务</button>
 
-    <block wx:if="{{view==='archive'}}">
-      <view wx:if="{{!archive.latest}}" class="card"><empty-state message="本月尚未归档"/></view>
-      <view wx:if="{{archive.latest}}" class="card archive-card">
-        <view class="heading">任务归档 R{{archive.latest.revision}}</view>
-        <view class="archive-total"><text>已完成 {{archive.latest.completedCount}} 项</text><text>共 {{archive.latest.lines.length}} 项</text></view>
-        <view wx:for="{{archive.latest.lines}}" wx:key="id" class="archive-line"><view class="archive-copy"><text>{{item.name}}</text><text>{{item.title}}</text></view><text class="archive-status">{{item.status}}</text></view>
-        <view wx:if="{{archive.needsRevision}}" class="warning">归档后原业务事实已变化，请创建修订版，原版保留不变。<button bindtap="revise">生成修订版</button></view>
+    <block wx:if="{{view==='archive'&&ready&&!error}}">
+      <view wx:if="{{!archiveVersion}}" class="card">
+        <empty-state message="所选月尚未归档"/>
+        <button wx:if="{{canManage&&taskCount}}" class="archive" bindtap="archive">归档本月任务</button>
+      </view>
+      <view wx:if="{{archiveVersion}}" class="card archive-card">
+        <view class="heading">归档结果</view>
+        <picker wx:if="{{archiveLabels.length>1}}" range="{{archiveLabels}}" value="{{archiveIndex}}" bindchange="selectArchive"><view class="picker zs-select-trigger">{{archiveLabels[archiveIndex]}}</view></picker>
+        <view class="archive-total"><text>已完成 {{archiveVersion.completedCount}} 项</text><text>共 {{archiveVersion.lines.length}} 项</text></view>
+        <view wx:for="{{archiveVersion.lines}}" wx:key="id" class="archive-line">
+          <view class="archive-copy"><text>{{item.title}}</text><text>{{item.assigneeName}} · 目标 {{item.targetText}} · 实绩 {{item.collectedText}}</text><text wx:if="{{item.historicalPhotoIds}}">历史凭据编号：{{item.historicalPhotoIds}}</text></view>
+          <text class="archive-status">{{item.status}}</text>
+        </view>
+        <view wx:if="{{canManage&&archive.needsRevision}}" class="warning">业务原单有变化，原归档保留。<button bindtap="revise">生成修订版</button></view>
       </view>
     </block>
   </view>
 
-  <view wx:if="{{reassignTask}}" class="overlay"><view class="sheet"><form class="task-sheet-form" bindsubmit="submitReassign"><view class="sheet-head"><text class="sheet-title">改派：{{reassignTask.title}}</text><button class="sheet-close" bindtap="cancelReassign" aria-label="关闭改派弹层">×</button></view><picker class="task-select" name="assigneeIndex" range="{{staff}}" range-key="name" value="{{reassignIndex}}"><view class="picker zs-select-trigger">{{staff[reassignIndex].name}}</view></picker><textarea class="task-textarea" name="note" placeholder="填写改派原因" maxlength="300"/><button class="primary" form-type="submit">确认改派并留痕</button></form></view></view>
-  <view wx:if="{{evidenceTask}}" class="overlay"><view class="sheet"><form class="task-sheet-form" bindsubmit="completeManual"><view class="sheet-head"><text class="sheet-title">完成凭证：{{evidenceTask.title}}</text><button class="sheet-close" bindtap="cancelManual" aria-label="关闭完成凭证弹层">×</button></view><textarea class="task-textarea" name="note" value="{{evidence.note}}" bindinput="evidenceNote" placeholder="说明完成情况" maxlength="500"/><view class="photos"><button wx:for="{{evidence.photos}}" wx:key="*this" data-index="{{index}}" bindtap="removePhoto"><image src="{{item}}" mode="aspectFill"/><text>删除</text></button><button wx:if="{{evidence.photos.length<6}}" bindtap="choosePhotos">添加照片</button></view><button class="primary" form-type="submit">保存完成凭证</button></form></view></view>
+  <view wx:if="{{reassignTask}}" class="overlay"><view class="sheet"><form class="task-sheet-form" bindsubmit="submitReassign"><view class="sheet-head"><text class="sheet-title">改派：{{reassignTask.title}}</text><button class="sheet-close" bindtap="cancelReassign" aria-label="关闭改派弹层">×</button></view><picker class="task-select" name="assigneeIndex" range="{{reassignStaff}}" range-key="name" value="{{reassignIndex}}" bindchange="selectReassign"><view class="picker zs-select-trigger">{{reassignStaff[reassignIndex].name}}</view></picker><button class="primary" form-type="submit">确认改派并留痕</button></form></view></view>
+  <view wx:if="{{evidenceTask}}" class="overlay"><view class="sheet"><form class="task-sheet-form" bindsubmit="completeManual">
+    <view class="sheet-head"><text class="sheet-title">反馈完成：{{evidenceTask.title}}</text><button class="sheet-close" bindtap="cancelManual" aria-label="关闭完成反馈">×</button></view>
+    <textarea class="task-textarea" name="note" value="{{evidence.note}}" bindinput="evidenceNote" placeholder="用一句话说明完成情况" maxlength="500"/>
+    <button class="primary" form-type="submit">保存反馈</button>
+  </form></view></view>
+  <view wx:if="{{originalTask}}" class="overlay"><view class="sheet">
+    <view class="sheet-head"><text class="sheet-title">{{originalTask.title}} · 业务原单</text><button class="sheet-close" bindtap="closeOriginals" aria-label="关闭原单">×</button></view>
+    <text wx:if="{{originalTask.loading}}" class="hint">正在读取原单</text>
+    <text wx:elif="{{originalTask.error}}" class="error">{{originalTask.error}}</text>
+    <empty-state wx:elif="{{!originalTask.rows.length}}" message="本月没有相关业务原单"/>
+    <view wx:else class="sources">
+      <text class="hint">最多显示最近 50 条，任务实绩仍按全部有效原单统计</text>
+      <view wx:for="{{originalTask.rows}}" wx:key="key" class="archive-line">
+        <view class="archive-copy"><text>{{item.name}} {{item.sourceId}}</text><text>{{item.date}} · {{item.valueText}}</text></view>
+        <button wx:if="{{item.url}}" data-key="{{item.key}}" bindtap="openSource">查看原单</button>
+      </view>
+    </view>
+  </view></view>
 </view>

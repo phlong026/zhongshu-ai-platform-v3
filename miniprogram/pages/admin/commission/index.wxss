@@ -7,3 +7,5 @@
 .rates-field input{flex:1;min-width:0;font-size:var(--zs-font-emphasis)}
 .rates-line{display:block;line-height:1.55;margin:8rpx 0}
 .rates-save{margin-top:24rpx}
+
+.rates-status{font-size:var(--zs-font-meta);color:var(--zs-text-3)}

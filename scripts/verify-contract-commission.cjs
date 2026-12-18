@@ -25,13 +25,23 @@ function sample() {
       bills:[bill('1001'),bill('1002'),bill('1003',false)]}]
   };
 }
+const version=(version,businessBps,engineeringBps,effectiveDate)=>({version,businessBps,engineeringBps,effectiveDate});
+const rateSnapshot=(current,pending=null)=>({
+  companyId:'91',postId:'123',policyMode:'NEXT_SHANGHAI_DAY',version:(pending||current)?.version||0,
+  businessBps:(pending||current)?.businessBps??null,engineeringBps:(pending||current)?.engineeringBps??null,current,pending
+});
 function open(role, result=sample()) {
-  const state={post:{roleCode:role,orgType:'store',orgId:'91',postId:'123'},writes:[],links:[],result,rates:{companyId:'91',postId:'123',version:4,businessBps:125,engineeringBps:200}};
-  const wx={showToast(){},showModal(args){state.modal=args;args.success({confirm:state.accept!==false});}};
+  const state={post:{roleCode:role,orgType:'store',orgId:'91',postId:'123'},writes:[],links:[],toasts:[],result,rates:rateSnapshot(version(4,125,200,'2026-12-18'))};
+  const wx={showToast(args){state.toasts.push(args);},showModal(args){state.modal=args;args.success({confirm:state.accept!==false});}};
   const http={
     sessionGuard(){const post=state.post;return ()=>post===state.post;},currentPostId:()=>state.post.postId,
     get:async url=>{if(url.endsWith('/store-rates')) return state.rates;assert.equal(url,'/franchise/performance/commission/contracts');return state.result;},
-    post:async (url,data,headers)=>{state.writes.push({url,data,headers});return url.endsWith('/store-rates')?{...data,version:5}:true;}
+    post:async (url,data,headers)=>{
+      state.writes.push({url,data,headers});
+      if (!url.endsWith('/store-rates')) return true;
+      if (state.saveRateResponse) return state.saveRateResponse(data,headers);
+      return rateSnapshot(state.rates.current,version(5,data.businessBps,data.engineeringBps,'2026-12-19'));
+    }
   };
   const load=file=>vm.runInNewContext(fs.readFileSync(file,'utf8')+'\n;module.exports;',{
     module:{exports:{}},wx,Page:p=>state.page=p,
@@ -41,7 +51,7 @@ function open(role, result=sample()) {
       if(name.endsWith('http')) return http;
       if(name.endsWith('api/finance')) return {uploadVoucher:async()=>'999'};
       if(name.endsWith('finance-voucher')) return {selectVoucher:async()=>({name:'依据.pdf',path:'local'})};
-      if(name.endsWith('platform-performance')) return {apiPost:()=>state.post,online:()=>true,errorText:e=>e.message};
+      if(name.endsWith('platform-performance')) return {apiPost:()=>state.post,online:()=>true,errorText:e=>e.msg||e.message};
       if(name.endsWith('page-navigation')) return {open:path=>state.links.push(path)};
       if(name.endsWith('money')) return require('../miniprogram/utils/money');
       return {};
@@ -67,6 +77,8 @@ test('老板只设置两类比例：不选择合同或人员，不上传凭据',
   assert.equal(p.data.returnLabel,'返回我的');
   assert.equal(p.data.businessRate,'1.25');
   assert.equal(p.data.engineeringRate,'2');
+  assert.equal(p.data.ratesCurrent,'业务 1.25% · 工程 2%');
+  assert.equal(p.data.ratesPending,'');
   assert.equal(s.nodes().filter(n=>n.tag==='input').length,2);
   assert.deepEqual(s.buttons().map(b=>b.bindtap),['saveStoreRates']);
   assert.ok(!s.nodes().some(n=>['picker','textarea'].includes(n.tag)));
@@ -79,9 +91,94 @@ test('老板只设置两类比例：不选择合同或人员，不上传凭据',
   assert.deepEqual(Object.keys(cmd).sort(),['businessBps','engineeringBps','expectedVersion']);
   assert.equal(cmd.businessBps,20);assert.equal(cmd.engineeringBps,200);
   assert.equal(cmd.expectedVersion,4);assert.ok(headers['Idempotency-Key'].length<=80);
+  assert.equal(p.data.ratesCurrent,'业务 1.25% · 工程 2%');
+  assert.equal(p.data.ratesPending,'业务 0.2% · 工程 2%');
+  assert.equal(p.data.ratesEffectiveDate,'2026-12-19');
+  assert.equal(s.toasts.at(-1).title,'提成比例已保存');
   const denied=open('finance');await denied.show({from:'owner-profile'});
   assert.equal(denied.page.data.ratesReady,false);
   assert.match(denied.page.data.error,/老板/);
+});
+
+test('老板弱网同键重试：不同标准化比例仅提示最新值，同值仍提示已保存',async()=>{
+  for(const superseded of [false,true]) {
+    const s=open('boss'),p=s.page;
+    await s.show({from:'owner-profile'});
+    p.inputStoreRate(input('business','1.00'));
+    p.inputStoreRate(input('engineering','2.0'));
+    s.saveRateResponse=()=>{
+      if (s.writes.length===1) throw Error('网络中断，响应丢失');
+      const stored=superseded?version(6,120,250,'2026-12-19'):version(5,100,200,'2026-12-19');
+      return rateSnapshot(stored); // Same successful request replayed after Shanghai midnight.
+    };
+    await p.saveStoreRates();
+    assert.match(p.data.error,/响应丢失/);
+    await p.saveStoreRates();
+    assert.equal(s.writes.length,2);
+    assert.deepEqual(s.writes[0].data,s.writes[1].data);
+    assert.equal(s.writes[0].headers['Idempotency-Key'],s.writes[1].headers['Idempotency-Key']);
+    assert.equal(p.data.businessRate,superseded?'1.2':'1');
+    assert.equal(p.data.engineeringRate,superseded?'2.5':'2');
+    assert.equal(p.data.ratesPending,'');
+    assert.equal(s.toasts.at(-1).title,superseded?'设置已有更新，已显示最新比例':'提成比例已保存');
+  }
+});
+
+test('同值高版本不是重试确认：他人改回相同比例但新生效日仍说明已更新',async()=>{
+  const s=open('boss'),p=s.page;
+  await s.show({from:'owner-profile'});
+  p.inputStoreRate(input('business','1.00'));
+  p.inputStoreRate(input('engineering','2.00'));
+  s.saveRateResponse=()=>{
+    if (s.writes.length===1) throw Error('已保存但响应丢失');
+    return rateSnapshot(version(6,120,250,'2026-12-19'),version(7,100,200,'2026-12-20'));
+  };
+  await p.saveStoreRates();
+  await p.saveStoreRates();
+  assert.equal(s.writes.length,2);
+  assert.equal(s.writes[0].headers['Idempotency-Key'],s.writes[1].headers['Idempotency-Key']);
+  assert.deepEqual(s.writes[0].data,s.writes[1].data);
+  assert.equal(p.data.ratesEffectiveDate,'2026-12-20');
+  assert.equal(p.data.businessRate,'1');
+  assert.equal(p.data.engineeringRate,'2');
+  assert.equal(s.toasts.at(-1).title,'设置已有更新，已显示最新比例');
+});
+
+test('相同值未修改版本的正常保存仍可确认显示',async()=>{
+  const s=open('boss'),p=s.page;
+  await s.show({from:'owner-profile'});
+  s.saveRateResponse=()=>s.rates;
+  await p.saveStoreRates();
+  assert.equal(s.writes.length,1);
+  assert.equal(s.toasts.at(-1).title,'提成比例已保存');
+  assert.equal(p.data.ratesPending,'');
+});
+
+test('旧服务不开放次日比例设置；切换岗位后不消费旧保存回调',async()=>{
+  const old=open('boss');
+  delete old.rates.policyMode;
+  await old.show({from:'owner-profile'});
+  assert.equal(old.page.data.ratesReady,false);
+  assert.match(old.page.data.error,/次日生效/);
+  await old.page.saveStoreRates();
+  assert.equal(old.writes.length,0);
+
+  const s=open('boss'),p=s.page;
+  await s.show({from:'owner-profile'});
+  let done;
+  s.saveRateResponse=()=>new Promise(resolve=>done=resolve);
+  p.inputStoreRate(input('business','1'));
+  const saved=p.saveStoreRates();
+  s.post={...s.post,orgId:'999',roleCode:'finance'};
+  done(rateSnapshot(version(5,119,450,'2026-12-19')));
+  await saved;
+  assert.equal(s.toasts.length,0);
+  assert.equal(p.data.businessRate,'1');
+  await p.onShow();
+  assert.equal(p.data.ratesReady,false);
+  assert.equal(p.data.ratesCurrent,'');
+  await p.saveStoreRates();
+  assert.equal(s.writes.length,1);
 });
 
 test('财务的逐笔待办只办理对应到账原单',async()=>{
