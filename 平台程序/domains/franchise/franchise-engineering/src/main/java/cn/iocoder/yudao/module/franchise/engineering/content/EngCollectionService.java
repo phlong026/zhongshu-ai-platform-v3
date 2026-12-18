@@ -166,9 +166,11 @@ public class EngCollectionService {
                 row.put("trigger",current.trigger());row.put("nodeIndex",current.nodeIndex());row.put("planVersion",current.planVersion());
                 row.put("afterDelivery", current.afterDelivery());
             } else row.put("label",stageLabel(stage) + (review ? " · 原收据待核" : ""));
-            var due = EngPaymentDates.due(balance,nodes,delivery);
+            boolean roof=EngPaymentDates.formalRoof(balance);
+            var due = roof?EngPaymentDates.formalRoofDate(jdbcTemplate,post.orgId(),projectId,unifiedContractId,balance.planVersion(),today)
+                    :EngPaymentDates.due(balance,nodes,delivery);
             row.put("due",due);
-            row.put("waitingForWork",EngPaymentDates.waitingForWork(balance,nodes));
+            row.put("waitingForWork",roof?due==null:EngPaymentDates.waitingForWork(balance,nodes));
             if (balance.afterDelivery()) row.put("dunningNotDue",EngPaymentDates.deliveryTermNotDue(balance,due,today));
             row.put("purpose",purposeOf(stage));
             stages.add(row);

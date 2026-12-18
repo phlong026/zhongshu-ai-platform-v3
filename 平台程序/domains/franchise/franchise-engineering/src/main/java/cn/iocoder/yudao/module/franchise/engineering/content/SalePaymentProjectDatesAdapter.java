@@ -51,7 +51,9 @@ public class SalePaymentProjectDatesAdapter implements SalePaymentProjectDatesPo
                 ? EngPaymentDates.formalDelivery(jdbc, companyId, project.id(), contractId, today) : null;
         Map<Long, LocalDate> result = new HashMap<>();
         for (var term : terms) {
-            LocalDate due = EngPaymentDates.dueForSales(term, nodes, delivery);
+            LocalDate due = "LEGACY_TOPPING".equals(term.trigger()) && !term.afterDelivery()
+                    ? EngPaymentDates.formalRoofDate(jdbc, companyId,project.id(),contractId,term.planVersion(),today)
+                    : EngPaymentDates.dueForSales(term, nodes, delivery);
             if (due != null) {
                 result.put(term.stageId(), due);
             }

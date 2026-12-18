@@ -107,7 +107,9 @@ public class EngFollowupService {
             if (EngPaymentDates.deliveryTermNotDue(balance,due,today)) {
                 throw exception(ENGINEERING_INPUT_INVALID,"本期约定交付后收款，请先核对正式交付凭据和到期日期");
             }
-        } else if (EngPaymentDates.waitingForWork(balance,planNodes.selectByProject(post.orgId(),projectId))) {
+        } else if (EngPaymentDates.formalRoof(balance)
+                ? EngPaymentDates.formalRoofDate(jdbc,post.orgId(),projectId,contractId,balance.planVersion(),today)==null
+                : EngPaymentDates.waitingForWork(balance,planNodes.selectByProject(post.orgId(),projectId))) {
             throw exception(ENGINEERING_INPUT_INVALID,"请先完成约定施工节点再登记催收");
         }
         long expected=balance.expectedCents(),confirmed=balance.collectedCents();

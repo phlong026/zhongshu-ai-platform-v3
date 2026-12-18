@@ -1456,6 +1456,16 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 .singleElement().satisfies(t->assertThat(t.status()).isEqualTo("overdue"));
         assertThat(as(finance,()->financeTodos.list(finance))).filteredOn(t->t.key().endsWith(":"+stage))
                 .singleElement().satisfies(t->assertThat(t.appPath()).contains("homeStage="+stage+"&homeStageVersion=1"));
+        Runnable noDue=()->{
+            roofSession.clearCache();
+            assertThat(dates.dueDates(store.orgId(),contract,java.util.List.of(term),today)).doesNotContainKey(stage);
+            assertThat(as(engineer,()->todoProvider.list(engineer))).noneMatch(t->t.key().equals("eng-collect:"+projectId+":CAP_DONE"));
+            assertThat(as(finance,()->financeTodos.list(finance))).noneMatch(t->t.key().endsWith(":"+stage));
+        };
+        jdbc.update("UPDATE fr_eng_plan_node SET completed_at=? WHERE id=?",today.minusDays(11),roof); noDue.run();
+        jdbc.update("UPDATE fr_eng_plan_node SET completed_at=? WHERE id=?",today.minusDays(1),roof);
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=2 WHERE id=?",projectId); noDue.run();
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=1 WHERE id=?",projectId);
         jdbc.update("""
                 INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date)
                 VALUES (?,?,?,10,'并存封顶节点','TOPPING','PENDING',?)
@@ -1468,6 +1478,8 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test
     void legacyCollectionTodosKeepTheirOriginalInstallment() {
+        assertThat(gateShortfallTodo(engineer).appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=payments");
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE,payment_plan_version=1 WHERE id=?",projectId);
         jdbc.update("""
                 INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date,completed_at)
                 VALUES (?,?,?,9,'原封顶节点','TOPPING','DONE',CURRENT_DATE,CURRENT_DATE)
@@ -1477,7 +1489,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
             var original = todos.stream().filter(t -> t.key().equals("eng-collect:" + projectId + ":" + stage)).findFirst().orElseThrow();
             assertThat(original.appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=collection&stage=" + stage);
         }
-        assertThat(gateShortfallTodo(engineer).appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=payments");
+        assertThat(gateShortfallTodo(engineer)).isNull();
     }
 
     @Test
