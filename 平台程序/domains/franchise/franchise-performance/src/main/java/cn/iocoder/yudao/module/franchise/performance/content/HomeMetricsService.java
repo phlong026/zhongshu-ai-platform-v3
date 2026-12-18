@@ -521,18 +521,22 @@ public class HomeMetricsService {
         return home(post,role,period,verifiedReceivable,null);
     }
 
-    /** 老板部门页只查当前部门显示的指标；仍按原月度范围及核对口径读取。 */
+    private static List<String> ownerDepartmentKeys(String department) {
+        return switch (department) {
+            case "business" -> List.of("signed","customerNet","newCustomers","visits","budgets","handover");
+            case "engineering" -> List.of("building","delivered","overdueNodes","rectifications","materials","attention");
+            default -> throw exception(PERF_INPUT_INVALID,"未知部门");
+        };
+    }
+
+    /** 保留旧版部门页的整月范围。 */
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> home(PostSnapshot post,String role,String period,boolean verifiedReceivable,String department) {
         authorize(post,role,period);
-        Set<String> selected=null;
+        List<String> selected=null;
         if (department!=null) {
             if (!"owner".equals(role)) throw exception(PERFORMANCE_FORBIDDEN);
-            selected=switch(department) {
-                case "business" -> Set.of("signed","customerNet","newCustomers","visits","budgets","handover");
-                case "engineering" -> Set.of("building","delivered","overdueNodes","rectifications","materials","attention");
-                default -> throw exception(PERF_INPUT_INVALID,"未知部门");
-            };
+            selected=ownerDepartmentKeys(department);
         }
         var metrics=new LinkedHashMap<String,Object>();
         var scope=new ReadScope(post,args(post,period),verifiedReceivable,false);
@@ -683,21 +687,34 @@ public class HomeMetricsService {
 
     private Metric ownerMetric(PostSnapshot post,String key) {
         if ("projectDueAmount".equals(key)) return OWNER_PROJECT_DUE;
-        if (!OWNER_PERIOD_KEYS.contains(key)) throw exception(PERF_INPUT_INVALID,"无效指标");
+        if (!OWNER_PERIOD_KEYS.contains(key) && !"delivered".equals(key)) throw exception(PERF_INPUT_INVALID,"无效指标");
+        return ownerPeriodMetric(definitions("owner",post),key);
+    }
+
+    private static Metric ownerPeriodMetric(Map<String,Metric> definitions,String key) {
         if ("videoPublications".equals(key)) return OWNER_VIDEOS;
-        var original=definitions("owner",post).get(key);
-        var labels=Map.of("signed","合同签约","customerNet","合同与工程净回款","newCustomers","新增客户");
+        var original=definitions.get(key);
+        if (!original.monthly()) return original;
+        var labels=Map.of("signed","合同签约","customerNet","合同与工程净回款","newCustomers","新增客户","delivered","交付项目");
         return new Metric(labels.getOrDefault(key,original.label()),original.unit(),true,
             original.note().replace("本月","所选期间").replace("归月","归入所选期间"),original.sql());
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> ownerHome(PostSnapshot post,BusinessHomePeriod period,boolean includeCurrent) {
+        return ownerHome(post,period,includeCurrent,null);
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> ownerHome(PostSnapshot post,BusinessHomePeriod period,boolean includeCurrent,String department) {
         var scope=ownerScope(post,period);
+        var keys=department==null?OWNER_PERIOD_KEYS:ownerDepartmentKeys(department);
+        var definitions=definitions("owner",post);
         var metrics=new LinkedHashMap<String,Object>();
-        for (String key:OWNER_PERIOD_KEYS) metrics.put(key,summary(scope,key,ownerMetric(post,key)));
-        if (includeCurrent) metrics.put("projectDueAmount",summary(scope,"projectDueAmount",OWNER_PROJECT_DUE));
+        for (String key:keys) metrics.put(key,summary(scope,key,ownerPeriodMetric(definitions,key)));
         var out=ownerMetadata(period);
+        if (department!=null) out.put("department",department);
+        else if (includeCurrent) metrics.put("projectDueAmount",summary(scope,"projectDueAmount",OWNER_PROJECT_DUE));
         out.put("metrics",metrics);
         return out;
     }
