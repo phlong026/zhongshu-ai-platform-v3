@@ -39,12 +39,21 @@ public class PerfTaskController {
     @PreAuthorize("@post.has('" + PerformancePermissions.MANAGE + "')")
     public CommonResult<Map<String, Object>> create(@RequestBody Map<String, Object> body,
                                                     @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
+        String presetId = str(body.get("presetId"));
+        Long target;
+        try {
+            target = presetId != null && body.get("targetCents") != null
+                    ? new java.math.BigDecimal(String.valueOf(body.get("targetCents"))).longValueExact()
+                    : longOrNull(body.get("targetCents"));
+        } catch (ArithmeticException | NumberFormatException invalidTarget) {
+            throw cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception0(400, "目标值单位不合法");
+        }
         return success(tasks.create(post(), new PerfTaskService.TaskCommand(
                 str(body.get("period")), str(body.get("title")),
                 longOrNull(body.get("assigneeUserId")) == null ? 0 : longOrNull(body.get("assigneeUserId")),
                 str(body.get("assigneeName")), str(body.get("assigneeDept")), str(body.get("type")),
-                longOrNull(body.get("targetCents")) == null ? 0L : longOrNull(body.get("targetCents")),
-                localDate(body.get("due")), map(body.get("suggestion"))), requireIdem(idem)));
+                target == null ? 0L : target,
+                localDate(body.get("due")), map(body.get("suggestion")), presetId), requireIdem(idem)));
     }
 
     @GetMapping("/tasks/sources")
@@ -52,6 +61,20 @@ public class PerfTaskController {
     @PreAuthorize("@post.has('" + PerformancePermissions.MANAGE + "')")
     public CommonResult<List<Map<String, String>>> sources() {
         return success(tasks.sourceCatalog(post()));
+    }
+
+    @GetMapping("/tasks/options")
+    @Operation(summary = "标准绩效指标及其固定统计口径")
+    @PreAuthorize("@post.has('" + PerformancePermissions.MANAGE + "')")
+    public CommonResult<List<Map<String, String>>> taskOptions() {
+        return success(tasks.taskOptions(post()));
+    }
+
+    @GetMapping("/tasks/{id}/originals")
+    @Operation(summary = "当前权限下可核对的最近 50 条绩效原单")
+    @PreAuthorize("@post.has('" + PerformancePermissions.QUERY + "')")
+    public CommonResult<Map<String, Object>> taskOriginals(@PathVariable long id) {
+        return success(tasks.taskOriginals(post(), id));
     }
 
     @GetMapping("/tasks")
@@ -88,7 +111,8 @@ public class PerfTaskController {
                                                             @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         return success(tasks.completeManual(post(), id, new PerfTaskService.ManualDoneCommand(
                 str(body.get("note")),
-                body.get("photos") instanceof List<?> photos ? photos.stream().map(String::valueOf).toList() : List.of()),
+                Boolean.TRUE.equals(body.get("keepPhotos")) ? null :
+                        body.get("photos") instanceof List<?> photos ? photos.stream().map(String::valueOf).toList() : List.of()),
                 requireIdem(idem)));
     }
 

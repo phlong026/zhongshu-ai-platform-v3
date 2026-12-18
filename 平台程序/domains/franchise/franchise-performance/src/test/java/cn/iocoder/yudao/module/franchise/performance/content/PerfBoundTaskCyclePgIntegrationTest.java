@@ -106,13 +106,25 @@ class PerfBoundTaskCyclePgIntegrationTest extends FranchisePgIntegrationTest {
                     (203,?,?,503,'下个月','示例','2026-11-30T16:00Z','published','https://platform.example/three')
                     """, store.orgId(), author.userId(), outside.orgId(), author.userId(), store.orgId(), author.userId());
             currentPost.use(boss);
-            assertThat(tasks.create(boss, new PerfTaskService.TaskCommand(period, "发布两个视频", author.userId(),
-                    "客户端名字无效", "business", type, 200L, LocalDate.of(2026,11,30), null), "video-assignment"))
-                    .containsEntry("assigneeName", "测试原视频经办").containsEntry("status", "待核实")
+            var assigned = tasks.create(boss, new PerfTaskService.TaskCommand(period, "发布两个视频", author.userId(),
+                    "客户端名字无效", "business", type, 200L, LocalDate.of(2026,11,30), null), "video-assignment");
+            var assignedId = Long.parseLong(String.valueOf(assigned.get("id")));
+            assertThat(assigned).containsEntry("assigneeName", "测试原视频经办").containsEntry("status", "待核实")
                     .containsEntry("pendingCount", 1L).containsEntry("collected", null);
             currentPost.use(other);
             assertThat(tasks.list(other, period, "member", null, author.userId())).isEmpty();
+            assertThatThrownBy(() -> tasks.taskOriginals(other, assignedId)).isInstanceOf(ServiceException.class);
             currentPost.use(author);
+            var evidence = tasks.taskOriginals(author, assignedId);
+            assertThat(evidence).containsEntry("assigneeId", String.valueOf(author.userId()))
+                    .containsEntry("type", type).containsEntry("revision", assigned.get("revision"));
+            assertThat((List<?>) evidence.get("rows")).singleElement().satisfies(raw -> {
+                var row = (java.util.Map<?, ?>) raw;
+                assertThat(row.get("sourceType")).isEqualTo("publication");
+                assertThat(row.get("sourceId")).isEqualTo("201");
+                assertThat(row.get("pending")).isEqualTo(true);
+            });
+
             assertThatThrownBy(() -> cycles.list(author, period, false))
                     .isInstanceOf(ServiceException.class).hasMessageContaining("更新小程序");
             var first = cycles.submit(author, period, 0, "首条原单尚待核", 0L, "first-video-review", true);
