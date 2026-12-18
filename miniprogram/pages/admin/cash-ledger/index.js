@@ -45,7 +45,7 @@ Page({
     if(this.ownerRangeRequested&&(!this.ownerWindow||!(this.financePeriod||this.ownerPeriod).canRead(auth.currentApiPost())))
       return this.clear('当前身份或所选期间无效，请从原工作台重新进入');
     if (scope !== this.scope) { this.clear(); this.scope = scope; }
-    this.setData({ canOpenLedger: financeRole()&&!this.financeRange, ...(this.openEntries ? {view:'entries'} : {}) });
+    this.setData({ canOpenLedger: financeRole(), ...(this.openEntries ? {view:'entries'} : {}) });
     this.openEntries = false;
     const refresh = this.refreshOnResume;
     this.refreshOnResume = false;
@@ -208,7 +208,7 @@ Page({
     if (this.active()) this.setData({ view: 'summary' });
   },
   openLedger() {
-    if (this.active() && financeRole() && !this.financeRange) nav.open('/pages/admin/finance-desk/index?view=flows&tab=ledger&month=' + this.data.period);
+    if (this.active() && financeRole()) nav.open('/pages/admin/finance-desk/index?view=flows&tab=ledger&month=' + this.data.period);
   },
   toggleBucket(event) {
     if (!this.active()) return;

@@ -120,6 +120,8 @@ test('资金归集本周总览、明细与原单都传相同范围；老板旧�
  assert.equal(p.page.data.recordVerified,true);
  p.page.openSource(event({action:'originalUrl'}));
  assert.match(p.opened[0],/metric=expenseRefund&type=refund&id=35&range=week/);
+ assert.match(text(p.draw()),/月度流水与对账/);p.page.openLedger();
+ assert.match(p.opened[1],/view=flows&tab=ledger&month=2026-01$/);
  const owner=fixture('miniprogram/pages/admin/cash-ledger/index.js');owner.actor.post.roleCode='boss';
  owner.page.onLoad({period:month.period,range:'week',asOf});
  const pending=owner.page.onShow();

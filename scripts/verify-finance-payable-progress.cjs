@@ -98,6 +98,8 @@ function financeDeskHarness(data) {
       if (request.endsWith('/franchise/performance')) return { operating: {} };
       if (request.endsWith('/fr-web-link')) return {};
       if (request.endsWith('/view-container')) return { routeValue: value => value || '' };
+      if(request==='../../../utils/account')return {localDate:()=> '2026-12-18'};
+      if(request==='../../../utils/finance-home-period')return require('../miniprogram/utils/finance-home-period');
       throw new Error('unexpected require: ' + request);
     },
     console, Date, Promise
