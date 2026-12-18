@@ -83,13 +83,15 @@ class EngReschedulePreviewIntegrationTest extends FranchisePgIntegrationTest {
                 VALUES (?,?,?,?,'RECEIPT',?,3,1,'OK',?,?,?)
                 """, next(), owner.orgId(), project, receiptsSupply, "synthetic-b07-" + receiptsSupply, START.minusDays(5), next(), owner.userId());
         supply(movement, 3, "PENDING_TERMS", null, null);
-        jdbc.update("""
-                INSERT INTO fr_eng_material_movement(id,company_id,project_id,material_id,kind,quantity,author_user_id)
-                VALUES (?,?,?,?,'CONSUME',1,?)
-                """, next(), owner.orgId(), project, movement, owner.userId());
+        for (long id : List.of(movement, unknown, duplicate)) {
+            jdbc.update("""
+                    INSERT INTO fr_eng_material_movement(id,company_id,project_id,material_id,kind,quantity,author_user_id)
+                    VALUES (?,?,?,?,'CONSUME',1,?)
+                    """, next(), owner.orgId(), project, id, owner.userId());
+        }
         supply(duplicate, 3, "PENDING_TERMS", null, null);
         supply(duplicate, 3, "PENDING_TERMS", null, null);
-        supply(mismatch, 2, "PENDING_TERMS", null, null);
+        supply(mismatch, 2, "PENDING_TERMS", promise, null);
         supply(done, 3, "PENDING_TERMS", null, null);
 
         var before = sourceSnapshot();

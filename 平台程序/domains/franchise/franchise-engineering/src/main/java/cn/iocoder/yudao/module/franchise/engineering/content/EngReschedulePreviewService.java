@@ -131,18 +131,16 @@ public class EngReschedulePreviewService {
             boolean hasFlow, boolean mismatched, long delta) {
         FrEngSupplyDO supply = supplyRows.size() == 1 ? supplyRows.get(0) : null;
         MaterialDisposition state;
-        // An otherwise valid local promise or movement cannot reconcile a known wrong-project reference.
-        if (mismatched) {
-            state = MaterialDisposition.SOURCE_REVIEW;
-        } else if (FrEngMaterialDO.STATUS_CANCELLED.equals(row.getStatus()) || hasFlow) {
-            state = MaterialDisposition.KEEP_ORIGINAL;
-        } else if (supply == null || !FrEngMaterialDO.STATUS_SUBMITTED.equals(row.getStatus())) {
-            state = MaterialDisposition.SOURCE_REVIEW;
-        } else if (hasCommittedTerms(supply)) {
-            state = MaterialDisposition.KEEP_ORIGINAL;
-        } else if (!FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus())
-                || !Boolean.FALSE.equals(supply.getPaid()) || row.getQuantity() == null || supply.getQuantity() == null
+        if (!FrEngMaterialDO.STATUS_SUBMITTED.equals(row.getStatus())) {
+            state = FrEngMaterialDO.STATUS_CANCELLED.equals(row.getStatus()) || hasFlow
+                    ? MaterialDisposition.KEEP_ORIGINAL : MaterialDisposition.SOURCE_REVIEW;
+        } else if (mismatched || supply == null || row.getQuantity() == null || supply.getQuantity() == null
                 || row.getQuantity().signum() <= 0 || row.getQuantity().compareTo(supply.getQuantity()) != 0) {
+            // A local promise or movement does not resolve missing, conflicting or wrong-project original evidence.
+            state = MaterialDisposition.SOURCE_REVIEW;
+        } else if (hasFlow || hasCommittedTerms(supply)) {
+            state = MaterialDisposition.KEEP_ORIGINAL;
+        } else if (!FrEngSupplyDO.STATUS_PENDING_TERMS.equals(supply.getStatus()) || !Boolean.FALSE.equals(supply.getPaid())) {
             state = MaterialDisposition.SOURCE_REVIEW;
         } else {
             state = MaterialDisposition.UNORDERED_CANDIDATE;
