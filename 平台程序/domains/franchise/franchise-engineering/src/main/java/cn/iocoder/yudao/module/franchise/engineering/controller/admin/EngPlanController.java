@@ -3,16 +3,19 @@ package cn.iocoder.yudao.module.franchise.engineering.controller.admin;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.module.franchise.engineering.EngineeringPermissions;
 import cn.iocoder.yudao.module.franchise.engineering.content.EngPlanService;
+import cn.iocoder.yudao.module.franchise.engineering.content.EngReschedulePreviewService;
 import cn.iocoder.yudao.module.franchise.engineering.content.EngGateFailure;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -30,6 +33,8 @@ public class EngPlanController {
     private CurrentPost currentPost;
     @Resource
     private EngPlanService plans;
+    @Resource
+    private EngReschedulePreviewService reschedulePreviews;
 
     private PostSnapshot post() {
         return currentPost.require();
@@ -76,6 +81,14 @@ public class EngPlanController {
     public CommonResult<Map<String, Object>> savePlan(@PathVariable long id, @RequestBody Map<String, Object> body,
                                                       @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         return success(plans.savePlan(post(), id, nodeInputs(body.get("nodes")), requireIdem(idem), expectedPlanToken(body)));
+    }
+
+    @GetMapping("/{id}/plan/reschedule/preview")
+    @Operation(summary = "只读查看施工改期影响；仅标出未下单候选，不改原单")
+    @PreAuthorize("@post.has('" + EngineeringPermissions.WRITE + "')")
+    public CommonResult<EngReschedulePreviewService.Preview> reschedulePreview(@PathVariable long id,
+            @RequestParam int nodeIndex, @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate newStart) {
+        return success(reschedulePreviews.preview(post(), id, nodeIndex, newStart));
     }
 
     @PostMapping("/{id}/plan/reschedule")
