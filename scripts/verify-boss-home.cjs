@@ -53,7 +53,7 @@ function departmentBoard(request,total,area=request.department){
   return applyRange({metrics,department:area},request);
 }
 
-function departmentFixture() {
+function departmentFixture(withPane=false) {
   const fs=require('node:fs'),vm=require('node:vm'),Home=require('../miniprogram/utils/home-metrics');
   const state={session:1,post:{postId:'boss',orgId:'store',tenantId:'tenant',orgType:'store',roleCode:'boss'}},pending=[],navigation=[],app={globalData:{}};
   let definition,barDefinition,page;
@@ -76,13 +76,22 @@ function departmentFixture() {
   const controllerModule={exports:{}};
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/department/controller.js'),'utf8'),{module:controllerModule,require:dependencies,wx});
   definition=controllerModule.exports;
-  page={...definition,data:structuredClone(definition.data),route:'pages/admin/department/index',setData(patch){Object.assign(this.data,patch);}};
+  const applyData=function(patch){Object.assign(this.data,patch);};
+  let active;
+  if(withPane){
+    const workspaceModule={exports:{}};
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/owner-workspace.js'),'utf8'),{module:workspaceModule,require:dependencies,wx});
+    const pane=workspaceModule.exports.panel(definition);
+    page={...pane.methods,data:structuredClone(pane.data),properties:{active:true,area:'business'},setData:applyData};
+    pane.lifetimes.attached.call(page);
+    active=value=>{page.properties.active=value;pane.properties.active.observer.call(page);};
+  }else page={...definition,data:structuredClone(definition.data),route:'pages/admin/department/index',setData:applyData};
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/owner-nav/index.js'),'utf8'),{Component:value=>barDefinition=value,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page]});
   const bar={...barDefinition.methods,data:structuredClone(barDefinition.data),properties:{active:'business'},setData(patch){Object.assign(this.data,patch);}};
   const tap=area=>{bar.properties.active=page.data.area;bar.go({currentTarget:{dataset:{page:area}}});};
   const settle=async()=>{for(const item of pending.filter(x=>!x.done)){item.done=true;item.resolve(item.kind==='home'?{metrics:Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:1,cents:123400}]))}:item.kind==='members'?[{id:'m1',name:item.area+'同事',assigned:1,pending:0}]:{rows:[{id:item.area+'-1',title:item.area+'记录'}],total:1,more:false});}await flush();};
-  page.onLoad({area:'business'});
-  return {page,bar,tap,state,pending,navigation,app,settle};
+  if(!withPane)page.onLoad({area:'business'});
+  return {page,bar,tap,state,pending,navigation,app,settle,active};
 }
 
 test('owner department return preserves visible content and shares an in-flight refresh',async()=>{
@@ -1810,4 +1819,42 @@ test('老板工程和业务概况不等慢团队才展示，切换同月不重�
  held[1].fail({errMsg:'模拟团队接口慢后失败'});await business;
  assert.equal(page.data.summaryReady,true,'非权限型团队故障不应擦除已核指标');
  assert.match(page.data.rowsError,/模拟团队接口/);
+});
+
+test('老板业务真实嵌入面板：旧同月团队撤权不能被新周期复用盖掉，关闭已有原单入口',async()=>{
+ const h=departmentFixture(true),page=h.page;
+ await h.settle();
+ const refresh=page.reload(),revoked=h.pending.find(r=>r.kind==='members'&&!r.done);assert.ok(revoked);
+ revoked.done=true;
+ await clickRange(page,'week');
+ assert.equal(page.data.summaryReady,true);
+ assert.equal(page.data.viewReady,true);
+ page.showFocus();
+ const queued=departmentAction(page,n=>n.attrs?.bindtap==='original');
+ await h.settle();
+ h.active(false);
+ revoked.reject({statusCode:403,msg:'当前任职撤权'});await refresh;
+ assert.equal(page.data.viewReady,false);
+ assert.equal(page.data.summaryReady,false);
+ assert.equal(page.data.focus.length,0);
+ assert.match(page.data.error,/当前任职撤权/);
+ h.active(true);queued();page.openChannels();assert.equal(h.navigation.length,0);
+ await h.settle();
+});
+
+test('老板迟到的旧门店拒绝不擦新门店团队，也不擦更新请求已复核的团队',async()=>{
+ for(const lossOfScope of [true,false]){
+  const h=departmentFixture(),page=h.page;
+  page.onShow();await h.settle();
+  const refresh=page.reload(),late=h.pending.find(r=>r.kind==='members'&&!r.done);assert.ok(late);
+  late.done=true;
+  if(lossOfScope)h.state.post={...h.state.post,postId:'new-boss',orgId:'new-store'};
+  else page.onHide();
+  const newer=page.reload();
+  await h.settle();await newer;
+  assert.equal(page.data.viewReady,true);assert.equal(page.data.summaryReady,true);
+  late.reject({statusCode:403,msg:'旧请求拒绝'});await refresh;
+  assert.equal(page.data.viewReady,true);assert.equal(page.data.members.length,1);
+  assert.doesNotMatch(page.data.error,/旧请求拒绝/);
+ }
 });

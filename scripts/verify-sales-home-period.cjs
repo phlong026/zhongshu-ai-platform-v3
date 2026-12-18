@@ -240,3 +240,47 @@ test('业务金额冷切换显示等高加载块，热切换只复用同岗同�
  f.calls.at(-1).resolve({...month,asOf:'2026-03-02',endDateExclusive:'2026-03-03',metrics:facts(0)});await p;
  assert.equal(f.page.data.board.metrics.signed.value,'0');
 });
+
+test('晚到的同任职拒绝清掉回点复用的指标与明细，热切未发新请求不能当授权',async()=>{
+ const f=fixture();await homeValue(f);
+ const weekRead=select(f.page,'week');
+ await select(f.page,'month');assert.equal(f.calls.length,2);
+ assert.equal(f.page.data.board.metrics.signed.known,true);
+ f.calls[1].reject({statusCode:403});await weekRead;
+ assert.equal(f.page.data.board.metrics.signed.known,false);
+ assert.equal(f.page.data.board.metrics.followups.known,false);
+ assert.equal(f.page.data.businessWindow,null);
+ assert.match(f.page.data.error,/当前身份无法/);
+ open(f.page,'signed');open(f.page,'followups');assert.equal(f.opened.length,0);
+ const retry=f.page.load();assert.equal(f.calls[2].params.includeCurrent,true);
+ f.calls[2].resolve({...month,metrics:facts()});await retry;
+ assert.equal(f.page.data.board.metrics.signed.known,true);
+});
+
+test('晚到旧任职拒绝不清新任职，新精确验证的日期读也不被更早的拒绝覆盖',async()=>{
+ for(const changePost of [false,true]){
+  const f=fixture();await homeValue(f);
+  const stale=select(f.page,'week');
+  if(changePost)f.state.post={...f.state.post,postId:'new-post',orgId:'new-org'};
+  const current=select(f.page,'day');
+  f.calls[2].resolve({...day,metrics:facts(8700000)});await current;
+  f.calls[1].reject({statusCode:403});await stale;
+  assert.equal(f.page.data.businessWindow.range,'day');
+  assert.equal(f.page.data.board.metrics.signed.value,'8.7');
+  open(f.page,'signed');assert.match(f.opened.at(-1),/range=day&asOf=2026-03-01$/);
+ }
+});
+
+test('北京时间已经跨日：形状完整的旧日回包不上板不进原单，同日期重试才显示',async()=>{
+ const f=fixture();f.state.now=Date.parse('2026-03-01T16:01:00Z');
+ const boot=f.definition.lifetimes.attached.call(f.page);
+ f.calls[0].resolve({...month,metrics:facts(7200000)});await boot;
+ assert.equal(f.page.data.businessWindow,null);
+ assert.equal(f.page.data.board.metrics.signed.known,false);
+ assert.match(f.page.data.error,/概览暂时无法加载/);
+ open(f.page,'signed');assert.equal(f.opened.length,0);
+ const retry=f.page.load();
+ f.calls[1].resolve({...month,asOf:'2026-03-02',endDateExclusive:'2026-03-03',metrics:facts(7200000)});await retry;
+ assert.equal(f.page.data.board.metrics.signed.value,'7.2');
+ open(f.page,'signed');assert.match(f.opened.at(-1),/range=month&asOf=2026-03-02$/);
+});

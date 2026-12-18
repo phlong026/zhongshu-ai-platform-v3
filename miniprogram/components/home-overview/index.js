@@ -90,7 +90,21 @@ Component({
    this.publish(loading);
    if(!allowed){this.clearBusinessCache();this.__flight=null;return;}
    const includeCurrent=!rangeOnly||!this.__businessCurrent;
+   const version=this.__businessVersion=(this.__businessVersion||0)+1;
    const flight={key,promise:null};this.__flight=flight;
+   const denied=error=>{
+    if(!Business.denied(error))return false;
+    const now=context(this);
+    // A cached view is not a new permission check. A late denial still applies to this
+    // viewing authority unless a newer server read has explicitly validated it.
+    if(now.business&&now.identity===identity&&now.businessDay===businessDay&&this.__businessVerified<=version){
+     this.clearBusinessCache();
+     this.__flight=null;this.__scope=now.key;
+     if(this.__attached)this.publish({board:Business.board(),businessWindow:null,loading:false,lastSuccess:'',
+      error:'当前身份无法查看业务数据'});
+    }
+    return true;
+   };
    const alive=()=>{
     if(!this.__attached||this.__hidden||this.properties.suspended||this.__flight!==flight)return false;
     const now=context(this);
@@ -98,49 +112,42 @@ Component({
     this.clearBusinessCache();
     this.__scope=now.key;
     this.publish({board:now.business?Business.board():Home.view(now.role),businessWindow:null,loading:false,lastSuccess:'',
-     error:now.post?'工作身份已变化，请重新加载':'登录后查看业务数据'});
+     error:!now.post?'登录后查看业务数据':now.identity===identity?'统计日期已变化，请重新加载':'工作身份已变化，请重新加载'});
     return false;
    };
    flight.promise=(async()=>{
     try{
      const payload=await Business.home(http,range,includeCurrent);
      if(!alive())return;
-     const {window,metrics}=Business.readOverview(payload,range,includeCurrent);
+     const {window,metrics}=Business.readOverview(payload,range,includeCurrent,businessDay);
+     this.__businessVerified=version;
      if(includeCurrent)this.__businessCurrent={window,metrics};
      const success=shanghaiTime();
-     // Never reuse a period beyond the Shanghai date or authenticated view that produced it.
-     if(window.asOf===businessDay){
-      if(!this.__businessCache)this.__businessCache=new Map();
-      this.__businessCache.set(range,{window,metrics,expires:Date.now()+businessReuseMs,success});
-     }
+     if(!this.__businessCache)this.__businessCache=new Map();
+     this.__businessCache.set(range,{window,metrics,expires:Date.now()+businessReuseMs,success});
      this.publish({board:Business.board(metrics,this.__businessCurrent?.metrics),businessWindow:window,
       loading:false,error:'',lastSuccess:success});
     }catch(error){
-     if(!alive())return;
-     if(Business.unavailable(error)&&!Business.denied(error)){
+     if(denied(error)||!alive())return;
+     if(Business.unavailable(error)){
       // Older servers can keep current reminders, but their monthly numbers never stand in for an interval.
       if(!this.__businessCurrent&&(post.roleCode==='sales'||post.lead===true))try{
        const legacyMonth=Home.currentPeriod(),legacy=await Home.load('business',legacyMonth);
        if(!alive())return;
        if(legacy?.role==='business'&&legacy.period===legacyMonth&&legacy.metrics)this.__businessCurrent={window:null,metrics:legacy.metrics};
-      }catch(fallbackError){if(Business.denied(fallbackError))error=fallbackError;}
+      }catch(fallbackError){if(denied(fallbackError))return;}
       if(!alive())return;
-      if(!Business.denied(error)){
-       this.publish({board:Business.board({},this.__businessCurrent?.metrics),businessWindow:null,loading:false,
-        error:'当前服务暂不支持日周月年统计',lastSuccess:''});
-       return;
-      }
+      this.publish({board:Business.board({},this.__businessCurrent?.metrics),businessWindow:null,loading:false,
+       error:'当前服务暂不支持日周月年统计',lastSuccess:''});
+      return;
      }
-     const denied=Business.denied(error);
-     if(denied)this.clearBusinessCache();
-     this.publish({loading:false,error:error?.silent?'':denied?'当前身份无法查看业务数据':this.data.lastSuccess?
-      '概览暂时无法加载，显示上次数据':'概览暂时无法加载',
-      ...(denied?{board:Business.board(),businessWindow:null,lastSuccess:''}:{})});
+     this.publish({loading:false,error:error?.silent?'':this.data.lastSuccess?
+      '概览暂时无法加载，显示上次数据':'概览暂时无法加载'});
     }finally{if(this.__flight===flight)this.__flight=null;}
    })();
    return flight.promise;
   },
-  clearBusinessCache(){this.__businessCacheScope=null;this.__businessCurrent=null;this.__businessCache=null;},
+  clearBusinessCache(){this.__businessCacheScope=null;this.__businessCurrent=null;this.__businessCache=null;this.__businessVerified=0;},
   loadFinance({post,key,identity,finance}){
    const Finance=financeService();
    if(this.__financeIdentity!==identity){this.__financeIdentity=identity;this.__financeCurrent=null;}

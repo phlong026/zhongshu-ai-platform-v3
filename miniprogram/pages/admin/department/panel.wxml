@@ -24,7 +24,7 @@
     <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}"><view wx:if="{{busy&&!item.known}}" class="period-placeholder" aria-label="正在读取"/><block wx:else>{{item.value}}<text wx:if="{{item.known}}" class="unit">{{item.unit}}</text></block></view>
    </button>
   </view>
-  <button wx:if="{{area==='business'}}" class="line channel" bindtap="openChannels"><view class="channel-icon"><view/><view/><view/></view>{{ownerRange==='month'?'':'本月'}}渠道线索与原单<view class="chev end"/></button>
+  <button wx:if="{{area==='business'}}" class="line channel" bindtap="openChannels" disabled="{{!summaryReady}}"><view class="channel-icon"><view/><view/><view/></view>{{ownerRange==='month'?'':'本月'}}渠道线索与原单<view class="chev end"/></button>
  </view>
  <button class="message department-status" bindtap="reload" disabled="{{!error&&!rowsError}}" aria-live="polite">{{error||rowsError?(error||rowsError)+' · 重试':busy||refreshing?'更新中…':''}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>
  <block wx:if="{{viewReady||periodFrame}}">
