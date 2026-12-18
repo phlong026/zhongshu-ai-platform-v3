@@ -115,6 +115,8 @@ test('资金归集本周总览、明细与原单都传相同范围；老板旧�
  p.calls[1].resolve({...week,groupKey:'ALL',pageNo:1,pageSize:30,total:1,list:[row],revision:'r'});
  await promise;
  assert.ok(deepNodes(p.draw()).some(n=>n.tag==='owner-header'&&n.attrs.title==='期间资金归集'));
+ const entriesTab=deepNodes(p.draw()).find(n=>n.attrs?.bindtap==='group'&&n.attrs['data-key']==='ALL');
+ assert.ok(entriesTab);p.page[entriesTab.attrs.bindtap](event({key:entriesTab.attrs['data-key']}));
  p.page.select(event({key:'EXPENSE_REFUND:35'}));
  const record=p.page.loadRevisions();
  assert.equal(p.calls[2].params.rangeView,'finance');assert.equal(p.calls[2].params.id,'35');
@@ -122,7 +124,9 @@ test('资金归集本周总览、明细与原单都传相同范围；老板旧�
  assert.equal(p.page.data.recordVerified,true);
  p.page.openSource(event({action:'originalUrl'}));
  assert.match(p.opened[0],/metric=expenseRefund&type=refund&id=35&range=week/);
- assert.match(text(p.draw()),/月度流水与对账/);p.page.openLedger();
+ const reconciliation=deepNodes(p.draw()).find(n=>n.attrs?.bindtap==='openLedger');
+ assert.ok(reconciliation);assert.match(text([reconciliation]),/月度流水与对账/);
+ p.page[reconciliation.attrs.bindtap]();
  assert.match(p.opened[1],/view=flows&tab=ledger&month=2026-01$/);
  const owner=fixture('miniprogram/pages/admin/cash-ledger/index.js');owner.actor.post.roleCode='boss';
  owner.page.onLoad({period:month.period,range:'week',asOf});
