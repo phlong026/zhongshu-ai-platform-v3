@@ -5,6 +5,7 @@ const {sourceLine} = require('./cycle-version');
 
 const monthEnd = period => new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0)).toISOString().slice(0, 10);
 const validPeriod = period => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(period || ''));
+const originalContext = row => JSON.stringify([row.id,row.period,row.assigneeId,row.assigneeDept,row.type,row.revision]);
 
 function taskRows(rows, staff) {
   const names = Object.fromEntries(staff.map(person => [person.id, person.name]));
@@ -75,7 +76,8 @@ Page({
     }
     this.formScope = scope;
     if (P.online()) return this.refreshOnline();
-    this.setData({ ready: true, error: '请先登录后端账号', rows: [], taskCount: 0, tabs: [], staff: [] });
+    this.closeOriginals();
+    this.setData({ ready: true, refreshing:false, error: '请先登录后端账号', rows: [], taskCount: 0, tabs: [], staff: [] });
   },
   openCycle() {
     const view = this.data.view;
@@ -126,7 +128,7 @@ Page({
     const requested = this.requestedView || this.data.view;
     const alive=http.requestGuard('performance-tasks');
     const post=P.apiPost(),canManage=!!post&&['boss','owner'].includes(post.roleCode);
-    this.setData({canManage});
+    this.setData({canManage,refreshing:true});
     try {
       // 团队范围仅管理者可见可查——sales 等岗位点「团队任务」会被后端 1_116_000_000 拒绝，改落本人视角
       const view = requested === 'archive' ? 'archive' : requested === 'team' && canManage ? 'team' : requested === 'member' ? 'member' : 'mine';
@@ -143,6 +145,7 @@ Page({
       const archive = view === 'archive' ? P.archiveView(await P.api.tasks.archives(period)) : null;
       if(!alive())return;
       const rows = taskRows(raw, displayStaff);
+      if (this.data.originalTask && !rows.some(row=>originalContext(row)===this.data.originalTask.context)) this.closeOriginals();
       if(this.messageTaskId)rows.sort((a,b)=>Number(String(b.id)===this.messageTaskId)-Number(String(a.id)===this.messageTaskId));
       const myName = this.data.myName || '当前成员';
       const title = view === 'mine' ? myName + ' · 我的绩效' : view === 'member' ? myName + ' · 绩效目标'
@@ -157,7 +160,7 @@ Page({
         { id: 'archive', label: '任务归档' }
       ];
       this.setData({
-        ready: true, error: '', view, title, myName, memberStaffId: this.requestedMemberStaffId || '',
+        ready: true, refreshing:false, error: '', view, title, myName, memberStaffId: this.requestedMemberStaffId || '',
         period, periodEnd: monthEnd(period), tabs: view === 'member' ? [] : tabs, rows, taskCount: rows.length,
         types: [P.TYPES[0], ...catalog],
         typeIndex: [P.TYPES[0], ...catalog].findIndex(row => row.id === this.data.form.type),
@@ -175,7 +178,8 @@ Page({
     } catch (error) {
       if(!alive())return;
       const msg = P.errorText(error);
-      this.setData({ error: msg, ready: true, rows: [], taskCount:0, archive:null, archiveVersion:null, staff:[], candidateStaff:[] });
+      this.closeOriginals();
+      this.setData({ error: msg, ready: true, refreshing:false, rows: [], taskCount:0, archive:null, archiveVersion:null, staff:[], candidateStaff:[] });
       wx.showToast({ title: msg, icon: 'none' });
     }
   },
@@ -372,25 +376,33 @@ Page({
   cancelManual() { this.setData({evidenceTask:null, evidence:{note:''}}); },
   evidenceNote(event) { this.setData({'evidence.note':event.detail.value,error:''}); },
   async openOriginals(event) {
-    if (!this.data.ready || this.data.error || (this.requestedView && this.requestedView !== this.data.view)
+    if (!this.data.ready || this.data.refreshing || this.data.error || (this.requestedView && this.requestedView !== this.data.view)
         || (this.requestedPeriod && this.requestedPeriod !== this.data.period)) return;
     const task = this.data.rows.find(row => row.id === event.currentTarget.dataset.id);
     if (!task || task.type === 'manual') return;
-    const alive = http.requestGuard('performance-task-originals'), period = this.data.period;
-    const current = () => alive() && this.data.period === period && this.data.originalTask?.id === task.id;
+    const alive = http.requestGuard('performance-task-originals'), period = this.data.period, view = this.data.view;
+    const context = originalContext(task);
+    const current = () => alive() && this.data.period === period && this.data.view === view
+      && this.data.originalTask?.context === context && this.data.rows.some(row=>originalContext(row)===context);
     this.originalScope = current;
-    this.setData({originalTask:{id:task.id,title:task.title,loading:true}});
+    this.setData({originalTask:{context,id:task.id,title:task.title,loading:true}});
     try {
       const result = await P.api.tasks.originals(task.id);
-      if (current()) this.setData({originalTask:{id:task.id,title:task.title,
-        rows:result.map(row => sourceLine(row, P.apiPost()?.roleCode, task.unit))}});
+      if (!current()) return;
+      if (!result || originalContext(result) !== context || !Array.isArray(result.rows)) {
+        this.closeOriginals();
+        this.fail('任务已更新，请刷新后查看原单');
+        return;
+      }
+      this.setData({originalTask:{context,id:task.id,title:task.title,
+        rows:result.rows.map(row => sourceLine(row, P.apiPost()?.roleCode, task.unit))}});
     } catch (error) {
       if (current()) this.setData({'originalTask.loading':false,'originalTask.error':P.errorText(error)});
     }
   },
   closeOriginals() { this.originalScope = null; this.setData({originalTask:null}); },
   openSource(event) {
-    if (!this.originalScope?.()) return;
+    if (!this.data.ready || this.data.refreshing || this.data.error || !this.originalScope?.()) return;
     const key = event.currentTarget.dataset.key;
     const url = this.data.originalTask?.rows?.find(row=>row.key===key)?.url;
     if (url) wx.navigateTo({ url, fail: () => this.fail('原单暂无法打开，请稍后重试') });

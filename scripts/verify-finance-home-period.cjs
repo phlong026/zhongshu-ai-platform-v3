@@ -43,11 +43,12 @@ test('财务真实 WXML 默认月、日周月年同一行；周跨年点击金�
  assert.equal(f.calls[0].params.includeCurrent,true);assert.equal(f.calls[0].params.receivableView,'verified-v1');
  f.calls[0].resolve(payload(month));await p;
  assert.match(text(f.draw()),/收支概览/);
- const nodes=deepNodes(f.draw()),buttons=nodes.filter(n=>n.attrs?.bindtap==='changeFinanceRange');
+ const nodes=deepNodes(f.draw()),buttons=nodes.filter(n=>n.attrs?.class?.split(' ').includes('range-choice'));
  assert.deepEqual(buttons.map(n=>n.attrs['data-range']),['day','week','month','year']);
  assert.deepEqual(buttons.filter(n=>n.attrs['aria-pressed']).map(n=>n.attrs['data-range']),['month']);
- assert.equal(buttons[0].parent.parent.attrs.class,'overview-heading');
- f.page.changeFinanceRange(event({range:buttons[1].attrs['data-range']}));
+ assert.equal(buttons[0].parent.parent.parent.attrs.class,'overview-heading');
+ assert.equal(buttons[0].parent.parent.attrs['bind:change'],'changeFinanceRange');
+ f.page.changeFinanceRange({detail:{value:buttons[1].attrs['data-range']}});
  assert.deepEqual(f.emitted.map(([a,b])=>[a,b.value]),[['rangechange','week']]);
  p=range(f,'week');
  assert.equal(f.calls[1].params.includeCurrent,false);

@@ -459,13 +459,17 @@ test('切换月份后，上月任务的迟到响应不会填回新的月份',asy
 });
 
 
+const contractEvidence = (task, override={}) => ({
+  id:task.id,period:task.period,assigneeId:task.assigneeUserId,assigneeDept:task.assigneeDept,
+  type:task.type,revision:task.revision,...override,rows:[{key:'contract:55',sourceType:'contract',sourceId:'55',
+    customerId:'10',date:'2026-11-11',value:'100',type:task.type}]
+});
 test('本人只有一张进度卡且可以追溯原单，归档单独显示版本又不会自动提交', async()=>{
-  const row={id:'8',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
+  const row={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
     status:'进行中',unit:'单',assigneeUserId:'7',assigneeName:'示例成员',assigneeDept:'business',due:'2026-11-30'};
   const env=await setup('boss',(url,options)=>{
     if(url.endsWith('/tasks')) return [row];
-    if(url.endsWith('/8/originals')) return [{key:'contract:55',sourceType:'contract',sourceId:'55',
-      customerId:'10',date:'2026-11-11',value:'100',type:row.type}];
+    if(url.endsWith('/8/originals')) return contractEvidence(row);
     if(url.endsWith('/tasks/archives')) return {archives:[{archiveNo:2,tasks:[row]},
       {archiveNo:1,tasks:[{...row,collected:0}]}],needsRevision:false};
   });
@@ -496,7 +500,7 @@ test('本人只有一张进度卡且可以追溯原单，归档单独显示版�
 });
 
 test('换月立刻隐藏上个月原单，迟到数据不能恢复旧原单入口', async()=>{
-  const prior={id:'8',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
+  const prior={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
     status:'进行中',unit:'单',assigneeUserId:'7',assigneeDept:'business',due:'2026-11-30'};
   const env=await setup('boss',(url,options)=>url.endsWith('/tasks')&&options.data.period==='2026-11'?[prior]:undefined);
   const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
@@ -518,12 +522,65 @@ test('换月立刻隐藏上个月原单，迟到数据不能恢复旧原单入�
   assert.equal(originalRequests,1);
   delayed.success({statusCode:200,data:{code:0,data:[]}});
   await flush();
-  lateOriginal.success({statusCode:200,data:{code:0,data:[{key:'contract:55',sourceType:'contract',sourceId:'55',
-    customerId:'10',date:'2026-11-11',value:'100',type:prior.type}]}});
+  lateOriginal.success({statusCode:200,data:{code:0,data:contractEvidence(prior)}});
   await previousOpen;await flush();
   assert.equal(page.data.period,'2026-12');
   assert.equal(page.data.originalTask,null);
   assert.equal(await ui.$('[bindtap="openOriginals"]'),null);
+});
+
+test('任务被重新分配、过滤或明确拒权时关闭旧原单并阻断旧链接', async()=>{
+  const row={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
+    status:'进行中',unit:'单',assigneeUserId:'7',assigneeDept:'business',due:'2026-11-30'};
+  const env=await setup('boss',(url)=>{
+    if(url.endsWith('/tasks'))return [row];
+    if(url.endsWith('/originals'))return contractEvidence(row);
+  });
+  const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
+  await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  const saved=wx.request, oldNavigateTo=wx.navigateTo, outbound=[];
+  let taskRequest,outcome='filtered';
+  wx.request=options=>{
+    if(options.url.endsWith('/tasks'))taskRequest=options;
+    else saved(options);
+    return {abort(){}};
+  };
+  wx.navigateTo=({url})=>outbound.push(url);
+  for(const state of ['filtered','reassigned','denied']){
+    outcome=state;
+    const refreshing=page.refreshOnline();
+    page.openSource({currentTarget:{dataset:{key:'contract:55'}}});
+    assert.deepEqual(outbound,[]);
+    taskRequest.success(outcome==='denied'?{statusCode:403,data:{code:403,msg:'权限已收回'}}:
+      {statusCode:200,data:{code:0,data:outcome==='reassigned'?[{...row,assigneeUserId:'9'}]:[]}});
+    await refreshing;await flush();
+    assert.equal(page.data.originalTask,null);
+    if(outcome==='reassigned') assert.equal(page.data.rows[0].assigneeId,'9');
+    else assert.deepEqual(page.data.rows,[]);
+    page.openSource({currentTarget:{dataset:{key:'contract:55'}}});
+    assert.deepEqual(outbound,[]);
+    if(outcome!=='denied'){
+      wx.request=saved;
+      await page.refreshOnline();
+      await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+      assert.equal(page.data.originalTask.id,'8');
+      wx.request=options=>{if(options.url.endsWith('/tasks'))taskRequest=options;else saved(options);return {abort(){}};};
+    }
+  }
+  wx.navigateTo=oldNavigateTo;
+});
+
+test('服务器回执与当前任务归属或版本不同，即使列表没有刷新也不展开原单', async()=>{
+  const row={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',
+    assigneeUserId:'7',assigneeDept:'business',due:'2026-11-30'};
+  const env=await setup('boss',url=>{
+    if(url.endsWith('/tasks'))return [row];
+    if(url.endsWith('/originals'))return contractEvidence(row,{assigneeId:'9',revision:'2'});
+  });
+  const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
+  await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  assert.equal(page.data.originalTask,null);
+  assert.match(page.data.error,/任务已更新/);
 });
 
 test('总部我的使用真实资料与四个现有入口，切回总部财务恢复原个人页', async () => {

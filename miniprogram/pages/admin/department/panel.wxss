@@ -58,10 +58,12 @@
 .owner-department-panel .filters button{flex:1;padding:0 6rpx;color:#625b54;border-radius:14rpx;background:#f7f5f2}
 .owner-department-panel .filters .active{background:#f6e9da;color:#804015;font-weight:600}
 
-.owner-department-panel .dashboard .owner-range{display:flex;align-items:center;justify-content:center}
-.owner-department-panel .dashboard .month-choice{box-sizing:border-box;gap:5rpx;padding:0 10rpx;white-space:nowrap}
 
-.owner-department-panel .owner-month-slot{flex:0 0 128rpx;box-sizing:border-box}
-.owner-department-panel .owner-month-slot .owner-range{width:100%;padding:0 4rpx}
 .owner-department-panel .dashboard .department-status{box-sizing:border-box;height:44rpx;line-height:44rpx;padding:0 8rpx;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .owner-department-panel .dashboard .department-empty{box-sizing:border-box;display:grid;place-items:center}
+
+.owner-department-panel .department-title{white-space:nowrap}
+.owner-department-panel .department-date{display:flex;align-items:center;box-sizing:border-box;height:44px;white-space:nowrap;font-size:23rpx;color:#655c55}
+.owner-department-panel .department-date .month-choice{display:flex;align-items:center;gap:5rpx;height:44px;color:var(--brown)}
+.owner-department-panel .big-value{height:78rpx;line-height:78rpx;overflow:hidden;text-overflow:ellipsis}
+.owner-department-panel .period-placeholder{display:inline-block;vertical-align:middle;width:54%;height:18rpx;border-radius:6rpx;background:#f3ede7}

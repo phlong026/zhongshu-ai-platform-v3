@@ -1402,6 +1402,91 @@ test('互转的两端排除普通退款，员工垫付仍可退回', () => {
   assert.deepEqual(J.refundOptions([original('2'),original('employee')],rows,'payment').map(row=>row.id),['employee']);
 });
 
+test('费用分摊从公司日常账进入：比例后缀不进入草稿，键盘开合不影响提交，金额模式保留', async t => {
+  const h = harness(), { page } = h, { render } = require('./role-page-runtime.cjs');
+  const http = require('../miniprogram/api/http');
+  t.mock.method(http, 'sessionGuard', () => () => true);
+  let afterRender, saved, scrolls = 0, keyboard;
+  const oldWx = global.wx;
+  global.wx = h.wx;
+  h.wx.pageScrollTo = options => {
+    assert.deepEqual({ ...options }, { scrollTop: 0, duration: 0 });
+    scrolls++;
+  };
+  h.wx.onKeyboardHeightChange = fn => { keyboard = fn; };
+  h.wx.offKeyboardHeightChange = () => {};
+  const Keyboard = require('../miniprogram/utils/finance-keyboard');
+  Keyboard.start(page);
+  try {
+    const setData = page.setData;
+    page.setData = function (patch, cb) {
+      setData.call(this, patch);
+      if (cb) afterRender = cb;
+    };
+    const pathToDesk = path.resolve('miniprogram/pages/admin/finance-desk/index.wxml');
+    const suite = () => qFlat(render(pathToDesk, page.data));
+    const byClass = (selector, tree = suite()) => tree.find(n => String(n.attrs?.class || '').split(/\s+/).includes(selector));
+    const click = (node, kind, detail = {}) => page[node.attrs['bind' + kind]]({
+      currentTarget: { dataset: Object.fromEntries(Object.entries(node.attrs).filter(([k]) => k.startsWith('data-')).map(([k,v]) => [k.slice(5),v])) },
+      detail
+    });
+    t.mock.method(http, 'get', async url => url.endsWith('/allocation-sources')
+      ? { list: [{ id:'11', name:'挖机费用', amount_cents:120000, date:1797523200000 }], hasMore:false }
+      : { source:{ total_cents:120000 }, version:2, shares:[], history:[] });
+    t.mock.method(http, 'post', async (url, body) => { saved = { url, body }; return { version:3 }; });
+    page.loadBookLedger = () => {};
+    page.setData({ ready:true, designReceiptForm:null, journeyDeclaration:null, journeyResult:null, wbForm:null, registerType:'',
+      ledgerSplit:null, ledgerFundsForm:null, ledgerCategoryOpen:false, ledgerSpending:false,
+      bookScope:'company', bookName:'公司日常账', bookMonth:'2026-12',
+      bookResult:{ ledgerBusinessVersion:1, allocationSourcesPaged:true }, companyLedger:{ entries:[], metrics:[] } });
+    const open = suite().find(n => n.attrs?.bindtap === 'openSplitPreview');
+    assert(open);
+    assert.equal(byClass('ledger-split-content'), undefined);
+    await click(open, 'tap');
+    assert.equal(scrolls, 0);
+    afterRender();
+    assert.equal(scrolls, 1);
+    assert.equal(byClass('ledger-split-header').attrs['inline-action'], true);
+    assert(byClass('ledger-split-content'));
+    assert.match(qText(suite().filter(n => n.tag === '#text')), /挖机费用[\s\S]*1797523200000/);
+    const header = path.resolve('miniprogram/components/brand-header/index.wxml');
+    const headerNodes = inlineAction => qFlat(render(header, { action:true, inlineAction, statusHeight:20 }));
+    assert(byClass('action-spacer', headerNodes(false)));
+    assert.equal(byClass('action-spacer', headerNodes(true)), undefined);
+
+    await click(suite().find(n => n.attrs?.bindchange === 'addSplitProject'), 'change', { value:0 });
+    assert.equal(byClass('ledger-inline-input').attrs.placeholder, '填金额（元）');
+    assert.equal(byClass('ledger-percent-unit'), undefined);
+    await click(byClass('ledger-inline-input'), 'input', { value:'125.50' });
+    assert.equal(page.data.ledgerSplit.assigned, '125.50');
+
+    await click(suite().find(n => n.attrs?.['data-mode'] === 'percent'), 'tap');
+    assert.equal(byClass('ledger-inline-input'), undefined);
+    assert.equal(qText([byClass('ledger-percent-unit')]).trim(), '%');
+    keyboard({ height:280 });
+    assert(byClass('ledger-editing'));
+    await click(byClass('ledger-percent-input'), 'input', { value:'100' });
+    assert.equal(byClass('ledger-percent-input').attrs.value, '100');
+    keyboard({ height:0 });
+    assert.equal(byClass('ledger-editing'), undefined);
+    assert.equal(byClass('ledger-percent-input').attrs.value, '100');
+    assert.equal(page.data.ledgerSplit.assigned, '1,200.00');
+    await click(suite().find(n => n.attrs?.bindinput === 'editSplitReason'), 'input', { value:'按台班分摊' });
+    const submit = suite().find(n => n.attrs?.bindtap === 'showSplitPreview');
+    assert.equal(Boolean(submit.attrs.disabled), false);
+    await click(submit, 'tap');
+    assert(saved.url.endsWith('/payables/11/allocations'));
+    assert.deepEqual(JSON.parse(JSON.stringify(saved.body)), {
+      expectedVersion:2, expectedSourceCents:120000, reason:'按台班分摊',
+      shares:[{ projectId:'9007199254740999', amountCents:120000, basis:'' }]
+    });
+    assert.equal(page.data.ledgerSplit, null);
+  } finally {
+    Keyboard.stop(page);
+    global.wx = oldWx;
+  }
+});
+
 test('分摊通过独立分页选取月初原单，保留项目依据和归档份额', async t => {
   const {page}=harness(), http=require('../miniprogram/api/http');
   const oldWx=global.wx;global.wx={pageScrollTo(){},showToast(){}};

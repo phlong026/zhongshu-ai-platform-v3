@@ -60,7 +60,7 @@
       <text wx:if="{{item.historicalPhotoIds}}" class="history">历史凭据编号：{{item.historicalPhotoIds}}</text>
       <text wx:if="{{view==='team'&&item.historyText}}" class="history">{{item.historyText}}</text>
       <view class="task-actions">
-        <button wx:if="{{item.type!=='manual'}}" data-id="{{item.id}}" bindtap="openOriginals">查看原单</button>
+        <button wx:if="{{item.type!=='manual'}}" data-id="{{item.id}}" bindtap="openOriginals" disabled="{{refreshing}}">查看原单</button>
         <button wx:if="{{view==='team'&&!item.frozen}}" data-id="{{item.id}}" bindtap="beginReassign">改派</button>
         <button wx:if="{{view==='mine'&&item.type==='manual'&&!item.frozen}}" data-id="{{item.id}}" bindtap="beginManual">{{item.manualDone?'更新反馈':'反馈完成'}}</button>
       </view>

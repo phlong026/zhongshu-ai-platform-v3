@@ -1,9 +1,7 @@
 <view class="eng-overview">
  <view class="eng-overview-head">
   <text class="eng-overview-title">工程概览</text>
-  <view class="eng-ranges" aria-role="group" aria-label="工程指标统计周期">
-   <button wx:for="{{choices}}" wx:key="key" class="eng-range {{range===item.key?'selected':''}}" data-range="{{item.key}}" bindtap="select" aria-pressed="{{range===item.key}}" aria-label="按{{item.label}}">{{item.label}}</button>
-  </view>
+  <period-switch value="{{range}}" label="选择工程统计期间" bind:change="select"/>
  </view>
  <view class="eng-current-grid">
   <button wx:for="{{current}}" wx:key="key" class="eng-current" data-key="{{item.key}}" bindtap="openCurrent" disabled="{{!item.enabled||currentLoading}}" aria-label="{{item.label}} {{item.value}}{{item.unit}}，截至今天">
