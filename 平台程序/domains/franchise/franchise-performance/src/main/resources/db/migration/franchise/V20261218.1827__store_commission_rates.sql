@@ -7,10 +7,12 @@ CREATE TABLE fr_perf_store_commission_rate (
     engineering_bps integer NOT NULL CHECK (engineering_bps BETWEEN 0 AND 10000),
     author_user_id bigint NOT NULL,
     author_post_id bigint NOT NULL,
-    effective_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- Explicit Shanghai midnight; an older writer omitting this field fails closed.
+    effective_at timestamptz NOT NULL CHECK ((effective_at AT TIME ZONE 'Asia/Shanghai')::time = TIME '00:00:00'),
     UNIQUE (company_id,revision),
     UNIQUE (company_id,id)
-);
+);CREATE INDEX fr_perf_store_commission_rate_active
+    ON fr_perf_store_commission_rate(company_id,effective_at DESC,revision DESC);
 
 -- Existing per-contract rules remain unchanged. A generated rule freezes the effective version on first confirmation.
 ALTER TABLE fr_perf_contract_rule

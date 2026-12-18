@@ -21,6 +21,11 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.*;
@@ -35,6 +40,14 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
     ContractCommissionService service;
     PostSnapshot boss,finance,sales,engineer;
     long org;
+    MutableClock clock;
+    private static final class MutableClock extends Clock {
+        private Instant now=Instant.now();
+        @Override public ZoneId getZone() {return ZoneOffset.UTC;}
+        @Override public Clock withZone(ZoneId zone) {return Clock.fixed(now,zone);}
+        @Override public Instant instant() {return now;}
+        void at(String moment) {now=Instant.parse(moment);}
+    }
 
     @BeforeEach void prepare() {
         var store=fixture.store();
@@ -94,7 +107,8 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
                 """,id,post.orgId(),cmd.sourceProjectId(),cmd.amountCents(),cmd.agreementRef(),cmd.agreementRef(),cmd.recipient());
             return id;
         };
-        service=new ContractCommissionService(jdbc,commands,payables,currentPost,directory,assets,accounts);
+        clock=new MutableClock();
+        service=new ContractCommissionService(jdbc,commands,payables,currentPost,directory,assets,accounts,clock);
         as(boss);
     }
     void as(PostSnapshot p) {
@@ -149,15 +163,151 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThatThrownBy(()->service.storeRates(boss)).isInstanceOf(ServiceException.class);
     }
 
+    @Test void shanghaiMidnightAndSameDayLatestRevisionAreStableAcrossBossReplay() {
+        // PostgreSQL session timezone must not govern the store's calendar.
+        jdbc.execute("SET LOCAL TIME ZONE 'America/Los_Angeles'");
+        clock.at("2026-01-01T15:59:57Z");
+        var submitted=new SaveStoreRates(0,"100","200");
+        var first=service.saveStoreRates(boss,submitted,"boss-a-original");
+        assertThat(first.policyMode()).isEqualTo("NEXT_SHANGHAI_DAY");
+        assertThat(first.current()).isNull();
+        assertThat(first.pending()).isEqualTo(new RateVersion(1,100,200,"2026-01-02"));
+
+        var anotherBoss=fixture.post(org,"boss",null);
+        jdbc.update("INSERT INTO system_users VALUES(?,61,'门店老板B',0,0)",anotherBoss.userId());
+        as(anotherBoss);
+        clock.at("2026-01-01T15:59:59Z");
+        var second=service.saveStoreRates(anotherBoss,new SaveStoreRates(1,"120","250"),"boss-b-original");
+        assertThat(second.current()).isNull();
+        assertThat(second.pending()).isEqualTo(new RateVersion(2,120,250,"2026-01-02"));
+
+        as(boss);
+        clock.at("2026-01-01T16:00:00Z");
+        var afterMidnight=service.saveStoreRates(boss,submitted,"boss-a-original");
+        assertThat(afterMidnight.pending()).isNull();
+        assertThat(afterMidnight.current()).isEqualTo(second.pending());
+        assertThat(afterMidnight.businessBps()).isEqualTo(120);
+        assertThat(afterMidnight.engineeringBps()).isEqualTo(250);
+        assertThat(jdbc.queryForList("""
+            SELECT effective_at::text FROM fr_perf_store_commission_rate WHERE company_id=? ORDER BY revision
+            """,String.class,org)).containsExactly("2026-01-01 08:00:00-08","2026-01-01 08:00:00-08");
+
+        var dayTwo=service.saveStoreRates(boss,new SaveStoreRates(2,"130","260"),"new-day-edit");
+        assertThat(dayTwo.current()).isEqualTo(second.pending());
+        assertThat(dayTwo.pending()).isEqualTo(new RateVersion(3,130,260,"2026-01-03"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_perf_store_commission_rate WHERE company_id=?",Long.class,org)).isEqualTo(3);
+    }
+
+    @Test void formalPaperDateNotSignatureAuditTimeOrReceiptTimeChoosesTheRate() {
+        clock.at("2026-01-01T02:00:00Z");
+        service.saveStoreRates(boss,new SaveStoreRates(0,"100","200"),"day-one-a");
+        clock.at("2026-01-01T15:59:59Z");
+        service.saveStoreRates(boss,new SaveStoreRates(1,"120","250"),"day-one-b");
+        clock.at("2026-01-01T16:00:00Z");
+        service.saveStoreRates(boss,new SaveStoreRates(2,"500","700"),"day-two");
+        markSignedBy(sales); // System registration is much later than every original signing date below.
+        as(finance);
+        pay(91,101,10000);
+        for (String old : List.of("2025-12-30","2026-01-01")) {
+            jdbc.update("UPDATE fr_sale_contract SET signed_date=?::date WHERE id=2",old);
+            assertThat(service.list(finance)).isEmpty();
+        }
+        jdbc.update("UPDATE fr_sale_contract SET signed_date=NULL WHERE id=2");
+        assertThat(service.list(finance)).isEmpty();
+        jdbc.update("UPDATE fr_sale_contract SET signed_date='2026-01-03' WHERE id=2");
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.amountCents()).isEqualTo(500));
+        jdbc.update("UPDATE fr_sale_contract SET signed_date='2026-01-02' WHERE id=2");
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.amountCents()).isEqualTo(120));
+        assertThat(service.release(finance,exact("BUSINESS","receipt:91"),"release-with-day-one-rule")).isTrue();
+
+        as(boss);
+        clock.at("2026-01-12T00:00:00Z");
+        service.saveStoreRates(boss,new SaveStoreRates(3,"900","900"),"new-rate-after-confirmation");
+        as(finance);
+        assertThat(automaticRow("BUSINESS")).containsEntry("rateBps",120);
+        assertThat(jdbc.queryForList("SELECT total_cents FROM fr_fin_payable",Long.class)).containsExactly(120L);
+    }
+
+    @Test void databaseRejectsAnOldRateWriterWithoutAnExplicitNextDayMidnight() {
+        assertThatThrownBy(()->jdbc.update("""
+            INSERT INTO fr_perf_store_commission_rate
+                (id,company_id,revision,business_bps,engineering_bps,author_user_id,author_post_id)
+            VALUES(?,?,?,?,?,?,?)
+            """,IdWorker.getId(),org,1,100,200,boss.userId(),boss.postId())).hasStackTraceContaining("effective_at");
+    }
+
+    void prepareEngineeringClaimWithoutSigningAudit() {
+        as(boss);
+        clock.now=Instant.now().minus(45,ChronoUnit.DAYS);
+        service.saveStoreRates(boss,new SaveStoreRates(0,"0","500"),"store-rate");
+        link();
+        top();
+        as(finance);
+        pay(91,102,2050);
+        pay(92,103,3000);
+    }
+
+    void duplicateFormalSigningAudit() {
+        jdbc.update("""
+            INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,revision,command,org_id,actor_user_id,
+                actor_post_id,actor_role_code,payload_hash,occurred_at)
+            SELECT ?,domain,aggregate_type,aggregate_id,revision+1,command,org_id,actor_user_id,
+                actor_post_id,actor_role_code,payload_hash,occurred_at
+            FROM pf_command_event WHERE org_id=? AND aggregate_type='fr-sale-contract' AND aggregate_id=2
+                AND command='sale-contract-sign'
+            """,IdWorker.getId(),org);
+    }
+
+    private void assertAutomaticEngineeringUnavailable() {
+        assertThat(service.list(finance)).isEmpty();
+        assertThat(StoreCommissionFacts.reservesProject(jdbc,org,3)).isFalse();
+        assertThatThrownBy(()->service.release(finance,new ConfirmRelease("store:2:ENGINEERING","stale",true,"topping"),"blocked"))
+                .isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Integer.class)).isZero();
+    }
+
+    @Test void missingFormalEventCannotGenerateOrReserveEngineeringCommission() {
+        prepareEngineeringClaimWithoutSigningAudit();
+        assertAutomaticEngineeringUnavailable();
+    }
+
+    @Test void duplicateFormalEventsCannotGenerateOrReserveEngineeringCommission() {
+        prepareEngineeringClaimWithoutSigningAudit();
+        markSignedBy(sales);
+        duplicateFormalSigningAudit();
+        assertAutomaticEngineeringUnavailable();
+    }
+
+    @Test void uniqueFormalEventAllowsEngineeringByActualSigningDate() {
+        prepareEngineeringClaimWithoutSigningAudit();
+        // An event is required, but its timestamp is identity/audit evidence, not the rate-selection date.
+        markSignedBy(sales);
+        assertThat(StoreCommissionFacts.reservesProject(jdbc,org,3)).isTrue();
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.appPath()).contains("commissionFact=topping"));
+        assertThat(service.release(finance,exact("ENGINEERING","topping"),"engineer-unique")).isTrue();
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable",Long.class)).isEqualTo(502L);
+    }
+
+    @Test void olderPerContractRuleStillWorksWithoutNewFormalEventProof() {
+        prepareEngineeringClaimWithoutSigningAudit();
+        as(boss);
+        assertThat(service.saveRule(boss,rule(engineer),"old-rule")).isTrue();
+        as(finance);
+        assertThat(service.release(finance,release(),"old-release")).isTrue();
+        assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable",Long.class)).isEqualTo(100L);
+        assertThat(jdbc.queryForObject("SELECT store_rate_id FROM fr_perf_contract_rule WHERE company_id=?",Long.class,org)).isNull();
+    }
+
     void enableAutomatic() {
         as(boss);
+        clock.now=Instant.now().minus(45,ChronoUnit.DAYS); // Existing fixture signs 40 days ago.
         service.saveStoreRates(boss,new SaveStoreRates(0,"1000","500"),"store-rate");
         markSignedBy(sales);
     }
 
     void markSignedBy(PostSnapshot signer) {
         var id=IdWorker.getId();
-        // Existing sign command occupies this audit point. Use wall-clock time after the new rate.
+        // Match the immutable formal signing event and actor; its wall-clock time is not a rate selector.
         jdbc.update("""
             INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,revision,command,org_id,actor_user_id,
                                          actor_post_id,actor_role_code,payload_hash,occurred_at)
@@ -254,10 +404,12 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
     @Test void unsignedHistoryAndDelegatedSigningDoNotGuessAssignees() {
         as(boss);
         markSignedBy(sales);
+        clock.now=Instant.now().minus(39,ChronoUnit.DAYS);
         service.saveStoreRates(boss,new SaveStoreRates(0,"1000","500"),"store-rate");
         as(finance);
         pay(10,101,1000);
         assertThat(service.list(finance)).isEmpty();
+        jdbc.update("UPDATE fr_sale_contract SET signed_date=current_date-37 WHERE id=2");
         jdbc.update("DELETE FROM pf_command_event WHERE command='sale-contract-sign' AND org_id=?",org);
         markSignedBy(finance);
         assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.status()).isEqualTo("暂停核算"));
@@ -267,6 +419,7 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test void engineeringBothOrdersAndLatestRateDoNotReplaceTheSigningSnapshot() {
         enableAutomatic();
+        clock.now=Instant.now();
         service.saveStoreRates(boss,new SaveStoreRates(1,"1000","9000"),"changed-rate");
         link();
         as(finance);

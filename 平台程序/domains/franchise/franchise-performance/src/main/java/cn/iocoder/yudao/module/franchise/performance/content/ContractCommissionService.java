@@ -19,6 +19,7 @@ import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import cn.iocoder.yudao.module.platform.workflow.TodoItem;
 import cn.iocoder.yudao.module.platform.workflow.TodoProvider;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -26,12 +27,17 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
 /** The same projection drives the boss view, finance tasks, release confirmation and payment guard. */
 @Service
 public class ContractCommissionService implements TodoProvider {
+    private static final ZoneId SHANGHAI=ZoneId.of("Asia/Shanghai");
+    private final Clock clock;
     private final JdbcTemplate jdbc;
     private final FranchiseCommands commands;
     private final PerformancePayablePort payables;
@@ -40,9 +46,17 @@ public class ContractCommissionService implements TodoProvider {
     private final AssetAccessPort assets;
     private final StoreServiceAccountPort accounts;
 
+    @Autowired
     public ContractCommissionService(JdbcTemplate jdbc, FranchiseCommands commands, PerformancePayablePort payables,
                                      CurrentPost current, SystemDirectory directory, AssetAccessPort assets,
                                      StoreServiceAccountPort accounts) {
+        this(jdbc,commands,payables,current,directory,assets,accounts,Clock.systemUTC());
+    }
+
+    ContractCommissionService(JdbcTemplate jdbc, FranchiseCommands commands, PerformancePayablePort payables,
+                              CurrentPost current, SystemDirectory directory, AssetAccessPort assets,
+                              StoreServiceAccountPort accounts, Clock clock) {
+        this.clock=clock;
         this.jdbc=jdbc;
         this.commands=commands;
         this.payables=payables;
@@ -308,22 +322,40 @@ public class ContractCommissionService implements TodoProvider {
         return result;
     }
     public record SaveStoreRates(Integer expectedVersion, String businessBps, String engineeringBps) {}
-    public record StoreRates(String companyId, String postId, int version, Integer businessBps, Integer engineeringBps) {}
+    public record RateVersion(int version, int businessBps, int engineeringBps, String effectiveDate) {}
+    public record StoreRates(String companyId, String postId, int version, Integer businessBps, Integer engineeringBps,
+                             RateVersion current, RateVersion pending, String policyMode) {}
 
-    private StoreRates latestRates(PostSnapshot post) {
+    private StoreRates latestRates(PostSnapshot post,OffsetDateTime now) {
         var rows=jdbc.query("""
-            SELECT revision,business_bps,engineering_bps FROM fr_perf_store_commission_rate
-            WHERE company_id=? ORDER BY revision DESC LIMIT 1
-            """,(rs,i)->new StoreRates(Long.toString(post.orgId()),Long.toString(post.postId()),
-                    rs.getInt("revision"),rs.getInt("business_bps"),rs.getInt("engineering_bps")),post.orgId());
-        return rows.isEmpty() ? new StoreRates(Long.toString(post.orgId()),Long.toString(post.postId()),0,null,null) : rows.get(0);
+            WITH versions AS (
+                SELECT revision,business_bps,engineering_bps,effective_at,effective_at<=? AS active,
+                    ((effective_at AT TIME ZONE 'Asia/Shanghai')::date)::text AS effective_date
+                FROM fr_perf_store_commission_rate WHERE company_id=?
+            )
+            SELECT DISTINCT ON (active) revision,business_bps,engineering_bps,effective_date,active
+            FROM versions ORDER BY active,effective_at DESC,revision DESC
+            """,(rs,i)->Map.entry(rs.getBoolean("active"),new RateVersion(rs.getInt("revision"),rs.getInt("business_bps"),
+                    rs.getInt("engineering_bps"),rs.getString("effective_date"))),now,post.orgId());
+        RateVersion current=null,pending=null;
+        for (var row:rows) {
+            if (row.getKey()) current=row.getValue();
+            else pending=row.getValue();
+        }
+        var latest=pending==null?current:pending;
+        return new StoreRates(Long.toString(post.orgId()),Long.toString(post.postId()),latest==null?0:latest.version(),
+                latest==null?null:latest.businessBps(),latest==null?null:latest.engineeringBps(),current,pending,"NEXT_SHANGHAI_DAY");
+    }
+
+    private OffsetDateTime shanghaiNow() {
+        return clock.instant().atZone(SHANGHAI).toOffsetDateTime();
     }
 
     @Transactional(readOnly=true)
     public StoreRates storeRates(PostSnapshot post) {
         PerfSupport.requireBoss(post);
         access(post,false);
-        return latestRates(post);
+        return latestRates(post,shanghaiNow());
     }
 
     @Transactional
@@ -335,17 +367,21 @@ public class ContractCommissionService implements TodoProvider {
             throw invalid("请先读取当前提成比例");
         int business=basisPoints(input.businessBps()), engineering=basisPoints(input.engineeringBps());
         jdbc.queryForObject(PerformancePayablePort.LOCK_CLAIMS,Object.class,post.orgId()+":contract-commission");
-        if (replayed(post,key,"store-commission-rates",input)) return latestRates(post);
-        var latest=latestRates(post);
+        // Sample the clock after the lock. A replay only reads the snapshot and never reassigns its date.
+        var now=shanghaiNow();
+        if (replayed(post,key,"store-commission-rates",input)) return latestRates(post,now);
+        var latest=latestRates(post,now);
         if (input.expectedVersion()!=latest.version()) throw new ServiceException(409,"提成比例已由其他人修改，请重新打开页面");
         if (Objects.equals(latest.businessBps(),business) && Objects.equals(latest.engineeringBps(),engineering)) return latest;
         long policyId=IdWorker.getId();
+        var effective=now.toLocalDate().plusDays(1).atStartOfDay(SHANGHAI).toOffsetDateTime();
         jdbc.update("""
-            INSERT INTO fr_perf_store_commission_rate(id,company_id,revision,business_bps,engineering_bps,author_user_id,author_post_id)
-            VALUES(?,?,?,?,?,?,?)
-            """,policyId,post.orgId(),latest.version()+1,business,engineering,post.userId(),post.postId());
+            INSERT INTO fr_perf_store_commission_rate(id,company_id,revision,business_bps,engineering_bps,
+                                                       author_user_id,author_post_id,effective_at)
+            VALUES(?,?,?,?,?,?,?,?)
+            """,policyId,post.orgId(),latest.version()+1,business,engineering,post.userId(),post.postId(),effective);
         commands.record(post,"store-commission-rates",policyId,1,"store-commission-rates",input,key);
-        return latestRates(post);
+        return latestRates(post,now);
     }
 
     private static int basisPoints(String value) {

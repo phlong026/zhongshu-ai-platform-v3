@@ -30,7 +30,7 @@ import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.FINANCE;
 import static cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError;
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.*;
 
-@Import({FinWorkbenchService.class,FinReceiptService.class,FinPaymentService.class,FinRefundService.class,
+@Import({FinReceiptAccountService.class,FinWorkbenchService.class,FinReceiptService.class,FinPaymentService.class,FinRefundService.class,
  FranchiseCommands.class,CommandLogImpl.class,FinRefundThreeDirectionIntegrationTest.Config.class,
  FinCostAllocationService.class,FinFundMovementService.class,MaterialReturnResolutionService.class,
  FinWorkbenchIntegrationTest.MaterialReturnPaymentTestConfig.class})
@@ -43,6 +43,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   }
  }
  @Resource FinWorkbenchService workbench;
+ @Resource FinReceiptAccountService receiptAccounts;
  @Resource FinCostAllocationService allocations;
  @Resource FinFundMovementService funds;
  @Resource FinPaymentService payments;
@@ -81,6 +82,67 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   // BE-T13：fr_fin_* 注册 OrgScope 后，mapper 走的服务调用（payments/refunds）需挂当前工作身份；
   // 离职交接用例内部会按岗位切换覆盖此默认值。
   currentPost.use(post);
+ }
+
+ @Test void receiptDirectoryIsExplicitPersonalAndScopedToTheRegisteringStore(){
+  var colleague=fixture.post(post.orgId(),FINANCE,null);
+  var foreign=fixture.post(fixture.store().orgId(),FINANCE,null);
+  var sales=new PostSnapshot(post.postId(),post.userId(),post.orgId(),"store","sales",null,false,java.util.Set.of());
+  var hq=new PostSnapshot(post.postId(),post.userId(),post.orgId(),"headquarters","finance",null,false,java.util.Set.of());
+  var forbidden=cn.iocoder.yudao.framework.common.exception.enums.GlobalErrorCodeConstants.FORBIDDEN;
+  assertError(()->receiptAccounts.list(sales),forbidden);
+  assertError(()->receiptAccounts.add(hq,"dir-hq","公司工行"),forbidden);
+  assertError(()->receiptAccounts.add(post,"dir-card","工行6222001234567890"),RECEIPT_ACCOUNT_INVALID_NAME);
+  assertError(()->receiptAccounts.add(post,"dir-blank","   "),RECEIPT_ACCOUNT_INVALID_NAME);
+  String id=receiptAccounts.add(post,"dir-create"," 公司工行（1234） ");
+  assertThat(receiptAccounts.add(post,"dir-create","公司工行（1234）")).isEqualTo(id);
+  assertThat(receiptAccounts.list(post).accounts()).containsExactly(new FinReceiptAccountService.Account(id,"公司工行（1234）"));
+  assertThat(receiptAccounts.list(post).defaultId()).isNull();
+  assertThat(receiptAccounts.list(foreign).accounts()).isEmpty();
+  assertError(()->receiptAccounts.setDefault(foreign,"foreign-pick",id),RECEIPT_ACCOUNT_UNAVAILABLE);
+  assertError(()->receiptAccounts.disable(foreign,"foreign-off",id),RECEIPT_ACCOUNT_UNAVAILABLE);
+  receiptAccounts.setDefault(post,"dir-default",id);
+  receiptAccounts.setDefault(post,"dir-default",id);
+  assertThat(receiptAccounts.list(post).defaultId()).isEqualTo(id);
+  assertThat(receiptAccounts.list(colleague).defaultId()).isNull();
+  receiptAccounts.setDefault(post,"dir-clear",null);
+  receiptAccounts.setDefault(post,"dir-default",id); // Past success replay cannot undo the newer clear.
+  assertThat(receiptAccounts.list(post).defaultId()).isNull();
+  receiptAccounts.setDefault(post,"dir-default-new",id);
+  receiptAccounts.disable(post,"dir-disable",id);
+  receiptAccounts.disable(post,"dir-disable",id);
+  assertThat(receiptAccounts.list(post).accounts()).isEmpty();
+  assertThat(receiptAccounts.list(post).defaultId()).isNull();
+  assertError(()->receiptAccounts.setDefault(post,"dir-stale",id),RECEIPT_ACCOUNT_UNAVAILABLE);
+  assertError(()->receiptAccounts.add(post,"dir-recycle","公司工行（1234）"),RECEIPT_ACCOUNT_EXISTS);
+ }
+
+ @Test void selectedReceiptAccountChecksOnWriteButNotOnConfirmedReplayAndNeverChangesPastReceipts(){
+  String name="工程部收款",id=receiptAccounts.add(post,"acct-add",name);
+  var foreign=fixture.post(fixture.store().orgId(),FINANCE,null);
+  String other=receiptAccounts.add(foreign,"other-add",name);
+  assertError(()->workbench.register(post,"acct-cross",accountEntry("receipt","其他收款",name,other)),RECEIPT_ACCOUNT_UNAVAILABLE);
+  assertError(()->workbench.register(post,"acct-mismatch",accountEntry("receipt","其他收款","不同账户",id)),RECEIPT_ACCOUNT_UNAVAILABLE);
+  assertError(()->workbench.register(post,"acct-expense",accountEntry("expense","其他费用",name,id)),RECEIPT_ACCOUNT_UNAVAILABLE);
+  assertError(()->workbench.register(post,"acct-contract",accountEntry("receipt","合同回款",name,id)),RECEIPT_ACCOUNT_UNAVAILABLE);
+  assertError(()->workbench.register(post,"acct-overflow",accountEntry("receipt","其他收款",name,"9999999999999999999")),RECEIPT_ACCOUNT_UNAVAILABLE);
+  var selected=accountEntry("receipt","其他收款",name,id);
+  long receipt=workbench.register(post,"acct-post",selected);
+  receiptAccounts.disable(post,"acct-disable",id);
+  assertThat(workbench.register(post,"acct-post",selected)).isEqualTo(receipt);
+  assertError(()->workbench.register(post,"acct-new",selected),RECEIPT_ACCOUNT_UNAVAILABLE);
+  assertThat(jdbc.queryForObject("SELECT account_name FROM fr_fin_receipt WHERE id=?",String.class,receipt)).isEqualTo(name);
+  assertThat(jdbc.queryForObject("SELECT receipt_account_id FROM fr_fin_receipt WHERE id=?",String.class,receipt)).isEqualTo(id);
+  var legacy=accountEntry("receipt","其他收款","临时现场账户",null);
+  assertThat(cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(legacy)).doesNotContain("receiptAccountId");
+  long otherReceipt=workbench.register(post,"acct-legacy",legacy);
+  assertThat(workbench.register(post,"acct-legacy",legacy)).isEqualTo(otherReceipt);
+  assertThat(jdbc.queryForObject("SELECT receipt_account_id FROM fr_fin_receipt WHERE id=?",Long.class,otherReceipt)).isNull();
+  assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM fr_fin_receipt WHERE company_id=?",Integer.class,post.orgId())).isEqualTo(2);
+ }
+ private static FinWorkbenchService.EntryCommand accountEntry(String type,String category,String name,String id){
+  return new FinWorkbenchService.EntryCommand("company",type,"测试收款",category,12500,LocalDate.now(),"测试付款方",name,
+      null,null,"COMPANY",null,null,null,null,null,null,id);
  }
 
  @Test void purchasingRemindsOnSubmissionAndRequoteInsteadOfUsingStalePayable(){

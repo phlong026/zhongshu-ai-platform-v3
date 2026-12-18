@@ -182,8 +182,16 @@ jobs:
           reports = Path("平台程序/domains/franchise/franchise-performance/target/surefire-reports")
           suite = ElementTree.parse(reports / "TEST-cn.iocoder.yudao.module.franchise.performance.content.PerfBoundArchiveScopeIT.xml").getroot()
           assert suite.get("failures") == suite.get("errors") == suite.get("skipped") == "0", suite.attrib
-          assert suite.find("testcase[@name='archivedBoundTasksFollowLiveViewerScopeWithoutChangingFrozenLegacyRows']") is not None
-          print("PerfBoundArchiveScopeIT: archive visibility verified with real domain migrations")
+          required = (
+              "archivedBoundTasksFollowLiveViewerScopeWithoutChangingFrozenLegacyRows",
+              "retryArchiveActionsIsExactAndSupportsLegacyRecordedResult",
+              "presetCannotMixAmountAndCountOrUseInactiveRoleAndLegacyCustomTitleStillWorks",
+          )
+          for name in required:
+              cases = suite.findall(f"testcase[@name='{name}']")
+              assert len(cases) == 1, f"Expected one executed test: {name}"
+              assert all(cases[0].find(state) is None for state in ("skipped", "failure", "error")), name
+          print("PerfBoundArchiveScopeIT: preset and archive cases verified with real domain migrations")
           PYTEST
       - name: Verify R01 PostgreSQL suite and testcase selection
         run: |

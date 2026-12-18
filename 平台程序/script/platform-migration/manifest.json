@@ -1220,6 +1220,19 @@
       "applied_in_source": "NOT_VERIFIED"
     },
     {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261218.1823__finance_receipt_account_directory.sql",
+      "location": "franchise",
+      "version": "20261218.1823",
+      "source_sha256": "f5ec3e0572f63bfe6589f3776afebb6b4da9bab480f2fafcf9302175bac59f06",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED",
+      "artifact_resource": {
+        "source": "yudao-domain-franchise-finance-2026.08-SNAPSHOT.jar",
+        "resource": "db/migration/franchise/V20261218.1823__finance_receipt_account_directory.sql",
+        "sha256": "f5ec3e0572f63bfe6589f3776afebb6b4da9bab480f2fafcf9302175bac59f06"
+      }
+    },
+    {
       "path": "domains/franchise/franchise-org/src/main/resources/db/migration/franchise-system/V20261022.851__fr_system_roles_menus.sql",
       "location": "franchise-system",
       "version": "20261022.851",
@@ -1502,7 +1515,7 @@
       "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261218.1827__store_commission_rates.sql",
       "location": "franchise",
       "version": "20261218.1827",
-      "source_sha256": "d83cdbcb74092b0ac0118b683f9163d73e5243a4dd9156e46f8a36d79b6ffea9",
+      "source_sha256": "8f126a1a07ed6ad6c8ebc00b26db1bd93a1d0bb351817f646de8e6bd866c1916",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     },
@@ -3313,7 +3326,28 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
-        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql"
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql",
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261218.1823__finance_receipt_account_directory.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_receipt_account",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id 保留本门店全部账户别名及稳定标识（包括停用项）；保持原收款快照与同门店目录引用，不合并或重用旧名。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261218.1823__finance_receipt_account_directory.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_receipt_account_preference",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "按 company_id、user_id 保留同一用户在该门店的选择、修订号和空默认；保留同公司账户引用和原有用户关系，不跨店分发。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261218.1823__finance_receipt_account_directory.sql"
       ],
       "runtime_verified": false
     },
@@ -6055,6 +6089,19 @@
           }
         ],
         "limitations": "仅允许两表均空时撤销；已有规则或应付必须保留审计记录。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261218.1823",
+        "source_migration": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261218.1823__finance_receipt_account_directory.sql",
+        "status": "UNVERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-finance/src/main/resources/db/migration-undo/franchise/V20261218.1823__undo_finance_receipt_account_directory.sql",
+            "source_sha256": "626fbbfe6576cb6a968a28753358f3c23f0e1c9e7eec4b7b6ce04ff2e9b5aa9a"
+          }
+        ],
+        "limitations": "仅三处均未使用时允许撤销（无目录、无偏好、无目录关联原单）；应用回退保留目录、个人默认及收款历史。未验证生产回退。",
         "execution_verified": false
       },
       {

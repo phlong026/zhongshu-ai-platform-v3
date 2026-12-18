@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-/** Only a verified formal signature after a previously saved rate qualifies for automatic rules. */
+/** Match the actual signing date on the formal contract. The system event only proves who signed. */
 final class StoreCommissionFacts {
     private StoreCommissionFacts() {}
 
@@ -28,17 +28,16 @@ final class StoreCommissionFacts {
                 WHERE p.company_id=c.company_id AND p.sale_contract_id=c.id AND p.parent_project_id IS NULL) AS manager_id
             FROM fr_sale_contract c
             JOIN LATERAL (
-                SELECT CASE WHEN count(*)=1 THEN min(actor_user_id) END AS actor_user_id,
-                    CASE WHEN count(*)=1 THEN min(actor_role_code) END AS actor_role_code,
-                    CASE WHEN count(*)=1 THEN min(occurred_at) END AS occurred_at
+                SELECT min(actor_user_id) AS actor_user_id,min(actor_role_code) AS actor_role_code
                 FROM pf_command_event
                 WHERE org_id=c.company_id AND domain='franchise' AND aggregate_type='fr-sale-contract'
                     AND aggregate_id=c.id AND command='sale-contract-sign'
+                HAVING count(*)=1
             ) sign ON TRUE
             JOIN LATERAL (
                 SELECT id,business_bps,engineering_bps FROM fr_perf_store_commission_rate
-                WHERE company_id=c.company_id AND effective_at <= sign.occurred_at
-                ORDER BY revision DESC LIMIT 1
+                WHERE company_id=c.company_id AND effective_at <= (c.signed_date::timestamp AT TIME ZONE 'Asia/Shanghai')
+                ORDER BY effective_at DESC,revision DESC LIMIT 1
             ) r ON TRUE
             WHERE c.company_id=? AND (?::bigint IS NULL OR c.id=?) AND NOT c.deleted AND c.status='SIGNED'
             """,(rs,i)->Map.entry(rs.getString("id"),new Source(rs.getString("policy_id"),rs.getInt("business_bps"),
