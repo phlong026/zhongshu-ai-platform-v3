@@ -54,7 +54,6 @@ function departmentFixture() {
     if(id.endsWith('/owner-home-period'))return require('../miniprogram/utils/owner-home-period');
     if(id==='../dashboard')return require('../miniprogram/pages/admin/dashboard');
     if(id.endsWith('/api-scope'))return ()=>JSON.stringify(state);
-    if(id==='../contract-filing')return {available:async()=>false};
     if(id.endsWith('/page-navigation'))return {open:url=>navigation.push({url})};
     if(id.endsWith('/workbench-nav'))return ()=>({tabs:tabs()});
     if(id.endsWith('/workspace-navigation')){const module={exports:{}};vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/utils/workspace-navigation.js'),'utf8'),{module,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page],setTimeout,clearTimeout});return module.exports;}
@@ -1560,25 +1559,20 @@ test('老板部门页严格按当前业务/工程取数，刷新失败不显示�
   assert.ok(h.page.data.large.every(c=>!c.known && c.value==='—'));
 });
 
-test('C07 老板首页进入本月简报，业务和工程部门分别沿用历史选择', async() => {
-  const Home=require('../miniprogram/utils/home-metrics');
+test('老板主页、业务和工程不展示简报，业务仍可查看所选月渠道，原简报页保持可用',async()=>{
   const home=await setup();
-  home.page.platPeriod='2026-10';
-  home.page.setData({ownerRange:'year'});
-  const ui=await home.runtime.currentPage();
-  const entry=await ui.$('button[bindtap="openBrief"]');
-  assert.ok(entry);
-  await entry.tap();await flush();
-  assert.equal(getCurrentPages().at(-1).route,'pages/admin/brief/index');
-  assert.equal(getCurrentPages().at(-1).data.period,Home.currentPeriod());
+  assert.equal(await (await home.runtime.currentPage()).$('button[bindtap="openBrief"]'),null);
   const dept=await setup({},'department','owner');
   await dept.page.month({detail:{value:'2026-10'}});
-  for (const area of ['business','engineering']) {
+  for(const area of ['business','engineering']){
     await dept.page.reload(area);
-    dept.page.openDepartmentBrief();await flush();
-    assert.equal(getCurrentPages().at(-1).route,'pages/admin/brief/index');
-    assert.equal(getCurrentPages().at(-1).data.period,'2026-10');
+    const ui=await dept.runtime.currentPage();
+    assert.equal(await ui.$('button[bindtap="openDepartmentBrief"]'),null);
+    assert.equal(!!await ui.$('button[bindtap="openChannels"]'),area==='business');
   }
+  await dept.runtime.callWxMethod('navigateTo',{url:'/pages/admin/brief/index?period=2026-10'});await flush();
+  assert.equal(getCurrentPages().at(-1).route,'pages/admin/brief/index');
+  assert.equal(getCurrentPages().at(-1).data.period,'2026-10');
 });
 
 test('老板业务和工程均有日周月年，销售与交付明细跟随所选期间，当前项不套期间',async()=>{
@@ -1624,7 +1618,7 @@ test('老板期间交付只接收所选期间的项目原单',()=>{
 });
 
 
-test('老板渠道与简报保留所选月，业务与工程期间明细带上概况的日期',async()=>{
+test('老板业务和工程保留历史月，期间明细带上概况的日期',async()=>{
   const h=departmentFixture(),page=h.page;
   page.onShow();await h.settle();
   await Promise.all([page.month({detail:{value:'2026-10'}}),h.settle()]);
@@ -1640,5 +1634,35 @@ test('老板渠道与简报保留所选月，业务与工程期间明细带上�
     assert.ok(h.navigation.at(-1).url.endsWith('metric='+key+'&period='+asOf.slice(0,7)+'&range=week&asOf='+asOf));
     tap(current);
     assert.ok(h.navigation.at(-1).url.endsWith('metric='+current+'&period='+asOf.slice(0,7)));
+  }
+});
+
+test('老板工程概况各期间都不展示建档和经营简报，权限开启也不留空行',async()=>{
+  const h=await setup({},'department','boss');
+  h.intercept((url,req)=>{
+    if(url===ownerRoute)cashSend(req,departmentBoard(req.data,3));
+    else if(url.endsWith('/projects/contract-filing'))cashSend(req,true);
+    else return false;
+    return true;
+  });
+  await h.page.reload('engineering');
+  for(const range of ['month','day','week','year']){
+    await clickRange(h.page,range);await flush();
+    const content=h.nodes().map(text).join('');
+    assert.equal(h.page.data.viewReady,true);
+    assert.equal(h.page.data.ownerRange,range);
+    assert.doesNotMatch(content,/按合同建档|经营简报/);
+    assert.equal(h.nodes().filter(n=>hasClass(n,'channel')).length,0);
+    assert.match(content,/工程分工/);
+  }
+});
+
+test('老板和岗位工作台暂不展示合同建档或经营简报入口',()=>{
+  const fs=require('node:fs');
+  for(const template of ['admin/home/index','admin/department/panel','admin/finance/index','admin/finance-desk/finance-home','business/index','build/home/index']){
+    const source=fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/'+template+'.wxml'),'utf8');
+    if(template==='admin/finance-desk/finance-home')assert.match(source,/资金归集/);
+    if(template==='admin/department/panel')assert.match(source,/渠道线索与原单/);
+    assert.doesNotMatch(source,/按合同建档|经营简报|openContractFiling|openDepartmentBrief|openBrief|admin\/brief\/index/,template);
   }
 });

@@ -3,13 +3,12 @@ const auth=require('../../../api/auth');
 const Home=require('../../../utils/home-metrics');
 const OwnerPeriod=require('../../../utils/owner-home-period');
 const nav=require('../../../utils/page-navigation');
-const Filing=require('../contract-filing');
 const Dashboard=require('../dashboard');
 const apiScope=require('../../../utils/api-scope');
 const kinds={business:[['customers','名下客户'],['followups','待跟进'],['visitCustomers','接待客户']],engineering:[['projects','主责在建'],['pending','待处理']]};
 const pendingLabels={overdue:'节点逾期',issue:'整改复验',quality:'材料质检'};
 const stateNames={PENDING_START:'待开工',IN_PROGRESS:'在建',READY_DELIVER:'待交付'};
-const emptyView=()=>({ownerWindow:null,viewReady:false,canCreate:false,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
+const emptyView=()=>({ownerWindow:null,viewReady:false,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
 const scopeOf=page=>JSON.stringify([apiScope(),page.data.period,page.data.ownerRange,page.data.asOf]);
 module.exports={
   data:{area:'business',ownerRanges:OwnerPeriod.ranges,ownerRange:'month',ownerWindow:null,period:'',members:[],focus:[],large:[],small:[],more:false,expanded:false,selected:null,records:[],error:'',busy:false,refreshing:false},
@@ -42,15 +41,14 @@ module.exports={
     const current=()=>this.currentView(version,scope);
     this.__resumeMember=!!this.data.selected;
     this.memberRequest=(this.memberRequest||0)+1;
-    this.setData({busy:!ready,refreshing:ready,error:'',canCreate:false,focusBusy:false,memberBusy:false});
-    // The month picker and the two monthly reports retain their historical month.
+    this.setData({busy:!ready,refreshing:ready,error:'',focusBusy:false,memberBusy:false});
+    // 月视图与渠道明细保留历史月份，其余期间截至今天。
     const rangeRequest=this.data.ownerRange==='month'?null:OwnerPeriod.request(this.data.ownerRange,this.data.asOf);
     const flight={scope,area,promise:null};this.__flight=flight;
     flight.promise=(async()=>{try{
-      const [home,members,first,canCreate]=await Promise.all([
+      const [home,members,first]=await Promise.all([
         rangeRequest?OwnerPeriod.home(http,{...rangeRequest,department:area},false):Home.load('owner',period,area),
-        http.get('/franchise/home/team',{area,period}),Home.teamFocus(area,period),
-        area==='engineering'&&Filing.available()
+        http.get('/franchise/home/team',{area,period}),Home.teamFocus(area,period)
       ]);
       if(!current())return;
       let focus=first,rows=first.rows,page=1;
@@ -69,7 +67,7 @@ module.exports={
       }
       this.focusPage=page;this.__readyArea=area;
       const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
-      this.setData({viewReady:true,canCreate,lastSuccess,large,small,ownerWindow,members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});this.rememberView();
+      this.setData({viewReady:true,lastSuccess,large,small,ownerWindow,members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});this.rememberView();
       const selected=this.data.selected&&members.find(row=>String(row.id)===String(this.data.selected.id));
       if(this.data.selected&&!selected)this.closeMember();
       else if(selected){this.setData({selected});if(this.__resumeMember&&!this.data.memberBusy)this.memberRows(false);}
@@ -110,15 +108,7 @@ module.exports={
       if(ownerWindow)nav.open(OwnerPeriod.detailUrl(key,ownerWindow));
     }else nav.open(Home.detailUrl('owner',key,period));
   },
-  openDepartmentBrief(){
-    const {area,period}=this.data,post=auth.currentApiPost();
-    if(this.__scope!==scopeOf(this)||!http.token()||!['business','engineering'].includes(area)||
-       post?.orgType!=='store'||!['boss','owner'].includes(post.roleCode)||
-       !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)||period>Home.currentPeriod())return;
-    nav.open('/pages/admin/brief/index?period='+encodeURIComponent(period));
-  },
   openChannels(){if(this.data.area==='business'&&this.__scope===scopeOf(this)&&http.token())nav.open('/pages/admin/department/channel?period='+encodeURIComponent(this.data.period));},
-  openContractFiling(){if(this.data.area==='engineering'&&this.data.canCreate&&this.__scope===scopeOf(this)&&http.token())nav.open(Filing.url);},
   toggleTeam(){this.setData({teamOpen:true,selected:null});},
   showMember(e){const m=this.data.members.find(v=>v.id===e.currentTarget.dataset.id);if(!m)return;this.setData({selected:m,filters:kinds[this.data.area],kind:kinds[this.data.area][0][0]});this.memberRows(false);},
   selectKind(e){this.setData({kind:e.currentTarget.dataset.kind});this.memberRows(false);},

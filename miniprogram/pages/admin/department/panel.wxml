@@ -27,8 +27,6 @@
    </button>
   </view>
   <button wx:if="{{area==='business'}}" class="line channel" bindtap="openChannels"><view class="channel-icon"><view/><view/><view/></view>{{ownerRange==='month'?'':'本月'}}渠道线索与原单<view class="chev end"/></button>
-  <button wx:elif="{{canCreate}}" class="line channel eng-create-entry" bindtap="openContractFiling">按合同建档<view class="chev end"/></button>
-  <button class="line channel" bindtap="openDepartmentBrief">{{ownerRange==='month'?'查看该月公司经营简报':'查看本月公司经营简报'}}<view class="chev end"/></button>
  </view>
  <button wx:if="{{busy||refreshing||error}}" class="message" bindtap="reload">{{error?error+' · 重试':'更新中…'}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>
  <block wx:if="{{viewReady}}">

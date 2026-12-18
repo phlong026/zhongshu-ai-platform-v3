@@ -28,7 +28,6 @@
    </button>
   </view>
   <text wx:if="{{homeFinanceTab==='operating'}}" class="range-caption current-caption">在建、待交付按当前状态</text>
-  <button wx:if="{{homeFinanceTab==='operating'&&!homeAccessError}}" class="more" bindtap="openBrief">本月经营简报 · 历史版本 ›</button>
  </view>
  <button wx:if="{{homeAccessError||homeRefreshError||overviewError||ownerRangeError||homeRefreshing||overviewLoading||ownerRangeLoading}}" class="message" bindtap="retryHome">{{homeAccessError||overviewError||ownerRangeError||(homeRefreshError?'更新失败':'更新中…')}}{{homeAccessError||homeRefreshError||overviewError||ownerRangeError?' · 点此重试':''}}</button>
  <block wx:if="{{homeFinanceTab==='ledger'}}">
@@ -123,7 +122,6 @@
   <view class="panel">
    <view class="heading home-section-heading">重点项目
     <view class="actions">
-     <button wx:if="{{canCreate}}" class="more create eng-create-entry" bindtap="openContractFiling">按合同建档</button>
      <button class="more" data-url="/pages/build/projects/index" bindtap="openHomeProjects">{{ownerProjectsError?'重试':ownerProjectTotal!=null?'全部 '+ownerProjectTotal+' 个':'全部'}}<view class="chev"/></button>
     </view>
    </view>
