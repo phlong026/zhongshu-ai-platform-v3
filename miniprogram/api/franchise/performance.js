@@ -19,6 +19,8 @@ const goals = {
 
 const tasks = {
   sources: () => http.get('/franchise/performance/tasks/sources'),
+  options: () => http.get('/franchise/performance/tasks/options'),
+  originals: id => http.get('/franchise/performance/tasks/' + id + '/originals'),
   /** 派发（幂等，manage）：{period,title,assigneeUserId,assigneeName,assigneeDept,type,targetCents,due} */
   create: (data, key) => http.post('/franchise/performance/tasks', data, idem(key, 'create')),
   /** 范围列表（scope=mine|company|department|member；行含实时 auto 进度 collected/status） */
@@ -31,8 +33,8 @@ const tasks = {
   reassign: (id, assigneeUserId, assigneeName, key) =>
     http.post('/franchise/performance/tasks/' + id + '/reassign', { assigneeUserId, assigneeName: assigneeName || '' }, idem(key, 'reassign')),
   /** manualDone 本人补填（note≤500+photos≤6；photos 随 COS 批降级） */
-  completeManual: (id, note, photos, key) =>
-    http.post('/franchise/performance/tasks/' + id + '/manual-complete', { note, photos: photos || [] }, idem(key, 'manual')),
+  completeManual: (id, note, photos, key, keepPhotos) =>
+    http.post('/franchise/performance/tasks/' + id + '/manual-complete', { note, photos: photos || [], ...(keepPhotos ? {keepPhotos:true} : {}) }, idem(key, 'manual')),
   /** 按上月实绩生成建议任务（幂等，manage）→ {created,replayed} */
   initializePrevious: (period, key) =>
     http.post('/franchise/performance/tasks/initialize-previous', { period }, idem(key, 'init')),

@@ -57,32 +57,14 @@
 .sheet-title{flex:1;min-width:0;align-self:center;font-size:var(--zs-font-title);font-weight:600;line-height:46rpx;overflow-wrap:anywhere}
 .sheet-close{display:flex;align-items:center;justify-content:center;flex:0 0 auto;width:88rpx;min-width:44px;height:88rpx;min-height:44px;font-size:var(--zs-font-heading);line-height:46rpx;color:var(--zs-text-3)}
 .task-textarea{height:176rpx;min-height:88px;line-height:42rpx;padding:18rpx 20rpx;background:var(--zs-bg);border:1rpx solid var(--zs-line);border-radius:14rpx;margin-top:20rpx}
-.photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12rpx;margin-top:20rpx}
-.photos button{height:176rpx;min-width:0;border:1rpx dashed var(--zs-line);border-radius:14rpx;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--zs-brand);font-size:var(--zs-font-meta);line-height:36rpx;overflow:hidden}
-.photos image{width:100%;height:128rpx}
-.photos button text{margin-top:4rpx}
 @media(max-width:360px){.facts{grid-template-columns:1fr}.task-page .primary,.task-page .secondary,.task-page .archive,.tabs button,.task-page .picker,.task-actions button{min-height:44px}.sheet-title{font-size:var(--zs-font-emphasis)}}
 
-/* Each goal retains its own unit; the two half circles render the actual ratio. */
-.goal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32rpx 20rpx;margin-top:28rpx}
-.goal-summary{display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
-.goal-ring{position:relative;width:144rpx;height:144rpx;border-radius:50%;background:var(--zs-line);overflow:hidden;flex-shrink:0}
-.goal-half{position:absolute;top:0;width:50%;height:100%;overflow:hidden}
-.goal-half-right{right:0}.goal-half-left{left:0}
-.goal-arc{position:absolute;top:0;width:100%;height:100%;background:var(--zs-brand)}
-.goal-arc-right{left:-100%;border-radius:144rpx 0 0 144rpx;transform-origin:100% 50%}
-.goal-arc-left{left:100%;border-radius:0 144rpx 144rpx 0;transform-origin:0 50%}
-.goal-ring-center{position:absolute;inset:12rpx;border-radius:50%;background:var(--zs-card);display:flex;flex-direction:column;align-items:center;justify-content:center}
-.goal-percent{font-size:var(--zs-font-title);font-weight:600;color:var(--zs-brand);line-height:1.3}
-.goal-caption{font-size:var(--zs-font-caption);color:var(--zs-text-3);margin-top:4rpx}
-.goal-title{font-size:var(--zs-font-body);font-weight:600;line-height:1.5;margin-top:16rpx;overflow-wrap:anywhere}
-.goal-target,.goal-collected{font-size:var(--zs-font-meta);line-height:1.6;color:var(--zs-text-3);overflow-wrap:anywhere}
-.goal-collected{color:var(--zs-brand)}
-
-.task-combobox{display:flex;align-items:center;min-height:88rpx;min-width:0;background:var(--zs-bg);border:1rpx solid var(--zs-line);border-radius:14rpx}
-.task-combobox .task-title-input{flex:1;width:0;min-width:0;border:0;background:transparent}
-.task-dropdown-toggle{display:flex;align-items:center;justify-content:center;width:88rpx;min-width:44px;height:88rpx;min-height:44px;padding:0;flex-shrink:0}
+.task-dropdown-toggle.picker{display:flex;justify-content:space-between;text-align:left}
 .task-dropdown-toggle image{width:14rpx;height:24rpx;transform:rotate(90deg)}.task-dropdown-toggle image.expanded{transform:rotate(-90deg)}
+.team-create{background:var(--zs-brand);color:var(--zs-card);border-radius:var(--zs-control-radius);min-height:80rpx;padding:0 18rpx;font-size:var(--zs-font-body);display:flex;align-items:center;justify-content:center}
+.team-count{font-size:var(--zs-font-caption);color:var(--zs-text-3);white-space:nowrap}
+.task-actions{gap:12rpx}
+.sources .archive-line button{width:auto;flex:0 0 auto}
 .task-options{margin-top:10rpx;border:1rpx solid var(--zs-line);border-radius:14rpx;overflow:hidden;background:var(--zs-card)}
 .task-options-scroll{max-height:400rpx}
 .task-option{display:flex;flex-direction:column;align-items:flex-start;width:100%;min-height:88rpx;padding:16rpx 20rpx;text-align:left;font-size:var(--zs-font-body);line-height:40rpx;border-radius:0;border-bottom:1rpx solid var(--zs-line);overflow-wrap:anywhere}

@@ -26,6 +26,11 @@ async function setup(role, handler=()=>undefined, imageInfo) {
   wx.request=options=>{
     const url=new URL(options.url).pathname.replace('/admin-api','');calls.push({url,method:options.method,data:options.data});
     let data=handler(url,options);
+    if(data==null&&url==='/franchise/performance/tasks/options')data=[
+      {id:'auto:collectionsAmount',label:'回款金额',unit:'元',department:'business'},
+      {id:'auto:signedContracts',label:'新增合同签约',unit:'单',department:'business'},
+      {id:'auto:baselineCompletedNodes',label:'完成计划节点',unit:'个',department:'engineering'}
+    ];
     if(data&&data.__pending)return;
     if(data===undefined&&url.startsWith('/training/app/')){
       const role=auth.currentApiPost()?.roleCode,allowed=Learning.coursesFor(role);
@@ -311,6 +316,8 @@ test('上月自定义任务来自服务端，复用不复制完成状态，确�
   });
   let page=await env.open('/pages/admin/tasks/index?view=team&period=2026-12');
   let ui=await env.runtime.currentPage();
+  assert.equal(await ui.$('.task-dropdown-toggle'),null);
+  await (await ui.$('.team-create')).tap();
   await (await ui.$('.task-dropdown-toggle')).tap();assert.equal(page.data.reusableTasks.length,1);
   const markupText=allText(render(path.resolve(__dirname,'../miniprogram/pages/admin/tasks/index.wxml'),page.data));
   assert.ok(!/上月实绩建议|生成本月建议任务|复用上月自定义任务/.test(markupText));
@@ -327,7 +334,7 @@ test('上月自定义任务来自服务端，复用不复制完成状态，确�
   page.useReusableTask({currentTarget:{dataset:{id:'9007199254741002'}}});assert.equal(page.data.form.due,'2027-02-28');
 });
 
-test('一个任务输入框可选择业务指标或直接自定义，按类型校验目标后派发',async()=>{
+test('标准金额锁住名称与来源，自定义才能填写名称并绑定数据源',async()=>{
   const created=[];
   const env=await setup('boss',(url,options)=>{
     if(url==='/platform/org/staff')return[{userId:'7',postId:'p7',name:'张业务',roleCode:'sales',active:true}];
@@ -335,19 +342,31 @@ test('一个任务输入框可选择业务指标或直接自定义，按类型�
   });
   const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
   const ui=await env.runtime.currentPage();
+  assert.equal(await ui.$('.task-dropdown-toggle'),null);
+  await (await ui.$('.team-create')).tap();
   await (await ui.$('.task-dropdown-toggle')).tap();
   await (await ui.$('[data-id="type:auto:collectionsAmount"]')).tap();
   assert.equal(page.data.form.type,'auto:collectionsAmount');assert.equal(page.data.form.title,'回款金额');
-  await (await ui.$('.task-select')).trigger('change',{value:0});
+  await (await ui.$('.task-assignee')).trigger('change',{value:1});
   await page.submitTask({detail:{value:{}}});assert.equal(created.length,0);assert.match(page.data.error,/目标值/);
   page.field({currentTarget:{dataset:{key:'target'}},detail:{value:'123.45'}});
   await page.submitTask({detail:{value:{}}});await flush();
   assert.equal(created[0].targetCents,12345);assert.equal(created[0].type,'auto:collectionsAmount');
-  await (await ui.$('.task-title-input')).input('安排客户回访');
-  assert.equal(page.data.form.type,'manual');assert.equal(page.data.form.target,'');
+  assert.equal(created[0].presetId,'auto:collectionsAmount');
+  await (await ui.$('.team-create')).tap();
+  await (await ui.$('.task-dropdown-toggle')).tap();
+  await (await ui.$('[data-id="type:auto:signedContracts"]')).tap();
+  assert.equal(await ui.$('.custom-source'),null);
+  assert.equal(await ui.$('.task-title-input'),null);
+  page.field({currentTarget:{dataset:{key:'target'}},detail:{value:'12.5'}});
+  await page.submitTask({detail:{value:{}}});
+  assert.match(page.data.error,/正整数/);
+  await (await ui.$('.task-dropdown-toggle')).tap();
   await (await ui.$('[data-id="manual"]')).tap();
-  assert.equal(page.data.taskOptionsOpen,false);assert.equal(page.data.form.type,'manual');
-  await (await ui.$('.task-select')).trigger('change',{value:0});
+  await (await ui.$('.task-title-input')).input('安排客户回访');
+  assert.equal(page.data.taskOptionsOpen,false);
+  assert.equal(page.data.form.type,'manual');
+  await (await ui.$('.task-assignee')).trigger('change',{value:1});
   await page.submitTask({detail:{value:{}}});await flush();
   assert.equal(created[1].title,'安排客户回访');assert.equal(created[1].targetCents,0);
 });
@@ -383,7 +402,7 @@ test('派发失败后改内容、责任人、日期或身份会换键；目标�
     attempts.push({key:options.header['Idempotency-Key'],body:options.data});
     setImmediate(()=>options.fail({errMsg:'网络异常'}));
   };
-  page.setData({form:{title:'回款金额',assigneeId:'7',due:'2026-11-30',type:'auto:collectionsAmount',target:'1'}});
+  page.setData({form:{title:'回款金额',assigneeId:'7',due:'2026-11-30',type:'auto:collectionsAmount',presetId:'custom',target:'1'}});
   const submit=()=>page.submitTask({detail:{value:{}}});
   await submit();await submit();assert.equal(attempts[0].key,attempts[1].key);
   page.setData({'form.target':'1.00'});await submit();assert.equal(attempts[1].key,attempts[2].key);
@@ -395,7 +414,7 @@ test('派发失败后改内容、责任人、日期或身份会换键；目标�
   assert.notEqual(attempts.at(-1).key,before);
   const previous=attempts.at(-1).key;
   page.month({detail:{value:'2026-12'}});await flush();
-  page.setData({form:{title:'本月回款',assigneeId:'9',due:'2026-12-29',type:'auto:collectionsAmount',target:'2'}});await submit();
+  page.setData({form:{title:'本月回款',assigneeId:'9',due:'2026-12-29',type:'auto:collectionsAmount',presetId:'custom',target:'2'}});await submit();
   assert.notEqual(attempts.at(-1).key,previous);assert.equal(attempts.at(-1).body.period,'2026-12');
 });
 
@@ -439,6 +458,130 @@ test('切换月份后，上月任务的迟到响应不会填回新的月份',asy
   assert.ok(!page.data.taskOptions.some(option=>option.label==='旧月份任务'));
 });
 
+
+const contractEvidence = (task, override={}) => ({
+  id:task.id,period:task.period,assigneeId:task.assigneeUserId,assigneeDept:task.assigneeDept,
+  type:task.type,revision:task.revision,...override,rows:[{key:'contract:55',sourceType:'contract',sourceId:'55',
+    customerId:'10',date:'2026-11-11',value:'100',type:task.type}]
+});
+test('本人只有一张进度卡且可以追溯原单，归档单独显示版本又不会自动提交', async()=>{
+  const row={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
+    status:'进行中',unit:'单',assigneeUserId:'7',assigneeName:'示例成员',assigneeDept:'business',due:'2026-11-30'};
+  const env=await setup('boss',(url,options)=>{
+    if(url.endsWith('/tasks')) return [row];
+    if(url.endsWith('/8/originals')) return contractEvidence(row);
+    if(url.endsWith('/tasks/archives')) return {archives:[{archiveNo:2,tasks:[row]},
+      {archiveNo:1,tasks:[{...row,collected:0}]}],needsRevision:false};
+  });
+  let page=await env.open('/pages/admin/tasks/index?view=mine&period=2026-11');
+  let ui=await env.runtime.currentPage();
+  const tree=()=>allText(render(path.resolve(__dirname,'../miniprogram/pages/admin/tasks/index.wxml'),page.data));
+  assert.equal((tree().match(/新增合同签约/g)||[]).length,1);
+  assert.match(tree(),/12单/);
+  assert.equal(await ui.$('.team-create'),null);
+  await page.openOriginals({currentTarget:{dataset:{id:'8'}}});await flush();
+  assert.equal(page.data.originalTask.rows[0].url,'/pages/workflow/index?view=contract&id=10&contractId=55');
+  const visits=[], navigateTo=wx.navigateTo;wx.navigateTo=({url})=>visits.push(url);
+  page.openSource({currentTarget:{dataset:{key:'forged',url:'/pages/admin/finance-desk/index'}}});
+  assert.deepEqual(visits,[]);
+  page.openSource({currentTarget:{dataset:{key:'contract:55',url:'/pages/admin/finance-desk/index'}}});
+  assert.deepEqual(visits,['/pages/workflow/index?view=contract&id=10&contractId=55']);
+  page.closeOriginals();
+  page.openSource({currentTarget:{dataset:{key:'contract:55'}}});
+  assert.equal(visits.length,1);
+  wx.navigateTo=navigateTo;
+  page=await env.open('/pages/admin/tasks/index?view=archive&period=2026-11');
+  ui=await env.runtime.currentPage();
+  assert.match(tree(),/目标 12单 · 实绩 1单/);
+  page.selectArchive({detail:{value:1}});
+  assert.match(tree(),/目标 12单 · 实绩 0单/);
+  assert.equal(await ui.$('.archive'),null);
+  assert.equal(env.calls.filter(call=>call.method==='POST').length,0);
+});
+
+test('换月立刻隐藏上个月原单，迟到数据不能恢复旧原单入口', async()=>{
+  const prior={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
+    status:'进行中',unit:'单',assigneeUserId:'7',assigneeDept:'business',due:'2026-11-30'};
+  const env=await setup('boss',(url,options)=>url.endsWith('/tasks')&&options.data.period==='2026-11'?[prior]:undefined);
+  const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
+  const ui=await env.runtime.currentPage();
+  assert.ok(await ui.$('[bindtap="openOriginals"]'));
+  const request=wx.request;let delayed,lateOriginal,originalRequests=0;
+  wx.request=options=>{
+    if(options.url.endsWith('/tasks')&&options.data.period==='2026-12') delayed=options;
+    else if(options.url.endsWith('/originals')) { lateOriginal=options;originalRequests++; }
+    else request(options);
+  };
+  const previousOpen=page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  assert.equal(originalRequests,1);
+  assert.equal(page.data.originalTask.id,'8');
+  page.month({detail:{value:'2026-12'}});
+  assert.equal(await ui.$('[bindtap="openOriginals"]'),null);
+  assert.equal(page.data.originalTask,null);
+  await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  assert.equal(originalRequests,1);
+  delayed.success({statusCode:200,data:{code:0,data:[]}});
+  await flush();
+  lateOriginal.success({statusCode:200,data:{code:0,data:contractEvidence(prior)}});
+  await previousOpen;await flush();
+  assert.equal(page.data.period,'2026-12');
+  assert.equal(page.data.originalTask,null);
+  assert.equal(await ui.$('[bindtap="openOriginals"]'),null);
+});
+
+test('任务被重新分配、过滤或明确拒权时关闭旧原单并阻断旧链接', async()=>{
+  const row={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',targetCents:1200,collected:100,
+    status:'进行中',unit:'单',assigneeUserId:'7',assigneeDept:'business',due:'2026-11-30'};
+  const env=await setup('boss',(url)=>{
+    if(url.endsWith('/tasks'))return [row];
+    if(url.endsWith('/originals'))return contractEvidence(row);
+  });
+  const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
+  await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  const saved=wx.request, oldNavigateTo=wx.navigateTo, outbound=[];
+  let taskRequest,outcome='filtered';
+  wx.request=options=>{
+    if(options.url.endsWith('/tasks'))taskRequest=options;
+    else saved(options);
+    return {abort(){}};
+  };
+  wx.navigateTo=({url})=>outbound.push(url);
+  for(const state of ['filtered','reassigned','denied']){
+    outcome=state;
+    const refreshing=page.refreshOnline();
+    page.openSource({currentTarget:{dataset:{key:'contract:55'}}});
+    assert.deepEqual(outbound,[]);
+    taskRequest.success(outcome==='denied'?{statusCode:403,data:{code:403,msg:'权限已收回'}}:
+      {statusCode:200,data:{code:0,data:outcome==='reassigned'?[{...row,assigneeUserId:'9'}]:[]}});
+    await refreshing;await flush();
+    assert.equal(page.data.originalTask,null);
+    if(outcome==='reassigned') assert.equal(page.data.rows[0].assigneeId,'9');
+    else assert.deepEqual(page.data.rows,[]);
+    page.openSource({currentTarget:{dataset:{key:'contract:55'}}});
+    assert.deepEqual(outbound,[]);
+    if(outcome!=='denied'){
+      wx.request=saved;
+      await page.refreshOnline();
+      await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+      assert.equal(page.data.originalTask.id,'8');
+      wx.request=options=>{if(options.url.endsWith('/tasks'))taskRequest=options;else saved(options);return {abort(){}};};
+    }
+  }
+  wx.navigateTo=oldNavigateTo;
+});
+
+test('服务器回执与当前任务归属或版本不同，即使列表没有刷新也不展开原单', async()=>{
+  const row={id:'8',period:'2026-11',revision:'1',title:'新增合同签约',type:'auto:signedContracts',
+    assigneeUserId:'7',assigneeDept:'business',due:'2026-11-30'};
+  const env=await setup('boss',url=>{
+    if(url.endsWith('/tasks'))return [row];
+    if(url.endsWith('/originals'))return contractEvidence(row,{assigneeId:'9',revision:'2'});
+  });
+  const page=await env.open('/pages/admin/tasks/index?view=team&period=2026-11');
+  await page.openOriginals({currentTarget:{dataset:{id:'8'}}});
+  assert.equal(page.data.originalTask,null);
+  assert.match(page.data.error,/任务已更新/);
+});
 
 test('总部我的使用真实资料与四个现有入口，切回总部财务恢复原个人页', async () => {
  const env=await setup('hq-admin', url=>url==='/training/app/courses'?[liveCourse(3,{summary:'总部课程说明'})]:undefined);
