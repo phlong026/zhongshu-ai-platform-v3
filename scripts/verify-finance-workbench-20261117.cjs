@@ -576,8 +576,8 @@ test('home keeps confirmed module order and a single month selector',()=>{
  const markers=['fin-home-intro','<home-overview','id="today-todos"','常用办理','正在办理'].map(x=>s.indexOf(x));
  assert.match(s,/<todo-preview\b(?=[^>]*id="today-todos")(?=[^>]*appearance="home")[^>]*>/);
  assert.ok(markers.every((n,i)=>n>=0&&(!i||n>markers[i-1])));assert.ok(!s.includes('平台账簿'));assert.ok(!s.includes('本月'));assert.equal((s.match(/<month-select /g)||[]).length,1);assert.ok(s.includes('bind:change="financeMonth"'));
- assert.equal(PF.shortcuts(false)[2].label,'报销办理');
- assert.ok(s.includes('wx:if="{{!desk.hq}}" role="finance"'));assert.ok(s.includes('wx:if="{{desk.hq}}"'));assert.ok(s.includes('bind:monthchange="financeMonth"'));
+ assert.equal(PF.shortcuts(false)[2].label,'资金归集');
+ assert.ok(s.includes('wx:if="{{!desk.hq}}" role="finance"'));assert.ok(s.includes('wx:if="{{desk.hq}}"'));assert.ok(s.includes('bind:rangechange="financeRange"'));
 });
 test('manual entries and contract receipts recover the frozen request after process reload',async()=>{
  const source=fs.readFileSync('miniprogram/pages/admin/finance-desk/workbench.js','utf8');

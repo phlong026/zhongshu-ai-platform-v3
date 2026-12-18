@@ -148,6 +148,9 @@ function entries(a) {
   if (require('../../utils/access').isBoss(a)) return [{ text: '我的团队', url: '/pages/admin/detail/index?view=team' }];
   if (a.role === 'hq-design-admin' && a.orgType === 'headquarters') return [{ text: '历史设计计价规则', url: '/pages/workflow/commission/index?view=pricing' }];
   const team = a.api ? null : TEAM[a.role];
+  if (a.api && a.orgType==='store' && ['finance','finance-lead'].includes(a.role)) return [
+    { text:'薪酬核算',url:'/pages/admin/payroll/index',icon:'/pages/admin/assets/finance-payroll.png' }
+  ];
   if (['finance','finance-lead'].includes(a.role)) return (team ? [{ text: team[0], url: '/pages/admin/index?view=' + team[1] }] : []).concat([{ text:'项目回款提成', url:'/pages/admin/commission/index?from=finance-profile', icon:'/assets/management-receipt.jpg' }]);
   // the business lead also hands customers over between salespeople (single or batch) from here
   return team ? [{ text: team[0], url: '/pages/admin/index?view=' + team[1] }].concat(a.role === 'sales-lead' ? [{ text: '责任转交', url: '/pages/workflow/index?view=transfer' }] : []) : [];
