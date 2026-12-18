@@ -9,7 +9,7 @@ function sourceUrl(row,role,key,period,roleCode,projectOverviewOnly=false){
  case 'commission':return '/pages/workflow/commission/index?commissionId='+id+'&customerId='+customer+'&view=progress';
  case 'customer_handover':return customer?'/pages/external-handover/index?customerId='+customer:'';
  case 'handover':return '/pages/workflow/commission/index?commissionId='+id+'&customerId='+customer+'&view='+(role==='engineering'?'receive':'progress');
- case 'publication':return '/pages/studio/index?view=detail&record='+encodeURIComponent(row.id);
+ case 'publication':return '/pages/studio/index?view=detail&record='+encodeURIComponent(row.id)+(role==='owner'&&key==='videoPublications'?'&published=1':'');
  case 'project':return base+'&view=overview';
  case 'node':return row.milestone==='START'||(!row.milestone&&row.subtitle==='正式开工')?base+'&view=start':base+'&view=node&nodeId='+id;
  case 'material':return base+'&view=material&homeSupply='+id;
