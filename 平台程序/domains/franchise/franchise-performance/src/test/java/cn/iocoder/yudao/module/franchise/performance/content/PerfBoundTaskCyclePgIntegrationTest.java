@@ -72,6 +72,48 @@ class PerfBoundTaskCyclePgIntegrationTest extends FranchisePgIntegrationTest {
         });
     }
 
+    @Test
+    void presetCannotMixAmountAndCountOrUseInactiveRoleAndLegacyCustomTitleStillWorks() {
+        var store = fixture.store();
+        var salesperson = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var accountant = fixture.post(store.orgId(), "finance", null);
+        var boss = fixture.post(store.orgId(), "boss", null);
+        currentPost.use(boss);
+        var period = "2026-11";
+        var due = LocalDate.of(2026, 11, 30);
+        var amount = "auto:collectionsAmount";
+        var count = "auto:signedContracts";
+        assertThat(tasks.taskOptions(boss)).anySatisfy(row ->
+                assertThat(row).containsEntry("id", amount).containsEntry("unit", "元"))
+                .anySatisfy(row -> assertThat(row).containsEntry("id", count).containsEntry("unit", "单"));
+        assertThatThrownBy(() -> tasks.create(boss, new PerfTaskService.TaskCommand(
+                period, "回款金额", salesperson.userId(), "", "business", count, 1200L, due, null, amount), "mixed-preset"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("不匹配");
+        assertThatThrownBy(() -> tasks.create(boss, new PerfTaskService.TaskCommand(
+                period, "新增合同签约", salesperson.userId(), "", "business", count, 1250L, due, null, count), "decimal-contract"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("不匹配");
+        assertThatThrownBy(() -> tasks.create(boss, new PerfTaskService.TaskCommand(
+                period, "回款金额", accountant.userId(), "", "business", amount, 1200L, due, null, amount), "wrong-role"))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("在岗员工");
+        assertThat(tasks.create(boss, new PerfTaskService.TaskCommand(period, "回款金额",
+                salesperson.userId(), "", "business", amount, 1250L, due, null, amount), "fixed-cash-preset"))
+                .containsEntry("title", "回款金额").containsEntry("type", amount).containsEntry("targetCents", 1250L);
+        assertThat(tasks.create(boss, new PerfTaskService.TaskCommand(period, "乡墅推广签约",
+                salesperson.userId(), "", "business", count, 1200L, due, null), "existing-custom"))
+                .containsEntry("title", "乡墅推广签约").containsEntry("unit", "单").containsEntry("targetCents", 1200L);
+        var task = tasks.create(boss, new PerfTaskService.TaskCommand(period, "回访客户",
+                salesperson.userId(), "", "business", "manual", 0L, due, null, "custom"), "manual-note");
+        long taskId = Long.parseLong(task.get("id").toString());
+        currentPost.use(salesperson);
+        tasks.completeManual(salesperson, taskId, new PerfTaskService.ManualDoneCommand(
+                "原反馈", List.of("historical-id")), "legacy-photo");
+        var feedback = tasks.completeManual(salesperson, taskId, new PerfTaskService.ManualDoneCommand("新版反馈", null), "note-only");
+        assertThat(String.valueOf(feedback.get("manualDone"))).contains("historical-id", "新版反馈");
+        assertThat(tasks.taskOriginals(salesperson, taskId)).isEmpty();
+        currentPost.use(accountant);
+        assertThatThrownBy(() -> tasks.taskOriginals(accountant, taskId)).isInstanceOf(ServiceException.class);
+    }
+
     private void assertOwner(String source, long user) {
         assertThat(PerfTaskFacts.load(jdbc, 1, "2026-11", PerfTaskFacts.definition(source)))
                 .singleElement().satisfies(row -> {
@@ -106,13 +148,19 @@ class PerfBoundTaskCyclePgIntegrationTest extends FranchisePgIntegrationTest {
                     (203,?,?,503,'下个月','示例','2026-11-30T16:00Z','published','https://platform.example/three')
                     """, store.orgId(), author.userId(), outside.orgId(), author.userId(), store.orgId(), author.userId());
             currentPost.use(boss);
-            assertThat(tasks.create(boss, new PerfTaskService.TaskCommand(period, "发布两个视频", author.userId(),
-                    "客户端名字无效", "business", type, 200L, LocalDate.of(2026,11,30), null), "video-assignment"))
-                    .containsEntry("assigneeName", "测试原视频经办").containsEntry("status", "待核实")
+            var assigned = tasks.create(boss, new PerfTaskService.TaskCommand(period, "发布两个视频", author.userId(),
+                    "客户端名字无效", "business", type, 200L, LocalDate.of(2026,11,30), null), "video-assignment");
+            var assignedId = Long.parseLong(String.valueOf(assigned.get("id")));
+            assertThat(assigned).containsEntry("assigneeName", "测试原视频经办").containsEntry("status", "待核实")
                     .containsEntry("pendingCount", 1L).containsEntry("collected", null);
             currentPost.use(other);
             assertThat(tasks.list(other, period, "member", null, author.userId())).isEmpty();
+            assertThatThrownBy(() -> tasks.taskOriginals(other, assignedId)).isInstanceOf(ServiceException.class);
             currentPost.use(author);
+            assertThat(tasks.taskOriginals(author, assignedId)).singleElement().satisfies(row ->
+                    assertThat(row).containsEntry("sourceType", "publication").containsEntry("sourceId", "201")
+                            .containsEntry("pending", true));
+
             assertThatThrownBy(() -> cycles.list(author, period, false))
                     .isInstanceOf(ServiceException.class).hasMessageContaining("更新小程序");
             var first = cycles.submit(author, period, 0, "首条原单尚待核", 0L, "first-video-review", true);
