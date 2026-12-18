@@ -67,14 +67,17 @@ final class MaterialReturnResolutionPgFixture {
             INSERT INTO fr_eng_supply VALUES (?,?,?,?,?,'供应商','READY_FINANCE','STORE',100,'原单',2,10000,0)
             """,supply,org,project,material,payable);
         jdbc.update("INSERT INTO fr_eng_supply_receipt VALUES (77,?,?,?,100,'OK',null)",org,project,supply);
+        // Midnight in Shanghai is still yesterday in UTC. Use the original's business
+        // date for its terms, just as the financial posting does, regardless of DB timezone.
+        var originalDay=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
         jdbc.update("""
-            INSERT INTO fr_fin_payable(id,company_id,project_id,stage,total_cents,recipient)
-            VALUES (?,?,?,'engineering',800000,'供应商')
-            """,payable,org,project);
+            INSERT INTO fr_fin_payable(id,company_id,project_id,stage,total_cents,recipient,create_time)
+            VALUES (?,?,?,'engineering',800000,'供应商',?)
+            """,payable,org,project,originalDay.atStartOfDay(BusinessDateGuard.BUSINESS_ZONE).toOffsetDateTime());
         jdbc.update("""
             INSERT INTO fr_fin_payable_terms(company_id,payable_id,version,effective_date,total_cents,kind)
-            VALUES(?,?,0,CURRENT_DATE,1000000,'ORIGINAL'),(?,?,1,CURRENT_DATE,800000,'ADJUST')
-            """,org,payable,org,payable);
+            VALUES(?,?,0,?,1000000,'ORIGINAL'),(?,?,1,?,800000,'ADJUST')
+            """,org,payable,originalDay,org,payable,originalDay);
     }
 
     void paidReturnClosesReopensAndNeverReusesEvidence() {
@@ -299,7 +302,8 @@ final class MaterialReturnResolutionPgFixture {
         jdbc.update("UPDATE fr_fin_payable SET total_cents=800000 WHERE id=?",payable);
         jdbc.update("""
             INSERT INTO fr_fin_payable_terms(company_id,payable_id,version,effective_date,total_cents,kind)
-            VALUES (?,?,1,CURRENT_DATE,800000,'ADJUST')
+            SELECT company_id,payable_id,1,effective_date,800000,'ADJUST'
+            FROM fr_fin_payable_terms WHERE company_id=? AND payable_id=? AND version=0
             """,org,payable);
         var row=service.detail(finance,movement);
         service.confirm(finance,movement,"refund-paid-not-due",new MaterialReturnResolutionService.Confirmation(
