@@ -86,6 +86,18 @@
 .ledger-dual { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12rpx; margin-bottom:18rpx; }
 .ledger-support { font-size:24rpx; line-height:36rpx; color:var(--ledger-muted); display:block; margin-bottom:12rpx; }
 .ledger-split .ledger-line .ledger-inline-input { max-width:44%; padding:10rpx 12rpx; border-radius:10rpx; border:1rpx solid var(--ledger-line); }
+/* 用实际标题高度留位，避免分摊子页依赖固定标题的估算占位。 */
+.ledger-split-header { display:block; position:sticky; top:0; z-index:100; }
+.fin-content.ledger-split-content { padding-top:14px; }
+.ledger-split-ratio .ledger-split-project text { overflow-wrap:anywhere; }
+.ledger-percent-field { position:relative; flex:0 0 44%; min-width:98px; }
+.ledger-percent-input { width:100%; height:44px; box-sizing:border-box; padding:0 34px 0 10px; border:1rpx solid var(--ledger-line); border-radius:12rpx; font-size:30rpx; font-variant-numeric:tabular-nums; }
+.ledger-percent-unit { position:absolute; top:0; bottom:0; right:12px; display:flex; align-items:center; color:var(--ledger-muted); pointer-events:none; }
+@media (max-width:350px) {
+ .ledger-split-ratio { flex-wrap:wrap; }
+ .ledger-split-ratio .ledger-split-project { flex:0 0 100%; }
+ .ledger-percent-field { flex:1; }
+}
 .ledger-empty { padding:20rpx 0; }
 
 
