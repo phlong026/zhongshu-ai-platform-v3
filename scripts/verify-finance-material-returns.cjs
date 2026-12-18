@@ -46,6 +46,19 @@ test('退料结算只提交择定的长编号、摘要和依据，不调用付�
  assert.deepEqual(h.posts[0].body,{snapshot,expectedVersion:0,reason:'根据原应付与退回凭证确认',outcome:'REFUND',wholeReturnConfirmed:true,refundId});
  assert.equal(h.page.data.record.state,'SETTLED');
 });
+test('已付六千仍可仅冲未付款：确认与历史用同一中性文案且不调用资金登记',async()=>{
+ const h=harness(fresh({quantity:'20.000',paidCents:600000,canConfirmAdjustment:true,refundOptions:[]}));
+ await openChoice(h,'ADJUSTMENT');
+ assert.equal(h.modal().title,'退料已冲减原应付');
+ await h.modal().success({confirm:true});
+ assert.equal(h.posts.length,1);
+ assert.equal(h.posts[0].url,'/franchise/finance/material-returns/'+id+'/confirm');
+ assert.equal(h.posts[0].body.outcome,'ADJUSTMENT');
+ assert.ok(!h.posts[0].body.refundId);
+ h.setDetail(fresh({paidCents:600000,state:'SETTLED',version:1,refundOptions:[],history:[{outcome:'ADJUSTMENT',settledCents:200000}]}));
+ await h.page.refresh();
+ assert.equal(h.page.data.record.history[0].label,'退料已冲减原应付');
+});
 test('旧服务没有退料确认入口时保留填写内容，不回退其他写接口',async()=>{
  const h=harness(),posts=[];
  h.http.post=async(url,body)=>{posts.push({url,body});throw {statusCode:404,code:500};};
