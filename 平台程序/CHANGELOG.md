@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-18 老板工作台部门统计
+
+- `GET /franchise/home/owner-period` 新增可选参数 `department=business|engineering`，返回本店对应的六项指标及 `department`。不传部门时保留老板首页与 `includeCurrent` 的原行为。
+- `range=day|week|month|year` 与 `asOf=YYYY-MM-DD` 按上海自然日统计至所选日，周一为一周的开始。签约、净回款、新增客户、实际接待和交付项目随期间变化。在建项目及待办仍显示当前状态。
+- `GET /franchise/home/owner-period/metrics/delivered` 使用相同的 `range` 和 `asOf`，按交付登记日返回本店项目明细。`page` 从 1 开始，每页 30 项。旧月度查询和团队列表保持不变。
+
 ## 2026-11-30 加盟商员工手机号维护（未发布）
 
 - 总部超级管理员可从加盟商详情的「成员与岗位」直接修改在岗员工的账号手机号，支持总部开通和门店自行开通的员工。

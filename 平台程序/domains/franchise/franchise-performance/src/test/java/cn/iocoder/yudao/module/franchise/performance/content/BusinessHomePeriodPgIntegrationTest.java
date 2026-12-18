@@ -310,8 +310,7 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(rows(home.businessDetail(sales,week,"visits",3))).isEmpty();
     }
 
-    @Test @Transactional
-    void ownerRangesUseStoreOriginalsAndProveBothVideoAndEngineeringAmounts() throws Exception {
+    private void ownerSchema() {
         schema();
         jdbc.execute("""
             SET LOCAL TIME ZONE 'UTC';
@@ -328,6 +327,87 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
             ALTER TABLE fr_eng_plan_node ADD completed_at date;
             CREATE TEMP TABLE fr_eng_closure(company_id bigint,project_id bigint,delivered_at date,delivered_by bigint,file_asset_id bigint,recipient text)
             """);
+    }
+
+    @Test @Transactional
+    void ownerDepartmentsUseStorePeriodsForResultsAndKeepCurrentWorkIndependent() throws Exception {
+        ownerSchema();
+        jdbc.execute("""
+            CREATE TEMP TABLE fr_customer_scheme(id bigint,company_id bigint,customer_id bigint,kind text,version int,title text,create_time timestamptz,total_cents bigint,confirmed_at timestamptz);
+            ALTER TABLE fr_eng_project ADD status text, ADD create_time timestamptz, ADD customer_name text;
+            ALTER TABLE fr_eng_plan_node ADD name text;
+            CREATE TEMP TABLE fr_eng_material(id bigint,company_id bigint,project_id bigint,quantity numeric,status text);
+            CREATE TEMP TABLE fr_eng_supply(id bigint,company_id bigint,project_id bigint,material_id bigint,supplier text,promise_date date,status text,payable_id bigint,unit_price_cents bigint,basis text);
+            CREATE TEMP TABLE fr_eng_supply_receipt(id bigint,company_id bigint,project_id bigint,supply_id bigint,kind text,actual_quantity numeric,quality text,quality_resolution jsonb,occurred_at date);
+            CREATE TEMP TABLE fr_eng_rectification_event(id bigint,issue_id bigint,actor_id bigint,action text,create_time timestamptz);
+            CREATE TEMP TABLE fr_eng_rectification(id bigint,company_id bigint,project_id bigint,title text,state text,owner_user_id bigint,due_date date)
+            """);
+        long org=fixture.store().orgId(),other=fixture.store().orgId();
+        var boss=fixture.post(org,"boss",null);
+        var home=new HomeMetricsService(jdbc);
+        var mvc=MockMvcBuilders.standaloneSetup(new OwnerHomePeriodController(currentPost,home)).build();
+        currentPost.use(boss);
+        String base="/franchise/home/owner-period", asOf="2026-03-03";
+        jdbc.update("""
+            INSERT INTO fr_customer(id,company_id,name,owner_user_id,create_time) VALUES
+              (1,?,'年初',1,'2026-01-01 00:00+08'),(2,?,'月初',2,'2026-03-01 00:00+08'),
+              (3,?,'周一',3,'2026-03-02 00:00+08'),(4,?,'周二',4,'2026-03-03 23:59+08'),
+              (5,?,'次日',5,'2026-03-04 00:00+08'),(6,?,'其他店',6,'2026-03-03 00:00+08')
+            """,org,org,org,org,org,other);
+        jdbc.execute("""
+            INSERT INTO fr_eng_project(id,company_id,name,customer_id,manager_user_id,status,create_time)
+              SELECT id,company_id,name,id,owner_user_id,'DELIVERED',create_time FROM fr_customer;
+            INSERT INTO fr_eng_closure(company_id,project_id,delivered_at)
+              SELECT company_id,id,(create_time AT TIME ZONE 'Asia/Shanghai')::date FROM fr_customer;
+            INSERT INTO fr_customer_scheme(id,company_id,customer_id,kind,version,title,create_time,total_cents)
+              SELECT id,company_id,id,'BUDGET',1,name,create_time,100 FROM fr_customer WHERE id IN (1,6);
+            """);
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status,create_time) VALUES (7,?,'存量在建','IN_PROGRESS','2025-01-01')",org);
+        for(var expected:Map.of("day",1,"week",2,"month",3,"year",4).entrySet()) {
+            String range=expected.getKey();
+            mvc.perform(get(base).param("department","business").param("range",range).param("asOf",asOf))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.department").value("business"))
+                    .andExpect(jsonPath("$.data.role").value("owner")).andExpect(jsonPath("$.data.range").value(range))
+                    .andExpect(jsonPath("$.data.metrics.length()").value(6))
+                    .andExpect(jsonPath("$.data.metrics.signed.centsExact").value("0"))
+                    .andExpect(jsonPath("$.data.metrics.customerNet.monthly").value(true))
+                    .andExpect(jsonPath("$.data.metrics.visits.monthly").value(true))
+                    .andExpect(jsonPath("$.data.metrics.handover.monthly").value(false))
+                    .andExpect(jsonPath("$.data.metrics.newCustomers.total").value(expected.getValue()))
+                    .andExpect(jsonPath("$.data.metrics.budgets.monthly").value(false))
+                    .andExpect(jsonPath("$.data.metrics.budgets.total").value(1));
+            mvc.perform(get(base).param("department","engineering").param("range",range).param("asOf",asOf).param("includeCurrent","true"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.department").value("engineering"))
+                    .andExpect(jsonPath("$.data.asOf").value(asOf)).andExpect(jsonPath("$.data.endDateExclusive").value("2026-03-04"))
+                    .andExpect(jsonPath("$.data.metrics.length()").value(6))
+                    .andExpect(jsonPath("$.data.metrics.building.total").value(1))
+                    .andExpect(jsonPath("$.data.metrics.overdueNodes.monthly").value(false))
+                    .andExpect(jsonPath("$.data.metrics.rectifications.monthly").value(false))
+                    .andExpect(jsonPath("$.data.metrics.materials.monthly").value(false))
+                    .andExpect(jsonPath("$.data.metrics.attention.monthly").value(false))
+                    .andExpect(jsonPath("$.data.metrics.delivered.total").value(expected.getValue()))
+                    .andExpect(jsonPath("$.data.metrics.delivered.monthly").value(true));
+            mvc.perform(get(base+"/metrics/delivered").param("range",range).param("asOf",asOf))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.rows.length()").value(expected.getValue()))
+                    .andExpect(jsonPath("$.data.total").value(expected.getValue()))
+                    .andExpect(jsonPath("$.data.pageSize").value(30))
+                    .andExpect(jsonPath("$.data.label").value("交付项目"))
+                    .andExpect(jsonPath("$.data.rows[0].project_id").value("4"))
+                    .andExpect(jsonPath("$.data.rows[0].date").value(asOf))
+                    .andExpect(jsonPath("$.data.rows[0].source_type").value("project"));
+        }
+        assertThatThrownBy(()->mvc.perform(get(base).param("department","finance").param("range","day").param("asOf",asOf)))
+                .hasRootCauseInstanceOf(ServiceException.class);
+        currentPost.use(fixture.post(org,"sales",null));
+        assertThatThrownBy(()->mvc.perform(get(base).param("department","business").param("range","day").param("asOf",asOf)))
+                .hasRootCauseInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->mvc.perform(get(base+"/metrics/delivered").param("range","day").param("asOf",asOf)))
+                .hasRootCauseInstanceOf(ServiceException.class);
+    }
+
+    @Test @Transactional
+    void ownerRangesUseStoreOriginalsAndProveBothVideoAndEngineeringAmounts() throws Exception {
+        ownerSchema();
         long org=fixture.store().orgId(),other=fixture.store().orgId();
         var boss=fixture.post(org,"boss",null);
         var sales=fixture.post(org,"sales",null);
