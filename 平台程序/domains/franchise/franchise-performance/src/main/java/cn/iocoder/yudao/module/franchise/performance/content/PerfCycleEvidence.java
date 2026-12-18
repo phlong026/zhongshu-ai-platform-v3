@@ -39,12 +39,20 @@ final class PerfCycleEvidence {
             case "perf-follow-customer" -> "customer";
             default -> "other";
         };
+        type = switch (fact.type()) {
+            case "auto:customerRegistrations", "auto:confirmedInvitations", "auto:actualVisits" -> "customer";
+            case "auto:signedContracts" -> "contract";
+            case "auto:verifiedVideoPublications" -> "publication";
+            case "auto:baselineCompletedNodes" -> "node";
+            default -> type;
+        };
         String reference = "commission".equals(type) ? fact.businessId() : key;
         String id = reference.substring(reference.lastIndexOf(':') + 1);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("key", key);
         row.put("type", fact.type());
-        row.put("value", String.valueOf(fact.value()));
+        if (fact.pending()) row.put("pending", true);
+        else row.put("value", String.valueOf(fact.value()));
         row.put("date", fact.date().toString());
         row.put("businessId", fact.businessId());
         row.put("sourceType", type);

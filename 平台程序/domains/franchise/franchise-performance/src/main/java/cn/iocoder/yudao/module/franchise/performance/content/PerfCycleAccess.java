@@ -41,6 +41,18 @@ public class PerfCycleAccess {
         return manager;
     }
 
+    public java.util.Set<String> taskDepartments(long org, long user) {
+        if (!directory.userUsable(user)) return java.util.Set.of();
+        return posts.listActivePosts(user).stream()
+                .filter(p -> p.getOrgId() == org && directory.roleHasPermission(p.getRoleCode(), PerformancePermissions.QUERY))
+                .map(p -> switch (p.getRoleCode()) {
+                    case "sales", "sales-lead", "hq-operations", "hq-operations-lead", "hq-design-admin" -> "business";
+                    case "engineer", "project-manager" -> "engineering";
+                    case "finance", "finance-lead" -> "finance";
+                    default -> "";
+                }).filter(d -> !d.isEmpty()).collect(java.util.stream.Collectors.toSet());
+    }
+
     public boolean activeMember(long company, long user) {
         return directory.userUsable(user) && posts.listActivePosts(user).stream().anyMatch(p -> p.getOrgId() == company);
     }
