@@ -13,7 +13,13 @@ final class StoreCommissionFacts {
     record Source(String rateId, int businessBps, int engineeringBps, String signerId, String managerId) {}
     record Claim(String key, String label, long amountCents, String receiptId) {}
 
+    static boolean enabled(JdbcTemplate jdbc,long org) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM fr_perf_store_commission_rate WHERE company_id=?)",
+                Boolean.class,org));
+    }
+
     static Map<String,Source> sources(JdbcTemplate jdbc, long org, Long contractId) {
+        if (!enabled(jdbc,org)) return Map.of();
         return jdbc.query("""
             SELECT c.id, r.id AS policy_id,r.business_bps,r.engineering_bps,
               CASE WHEN sign.actor_role_code IN ('sales','sales-lead')
@@ -38,6 +44,23 @@ final class StoreCommissionFacts {
             """,(rs,i)->Map.entry(rs.getString("id"),new Source(rs.getString("policy_id"),rs.getInt("business_bps"),
                     rs.getInt("engineering_bps"),rs.getString("signer_id"),rs.getString("manager_id"))),
                 org,contractId,contractId).stream().collect(Collectors.toMap(Map.Entry::getKey,Map.Entry::getValue));
+    }
+
+    static boolean reservesProject(JdbcTemplate jdbc, long org, long projectId) {
+        if (!enabled(jdbc,org)) return false;
+        var contractIds=jdbc.queryForList("""
+            SELECT c.id FROM fr_eng_project p JOIN fr_sale_contract c ON c.company_id=p.company_id
+             AND (p.sale_contract_id=c.id OR p.sale_contract_id IS NULL AND p.customer_id=c.customer_id)
+            WHERE p.company_id=? AND p.id=? AND c.status='SIGNED' AND NOT c.deleted
+            """,Long.class,org,projectId);
+        for (var contractId:contractIds) {
+            // Customer fallback may prevent a duplicate entry; it is never proof to grant one.
+            var byContract=sources(jdbc,org,contractId).get(contractId.toString());
+            if (byContract==null || byContract.businessBps()==0 && byContract.engineeringBps()==0) continue;
+            var contract=ContractCommissionFacts.read(jdbc,org,contractId,true).stream().findFirst().orElse(null);
+            if (contract!=null && !contract.historical()) return true;
+        }
+        return false;
     }
 
     static List<Claim> eligible(ContractCommissionFacts.Contract c, boolean engineering, int bps, long total) {

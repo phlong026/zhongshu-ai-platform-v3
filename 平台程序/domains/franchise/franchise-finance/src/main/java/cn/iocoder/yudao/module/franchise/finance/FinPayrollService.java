@@ -26,6 +26,8 @@ public class FinPayrollService implements PayrollReadPort {
     private final FranchiseCommands commands;
     private final FinProjectAccountingAccess access;
     private final FinWorkbenchService workbench;
+    @jakarta.annotation.Resource private org.springframework.beans.factory.ObjectProvider<
+            cn.iocoder.yudao.module.franchise.api.CommissionPaymentReviewPort> commissionReview;
     public FinPayrollService(JdbcTemplate jdbc,FranchiseCommands commands,FinProjectAccountingAccess access,FinWorkbenchService workbench) {
         this.jdbc=jdbc;this.commands=commands;this.access=access;this.workbench=workbench;
     }
@@ -126,8 +128,10 @@ public class FinPayrollService implements PayrollReadPort {
         if (!cmd.commissions().isEmpty()) lock(post.orgId()+":contract-commission");
         for(var line:cmd.commissions()) {
             if(line==null || line.projectId()<=0 || line.amountCents()<=0 || line.amountCents()>MAX_CENTS)throw invalid("请填写有效提成项目及人工核定金额");
+            var commissionOwner=commissionReview==null?null:commissionReview.getIfAvailable();
             if (Boolean.TRUE.equals(jdbc.queryForObject(PerformancePayablePort.HAS_CONTRACT_RULE,
-                    Boolean.class,post.orgId(),line.projectId()))) throw invalid("该合同的提成已由项目应付单独结算，请勿计入工资");
+                    Boolean.class,post.orgId(),line.projectId()))
+                    || commissionOwner!=null && commissionOwner.reservesStoreRate(post,line.projectId())) throw invalid("该合同的提成已由项目应付单独结算，请勿计入工资");
             var evidence=projectEvidence(post.orgId(),line.projectId());
             var fact=new LinkedHashMap<String,Object>();fact.put("projectId",Long.toString(line.projectId()));fact.put("projectName",evidence.get("projectName"));
             fact.put("amountCents",Long.toString(line.amountCents()));fact.put("basis",text(line.basis(),1000));

@@ -1502,7 +1502,7 @@
       "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261218.1827__store_commission_rates.sql",
       "location": "franchise",
       "version": "20261218.1827",
-      "source_sha256": "fbfb11bd3f2f6af03d373c25fbe54553d32808c33edf95c60b18e8f6df96cc2b",
+      "source_sha256": "d83cdbcb74092b0ac0118b683f9163d73e5243a4dd9156e46f8a36d79b6ffea9",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     },
@@ -6064,10 +6064,10 @@
         "undo_files": [
           {
             "path": "domains/franchise/franchise-performance/src/main/resources/db/migration-undo/franchise/V20261218.1827__undo_store_commission_rates.sql",
-            "source_sha256": "6a1a1a55b1196f7331a38dcac014c674980fcc9c65d5ae13f7c29eac79811378"
+            "source_sha256": "5af95567f68fa3a51ed2b3e0386e0d68d6a466abb12fe377c3fa39b46864af9f"
           }
         ],
-        "limitations": "仅未保存比例、未生成新规则和原事实应付时可撤销。已有历史须回退应用并保留事实。",
+        "limitations": "仅尚未启用规则且无新事实时准许撤销。已启用不得回退到旧版可写服务；须向前修复或隔离写入，历史不改。",
         "execution_verified": false
       }
     ]

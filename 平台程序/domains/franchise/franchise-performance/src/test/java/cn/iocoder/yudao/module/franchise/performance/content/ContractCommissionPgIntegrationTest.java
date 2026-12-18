@@ -196,10 +196,59 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_fin_payment VALUES(301,?,?,'已核实',335,0,false)",org,payable());
         jdbc.update("INSERT INTO fr_fin_refund VALUES(351,?,10,NULL,50,'client','已核实',NULL,false)",org);
         var afterRefund=automaticRow("BUSINESS");
-        assertThat(afterRefund.get("status").toString()).contains("原到账、退款");
-        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.appPath()).contains("contractId=2"));
+        assertThat(afterRefund.get("status").toString()).contains("提成差异");
+        assertThat(service.list(finance)).anySatisfy(t->assertThat(t.appPath()).contains("commissionFact=receipt:10"));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable",Integer.class)).isEqualTo(5);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment",Integer.class)).isEqualTo(1);
+    }
+
+    @Test void receiptRefundIsReviewedIndependentlyWithExactEvidenceAndNeverAdjustsPayments() {
+        enableAutomatic();
+        as(finance);
+        pay(61,101,3000);
+        assertThat(service.release(finance,exact("BUSINESS","receipt:61"),"receipt-a")).isTrue();
+        var original=payable();
+        jdbc.update("INSERT INTO fr_fin_refund VALUES(361,?,61,NULL,1000,'client','已核实',NULL,false)",org);
+        pay(62,101,3000);
+        assertThat(service.list(finance)).anySatisfy(t->assertThat(t.appPath()).contains("commissionFact=receipt:62"))
+                .anySatisfy(t->assertThat(t.status()).isEqualTo("提成差异待核对"));
+        assertThatThrownBy(()->service.requirePayable(finance,original)).isInstanceOf(ServiceException.class);
+        var b=exact("BUSINESS","receipt:62");
+        assertThat(service.release(finance,b,"receipt-b")).isTrue();
+        var row=automaticRow("BUSINESS");
+        var review=new ConfirmReview((String)row.get("ruleId"),(String)row.get("expected"),"88",
+                "收款原单 61 退款，原应付保留，待线下差异处理",true,"receipt:61");
+        assertThat(service.review(finance,review,"review-61")).isTrue();
+        assertThat(service.review(finance,review,"review-61")).isTrue();
+        assertThat(service.list(finance)).noneMatch(t->"提成差异待核对".equals(t.status()));
+        assertThatThrownBy(()->service.requirePayable(finance,original)).isInstanceOf(ServiceException.class);
+        assertThat(jdbc.queryForList("SELECT total_cents FROM fr_fin_payable ORDER BY id",Long.class))
+                .containsExactly(300L,300L);
+        var unaffected=jdbc.queryForObject("SELECT id FROM fr_fin_payable WHERE id<>?",Long.class,original);
+        service.requirePayable(finance,unaffected);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment",Integer.class)).isZero();
+    }
+
+    @Test void newManualProjectReservesClaimsBeforeFinanceConfirmsFirstPosting() {
+        enableAutomatic();link();
+        jdbc.update("UPDATE fr_eng_project SET source_type='MANUAL' WHERE id=3");
+        assertThat(StoreCommissionFacts.reservesProject(jdbc,org,3)).isTrue();
+        assertThatThrownBy(()->ContractCommissionService.excludeContractRule(jdbc,org,3)).hasMessageContaining("重复");
+        as(finance);
+        top();pay(71,102,2050);pay(72,103,3000);
+        assertThat(service.release(finance,exact("ENGINEERING","topping"),"first-manual")).isTrue();
+        assertThat(jdbc.queryForObject("SELECT recipient FROM fr_fin_payable",String.class)).isEqualTo("engineer");
+    }
+
+    @Test void databaseFenceRejectsLegacyWriterWithoutOriginalFactKey() {
+        enableAutomatic();as(finance);pay(81,101,2000);
+        assertThat(service.release(finance,exact("BUSINESS","receipt:81"),"real")).isTrue();
+        assertThatThrownBy(()->jdbc.update("""
+            INSERT INTO fr_perf_contract_release (id,company_id,rule_id,installment,amount_cents,cumulative_cents,
+              receipts,payable_id,author_user_id,author_post_id)
+            SELECT id+1,company_id,rule_id,installment+1,amount_cents,cumulative_cents+amount_cents,receipts,
+              payable_id+1,author_user_id,author_post_id FROM fr_perf_contract_release WHERE company_id=?
+            """,org)).hasStackTraceContaining("Exact source fact is required");
     }
 
     @Test void unsignedHistoryAndDelegatedSigningDoNotGuessAssignees() {

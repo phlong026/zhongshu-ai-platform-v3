@@ -18,6 +18,27 @@ ALTER TABLE fr_perf_contract_rule
     ADD COLUMN store_rate_id bigint,
     ADD CONSTRAINT fr_perf_commission_evidence_source CHECK (evidence_id IS NOT NULL OR store_rate_id IS NOT NULL),
     ADD CONSTRAINT fr_perf_contract_rule_store_rate_fk FOREIGN KEY (company_id,store_rate_id) REFERENCES fr_perf_store_commission_rate(company_id,id);
-ALTER TABLE fr_perf_contract_release ADD COLUMN fact_key varchar(32);
+ALTER TABLE fr_perf_contract_release ADD COLUMN fact_key varchar(32), ADD COLUMN review_signature varchar(64);
 CREATE UNIQUE INDEX fr_perf_contract_release_fact
     ON fr_perf_contract_release(company_id,rule_id,fact_key) WHERE fact_key IS NOT NULL;
+
+-- This check is in the database for old backend binaries: an automatic rule can never
+-- generate a release without the original receipt/milestone key, even after an app-only rollback.
+CREATE FUNCTION fr_perf_contract_release_exact_fact() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE v_family varchar(16);
+DECLARE v_rate bigint;
+BEGIN
+    SELECT family,store_rate_id INTO STRICT v_family,v_rate FROM fr_perf_contract_rule
+       WHERE company_id=NEW.company_id AND id=NEW.rule_id;
+    IF (v_rate IS NULL AND NEW.fact_key IS NOT NULL)
+       OR (v_rate IS NOT NULL AND (NEW.fact_key IS NULL
+           OR (v_family='BUSINESS' AND NEW.fact_key !~ '^receipt:[1-9][0-9]{0,18}$')
+           OR (v_family='ENGINEERING' AND NEW.fact_key NOT IN ('topping','delivery')))) THEN
+        RAISE EXCEPTION 'Exact source fact is required for this commission release' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER fr_perf_contract_release_exact_fact
+    BEFORE INSERT OR UPDATE OF company_id,rule_id,fact_key ON fr_perf_contract_release
+    FOR EACH ROW EXECUTE FUNCTION fr_perf_contract_release_exact_fact();

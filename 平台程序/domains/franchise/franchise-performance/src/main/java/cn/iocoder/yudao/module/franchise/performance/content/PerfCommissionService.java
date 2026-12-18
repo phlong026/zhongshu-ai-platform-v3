@@ -665,6 +665,11 @@ public class PerfCommissionService implements CommissionPaymentReviewPort {
     }
 
     @Override
+    public boolean reservesStoreRate(PostSnapshot post,long projectId) {
+        return StoreCommissionFacts.reservesProject(jdbc,post.orgId(),projectId);
+    }
+
+    @Override
     @Transactional
     public void requirePayable(PostSnapshot post, long payableId) {
         var release = releases.lockByPayable(post.orgId(), payableId);
