@@ -69,7 +69,8 @@ async function main() {
 
   phase = '按原合同建档并进入开工页';
   await runtime.callWxMethod('reLaunch',{url:'/pages/build/home/index'});
-  await tap('.eng-create-entry');
+  // 工作台暂时隐藏建档入口，继续通过原页面验证权限、候选合同和提交。
+  await runtime.callWxMethod('navigateTo',{url:'/pages/build/projects/index?mode=filing'});
   phase = '选择原合同';
   await tap('[data-id="'+fixture.contractId+'"]');
   assert.equal(current().data.filingSelected.contractId,fixture.contractId);

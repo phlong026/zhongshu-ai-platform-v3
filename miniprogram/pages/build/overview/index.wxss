@@ -3,7 +3,7 @@
 .eng-overview button{box-sizing:border-box;margin:0;padding:0;background:transparent;color:inherit;border-radius:0;line-height:1.28;text-align:left;font-weight:400}
 .eng-overview button::after{border:0}
 .eng-overview button[disabled]{opacity:1;color:inherit;background:transparent}
-.eng-overview-head,.eng-overview-dates{display:flex;align-items:center;justify-content:space-between;gap:8rpx}
+.eng-overview-head{display:flex;align-items:center;justify-content:space-between;gap:8rpx}
 .eng-overview-title{font-size:34rpx;font-weight:700;white-space:nowrap}
 .eng-ranges{display:flex;align-items:center}
 .eng-ranges .eng-range{min-height:44px;min-width:44px;display:grid;place-items:center;font-size:26rpx;color:#655f58;position:relative;z-index:0}
@@ -12,8 +12,6 @@
 .eng-range:last-child::before{border-right:1rpx solid #ece4dd;border-radius:0 24rpx 24rpx 0}
 .eng-ranges .eng-range.selected{color:#fff;font-weight:600}
 .eng-range.selected::before{background:#8b522b;border-radius:12rpx;border-color:#8b522b}
-.eng-overview-dates{min-height:28rpx;font-size:23rpx;color:#7d746a;line-height:1.2}
-.eng-current-date{margin-left:auto;white-space:nowrap}
 .eng-current-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:6rpx 0 8rpx}
 .eng-current-grid .eng-current{min-height:44px;min-width:0;padding:2rpx 12rpx;display:flex;flex-direction:column;justify-content:center;position:relative}
 .eng-current-grid .eng-current+.eng-current::before,.eng-facts-grid .eng-fact:nth-child(even)::before{content:"";position:absolute;left:0;top:12rpx;bottom:12rpx;width:1rpx;background:#ece7e1}

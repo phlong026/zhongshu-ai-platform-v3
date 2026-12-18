@@ -1,11 +1,12 @@
 const Home=require('./home-metrics');
 const Calendar=require('./business-home-period');
 const base='/franchise/home/owner-period';
-const labels={signed:'合同签约',customerNet:'合同与工程净回款',newCustomers:'新增客户',
+const labels={delivered:'工程交付',signed:'合同签约',customerNet:'合同与工程净回款',newCustomers:'新增客户',
  visits:'实际接待',videoPublications:'视频发布',projectDueAmount:'到期未收',materialDifference:'材料差额'};
-const types={signed:['contract'],customerNet:['receipt','refund'],newCustomers:['customer'],
+const types={delivered:['project'],signed:['contract'],customerNet:['receipt','refund'],newCustomers:['customer'],
  visits:['customer'],videoPublications:['publication'],projectDueAmount:['receivable']};
-const periodKeys=Object.keys(types).filter(key=>key!=='projectDueAmount');
+const periodKeys=Object.keys(types).filter(key=>key!=='projectDueAmount'&&key!=='delivered');
+const periodicKey=key=>key==='delivered'||periodKeys.includes(key);
 const canRead=post=>post?.orgType==='store'&&['boss','owner'].includes(post.roleCode);
 const count=value=>(typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value))&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
 const cents=value=>typeof value==='string'&&/^-?\d+$/.test(value);
@@ -21,7 +22,7 @@ const financeWindow=(data,selected)=>{
 };
 function metric(key,raw,verified){
  const label=labels[key],empty={key,label,value:'—',unit:'',caption:'',known:false};
- if(!raw||raw.key!==key||!count(raw.total)||!cents(raw.centsExact)||raw.monthly!==periodKeys.includes(key))return empty;
+ if(!raw||raw.key!==key||!count(raw.total)||!cents(raw.centsExact)||raw.monthly!==periodicKey(key))return empty;
  if(key==='projectDueAmount'){
   if(!verified||raw.unit!=='元'||raw.centsExact.startsWith('-')||!count(raw.reviewCount)||
     (Number(raw.total)===0)!==/^0+$/.test(raw.centsExact))return empty;
@@ -47,7 +48,7 @@ function readOverview(data,selected){
 }
 function readDetail(data,key,page,selected){
  const window=windowOf(data,selected),verified=Home.confirmsReceivableView(data),show=metric(key,data,verified);
- const checkId=Calendar.numberId,periodic=periodKeys.includes(key);
+ const checkId=Calendar.numberId,periodic=periodicKey(key);
  if(!window||data.key!==key||data.monthly!==periodic||data.page!==page||data.pageSize!==30||
   !(show.known||key==='videoPublications'&&show.caption==='待核实'||key==='projectDueAmount'&&show.reviewCount>0)||
   !Array.isArray(data.rows)||data.rows.length!==Math.max(0,Math.min(30,Number(data.total)-(page-1)*30))||
@@ -55,6 +56,7 @@ function readDetail(data,key,page,selected){
    (['publication','receivable'].includes(row.source_type)||row.id===row.source_id)&&
    (!periodic||Calendar.inside(row.date,window))&&
    (!['signed','newCustomers','visits'].includes(key)||checkId(row.customer_id))&&
+   (row.source_type!=='project'||row.id===row.project_id)&&
    (row.source_type!=='customer'||row.id===row.customer_id)&&
    (row.source_type!=='receivable'||verified&&row.id===row.stage_id&&dueRef(row.source_id,row.plan_version,row.project_id)&&checkId(row.customer_id)&&
     Calendar.validAnchor(row.date)&&row.date<=require('./account').localDate()&&row.date_source==='CONTRACT_TRIGGER'&&
@@ -87,7 +89,7 @@ function readRecord(data,key,type,id,selected,ref){
 }
 module.exports={ranges:Calendar.ranges,validRange:Calendar.validRange,validAnchor:Calendar.validAnchor,
  numberId:Calendar.numberId,inside:Calendar.inside,unavailable:Calendar.unavailable,denied:Calendar.denied,
- labels,periodKeys,canReadKey,canRead,canReadRecord,request,query,financeParams,financeWindow,metric,readOverview,readDetail,dueRef,dueQuery,readRecord,
+ labels,periodKeys,periodicKey,windowOf,canReadKey,canRead,canReadRecord,request,query,financeParams,financeWindow,metric,readOverview,readDetail,dueRef,dueQuery,readRecord,
  home:(http,selected,includeCurrent)=>http.get(base,{...selected,includeCurrent},{includeHttpStatus:true}),
  details:(http,key,page,selected)=>http.get(base+'/metrics/'+encodeURIComponent(key),{...selected,page},{includeHttpStatus:true}),
  record:(http,key,type,id,selected,ref)=>http.get(base+'/metrics/'+encodeURIComponent(key)+'/record',{...selected,type,id,...ref}),

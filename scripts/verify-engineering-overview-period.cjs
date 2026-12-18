@@ -85,7 +85,8 @@ test('工程首页使用单卡实际布局，日周月年、三项现时及两�
  for(const rule of ['\\.eng-ranges \\.eng-range','\\.eng-facts-grid \\.eng-fact','\\.eng-current-grid \\.eng-current'])
   assert.match(style,new RegExp(rule+'\\{[^}]*min-height:44px'));
  const entry=fs.readFileSync(base+'home/index.wxml','utf8');
- for(const item of ['engineering-overview','today-todos','常用功能','重点项目','按合同建档','custom-tab-bar'])
+ assert.doesNotMatch(entry,/按合同建档|eng-create-entry/);
+ for(const item of ['engineering-overview','today-todos','常用功能','重点项目','custom-tab-bar'])
   assert.ok(entry.includes(item));
  c.openCurrent(evt('key','receiving'));
  assert.equal(f.urls.at(-1),'/pages/home-metrics/index?role=engineering&metric=receiving&period=2026-03');

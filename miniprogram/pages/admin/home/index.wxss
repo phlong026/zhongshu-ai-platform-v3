@@ -44,16 +44,8 @@
 
 .owner-panel-initial{min-height:55vh;padding:32rpx 24rpx;color:var(--zs-text-3);font-size:var(--zs-font-meta)}
 
-.dashboard .heading .owner-ranges{display:flex;align-items:center;gap:2rpx;padding:3rpx;background:#f6ede4;border-radius:30rpx;flex-shrink:0}
-.dashboard .owner-range{min-width:57rpx;min-height:44rpx;text-align:center;border-radius:26rpx;color:#694d3e;font-size:24rpx}
-.dashboard .owner-range.is-selected{background:#fff;color:var(--brown);font-weight:660}
-.range-caption,.tile-caption{display:block;color:var(--secondary);font-size:20rpx;font-weight:400;line-height:1.3}
-.range-caption{margin-top:6rpx}
-.current-caption{text-align:right}
-.range-caption+.hero-row{margin-top:14rpx}
 .dashboard .count-row.operating-counts .cell{gap:3rpx;font-size:21rpx;padding:3rpx}
 .operating-counts .figure{font-size:30rpx;margin-right:3rpx}
 .operating-counts .fitted{font-size:23rpx}
 .count-label,.count-amount{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .dashboard .tiles .tile-fit{font-size:28rpx;overflow:hidden;text-overflow:ellipsis}
-.dashboard .now-hint{font-size:20rpx;margin-left:10rpx;margin-right:auto}

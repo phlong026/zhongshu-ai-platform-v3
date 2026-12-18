@@ -15,7 +15,6 @@
     <button wx:for="{{ownerRanges}}" wx:key="key" class="owner-range {{ownerRange===item.key?'is-selected':''}}" data-range="{{item.key}}" bindtap="changeOwnerRange" aria-selected="{{ownerRange===item.key}}">{{item.label}}</button>
    </view>
   </view>
-  <text wx:if="{{homeFinanceTab==='operating'?ownerWindow:financeWindow}}" class="range-caption">{{homeFinanceTab==='operating'?ownerWindow.label:financeWindow.label}}</text>
   <view class="columns hero-row">
    <button wx:for="{{homeFinanceTab==='operating'?board.large:finance.large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known&&item.key!=='profit'}}">
     <view class="hero-label">{{item.label}}<text wx:if="{{item.key==='profit'}}" class="basis">管理口径</text></view>
@@ -27,8 +26,6 @@
     <text class="count-label">{{item.label}}</text><text class="count-amount"><text class="figure {{item.value.length>4?'fitted':''}}">{{item.value}}</text>{{item.unit}}</text>
    </button>
   </view>
-  <text wx:if="{{homeFinanceTab==='operating'}}" class="range-caption current-caption">在建、待交付按当前状态</text>
-  <button wx:if="{{homeFinanceTab==='operating'&&!homeAccessError}}" class="more" bindtap="openBrief">本月经营简报 · 历史版本 ›</button>
  </view>
  <button wx:if="{{homeAccessError||homeRefreshError||overviewError||ownerRangeError||homeRefreshing||overviewLoading||ownerRangeLoading}}" class="message" bindtap="retryHome">{{homeAccessError||overviewError||ownerRangeError||(homeRefreshError?'更新失败':'更新中…')}}{{homeAccessError||homeRefreshError||overviewError||ownerRangeError?' · 点此重试':''}}</button>
  <block wx:if="{{homeFinanceTab==='ledger'}}">
@@ -50,7 +47,7 @@
    </block>
   </view>
   <view class="panel pressure">
-   <view class="heading">资金压力<text class="aside">截至 {{board.asOf}}</text></view>
+   <view class="heading">资金压力</view>
    <view class="columns balances">
     <view class="cell" wx:for="{{board.balances}}" wx:key="key">
      <button data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">{{item.label}}<view class="balance {{item.value.length>6?'long-value':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view></button>
@@ -85,7 +82,7 @@
  </block>
  <block wx:else>
   <view class="panel alerts">
-   <view class="heading">经营预警<text class="aside">截至今天</text></view>
+   <view class="heading">经营预警</view>
    <button class="line" data-key="dueReceipt" bindtap="metric" disabled="{{!board.overdue.known}}">
     <view class="circle"><view class="clock"/></view>逾期待收<text wx:if="{{board.overdueCount>0}}" class="aside">{{board.overdueCount}} 笔</text>
     <view class="end {{board.overdueCount>0?'red':''}}"><text class="figure">{{board.overdue.value}}</text>{{board.overdue.unit==='万'?'万元':board.overdue.unit}}</view><view class="chev"/>
@@ -111,7 +108,7 @@
   </view>
   </view>
   <view class="panel">
-   <view class="heading"><text>工程概况</text><text class="aside now-hint">截至今天</text><button class="more" data-page="engineering" bindtap="department">查看全部<view class="chev"/></button></view>
+   <view class="heading"><text>工程概况</text><button class="more" data-page="engineering" bindtap="department">查看全部<view class="chev"/></button></view>
    <view class="columns tiles">
    <button wx:for="{{board.engineering}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
     <view class="tile-label">{{item.label}}</view>
@@ -123,7 +120,6 @@
   <view class="panel">
    <view class="heading home-section-heading">重点项目
     <view class="actions">
-     <button wx:if="{{canCreate}}" class="more create eng-create-entry" bindtap="openContractFiling">按合同建档</button>
      <button class="more" data-url="/pages/build/projects/index" bindtap="openHomeProjects">{{ownerProjectsError?'重试':ownerProjectTotal!=null?'全部 '+ownerProjectTotal+' 个':'全部'}}<view class="chev"/></button>
     </view>
    </view>

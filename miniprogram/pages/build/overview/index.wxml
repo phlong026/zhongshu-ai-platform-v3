@@ -5,7 +5,6 @@
    <button wx:for="{{choices}}" wx:key="key" class="eng-range {{range===item.key?'selected':''}}" data-range="{{item.key}}" bindtap="select" aria-pressed="{{range===item.key}}" aria-label="按{{item.label}}">{{item.label}}</button>
   </view>
  </view>
- <view class="eng-overview-dates"><text wx:if="{{dateLabel}}">{{dateLabel}}</text><text class="eng-current-date">截至今天</text></view>
  <view class="eng-current-grid">
   <button wx:for="{{current}}" wx:key="key" class="eng-current" data-key="{{item.key}}" bindtap="openCurrent" disabled="{{!item.enabled||currentLoading}}" aria-label="{{item.label}} {{item.value}}{{item.unit}}，截至今天">
    <view class="eng-metric-label"><text>{{item.label}}</text><image wx:if="{{item.enabled}}" class="eng-current-arrow" src="/assets/creation-chevron.png" aria-hidden="true"/></view>

@@ -99,7 +99,8 @@ function workspaceBar(t) {
 
 async function openFiling(h) {
   const home = await h.open('/pages/build/home/index');
-  await (await home.$('.eng-create-entry')).tap();
+  assert.equal(await home.$('.eng-create-entry'),null);
+  await h.runtime.callWxMethod('navigateTo',{url:'/pages/build/projects/index?mode=filing'});
   await flush();
   return h.runtime.currentPage();
 }
@@ -779,7 +780,7 @@ test('微信原生传入的编码筛选参数会解码后匹配项目', async ()
   assert.doesNotThrow(()=>current().onLoad({filter:'%E0%A4%A'}));
 });
 
-test('项目页直接展示搜索和列表，按合同建档从工程工作台打开并可取消返回', async () => {
+test('项目页直接展示搜索和列表，建档原链接仍可取消并返回工程工作台', async () => {
   const h = await setup();
   let page = await h.open('/pages/build/projects/index');
   assert.equal(await page.$('.eng-project-title'), null);
@@ -913,15 +914,17 @@ test('老板工程总览的四卡跳转与统计口径一致', async () => {
 });
 
 for (const role of ['boss', 'owner']) {
-  test(role + ' 的工程总览按服务端授权提供原合同建档', async () => {
+  test(role + ' 各工作台隐藏建档，原页面仍按权限校验', async () => {
     const h = await setup(role);
     const routes = ['/pages/admin/department/index?area=engineering', '/pages/admin/home/index'];
-    for (const route of routes) {
-      const overview = await h.open(route);
-      await (await overview.$('.eng-create-entry')).tap();
-      await flush();
-      assert.ok(await (await h.runtime.currentPage()).$('.eng-create-form'));
-    }
+    const engineering=await h.open(routes[0]);
+    assert.equal(await engineering.$('.eng-create-entry'),null);
+    assert.equal(await engineering.$('button[bindtap="openDepartmentBrief"]'),null);
+    const home=await h.open(routes[1]);
+    assert.equal(await home.$('.eng-create-entry'),null);
+    await h.runtime.callWxMethod('navigateTo',{url:'/pages/build/projects/index?mode=filing'});
+    await flush();
+    assert.ok(await (await h.runtime.currentPage()).$('.eng-create-form'));
     const business = await h.open('/pages/admin/department/index?area=business');
     assert.equal(await business.$('.eng-create-entry'), null);
     const blocked = await setup(role, false);
@@ -1129,7 +1132,7 @@ test('从项目列表进入工程办理后，再切材料栏会刷新已缓存�
 });
 
 for (const failure of [503, -1]) test(
-  '建档入口已亮，二次查权临时失败可留在原页重试：'+failure,
+  '建档直达链接二次查权临时失败时可留在原页重试：'+failure,
   async () => {
     const h = await setup('project-manager');
     const originalRequest = wx.request;
@@ -1145,9 +1148,8 @@ for (const failure of [503, -1]) test(
       return originalRequest(options);
     };
     const home = await h.open('/pages/build/home/index');
-    const entry = await home.$('.eng-create-entry');
-    assert.ok(entry);
-    await entry.tap(); await flush();
+    assert.equal(await home.$('.eng-create-entry'),null);
+    await h.runtime.callWxMethod('navigateTo',{url:'/pages/build/projects/index?mode=filing'});await flush();
     let page = await h.runtime.currentPage();
     assert.equal(current().data.mode,'filing');
     assert.equal(current().data.canCreate,false);
@@ -1175,7 +1177,8 @@ test('建档二次校验明确拒绝时不开放表单或临时重试入口', as
     return originalRequest(options);
   };
   const home = await h.open('/pages/build/home/index');
-  await (await home.$('.eng-create-entry')).tap(); await flush();
+  assert.equal(await home.$('.eng-create-entry'),null);
+  await h.runtime.callWxMethod('navigateTo',{url:'/pages/build/projects/index?mode=filing'}); await flush();
   const page = await h.runtime.currentPage();
   assert.equal(current().data.mode,'');
   assert.match(current().data.error,/当前工作身份无法按合同建档/);
