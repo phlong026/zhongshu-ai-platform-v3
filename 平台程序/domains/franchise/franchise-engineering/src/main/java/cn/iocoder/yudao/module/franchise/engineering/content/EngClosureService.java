@@ -153,31 +153,33 @@ public class EngClosureService {
     private List<Map<String, Object>> deliveryPaymentBlockers(PostSnapshot post, FrEngProjectDO project) {
         // Keep the project's frozen contract; a replacement agreement must not clear this project.
         Long contractId = project.getSaleContractId();
-        if (contractId == null && project.getCustomerId() != null) {
-            contractId = unifiedStages.activeContractId(post, project.getCustomerId());
-        }
         boolean amountsVisible = EngCollectionService.canViewProjectAmounts(post, project);
+        var review = List.<Map<String,Object>>of(Map.of("kind","payment-review","name","请核对原施工合同及付款计划"));
+        if (contractId == null && project.getCustomerId() != null
+                && unifiedStages.activeContractId(post,project.getCustomerId()) != null) return review;
         if (contractId != null) {
+            if (!planService.verifyGatePlan(post, project, null, true)) return review;
             return jdbcTemplate.query("""
+                    WITH cfg AS (SELECT ?::bigint org, ?::date today)
                     SELECT s.id, COALESCE(s.label,s.stage) AS label, s.amount_cents,
                            COALESCE(net.collected,0) AS net_received
                     FROM fr_sale_payment_stage s
                     LEFT JOIN (
-                    """ + cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.STAGE_NET + """
-                    ) net ON net.company_id=s.company_id AND net.stage_id=s.id
+                    """ + cn.iocoder.yudao.module.franchise.api.ContractCashSql.STAGE_NET_AT_CUTOFF + """
+                    ) net ON net.company_id=s.company_id AND net.stage_id=s.id AND net.contract_id=s.contract_id
                     WHERE s.contract_id=? AND s.company_id=? AND NOT s.deleted AND NOT s.after_delivery
                       AND COALESCE(net.collected,0)<s.amount_cents
                     ORDER BY s.sequence,s.id
                     """, (row, index) -> paymentBlocker("installment", row.getString("id"), row.getString("label"),
-                    row.getLong("amount_cents"), row.getLong("net_received"), amountsVisible), contractId, post.orgId());
+                    row.getLong("amount_cents"), row.getLong("net_received"), amountsVisible), post.orgId(), EngGuard.actualDate(null), contractId, post.orgId());
         }
 
-        long expected = collectionTerms.selectByProject(post.orgId(), project.getId()).stream()
-                .mapToLong(FrEngCollectionTermDO::getAmountCents).sum();
-        long received = collections.selectByProject(post.orgId(), project.getId()).stream()
-                .mapToLong(FrEngCollectionDO::getAmountCents).sum();
-        return received < expected
-                ? List.of(paymentBlocker("legacy-payment", null, "历史工程收款", expected, received, amountsVisible)) : List.of();
+        // 未关联正式合同，只认还能追溯的历史约定，不能用空集合或别的项目的收据抵消缺口。
+        var terms = EngCollectionService.legacyTerms(jdbcTemplate, post.orgId(), project.getId());
+        if (terms.isEmpty() || terms.values().stream().anyMatch(EngCollectionService.LegacyTerm::needsReview))
+            return review;
+        return terms.values().stream().anyMatch(EngCollectionService.LegacyTerm::deliveryPending)
+                ? List.of(Map.of("kind","legacy-payment","name","请核对历史工程收款")) : List.of();
     }
 
     private static Map<String, Object> paymentBlocker(String kind, String installmentId, String name,

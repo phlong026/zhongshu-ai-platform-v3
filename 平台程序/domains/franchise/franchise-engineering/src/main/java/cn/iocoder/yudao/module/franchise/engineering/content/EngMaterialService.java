@@ -104,7 +104,12 @@ public class EngMaterialService {
     }
 
     public record TermsCommand(String supplier, BigDecimal unitPrice, BigDecimal freight,
-                               String contact, LocalDate promiseDate, String basis) {
+                               String contact, LocalDate promiseDate, String basis,
+                               BigDecimal expectedQuantity, String termsVersion) {
+        public TermsCommand(String supplier, BigDecimal unitPrice, BigDecimal freight, String contact,
+                            LocalDate promiseDate, String basis) {
+            this(supplier, unitPrice, freight, contact, promiseDate, basis, null, null);
+        }
     }
 
     public record ArrivalCommand(Long parentReceiptId, BigDecimal expected, BigDecimal actual,
@@ -382,12 +387,31 @@ public class EngMaterialService {
 
     // ===================== 采购金额 terms（terms 码；经 PayablePort 生成 finance 应付） =====================
 
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> terms(PostSnapshot post, long supplyId, TermsCommand cmd, String idempotencyKey) {
+    private String lockTermsKey(PostSnapshot post,String idempotencyKey) {
         idempotencyKey=commands.requireIdempotencyKey(idempotencyKey);
         long lockKey=cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.lockKey(
                 new cn.iocoder.yudao.module.franchise.org.FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),idempotencyKey);
         jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) s",Integer.class,lockKey);
+        return idempotencyKey;
+    }
+
+    /** Wait for an in-flight original; a miss must never perform the purchase or register another payable. */
+    @Transactional(readOnly = true)
+    public Map<String,Object> termsReceipt(PostSnapshot post,long supplyId,TermsCommand cmd,String key) {
+        String original=lockTermsKey(post,key);
+        var supply=supplies.selectById(supplyId);
+        if(supply==null || supply.getCompanyId()!=post.orgId())
+            throw exception(ENGINEERING_INPUT_INVALID,"供应事项不存在");
+        var seen=commands.replayed(post,original,termsPayload(supplyId,cmd));
+        if(seen.isPresent() && (!java.util.Set.of("eng-material-terms", "eng-material-terms-replay").contains(seen.get().getCommand())
+                || !java.util.Objects.equals(seen.get().getAggregateId(),supply.getProjectId())))
+            throw exception(IDEMPOTENCY_KEY_REUSED);
+        return Map.of("supplyId",Long.toString(supplyId),"recorded",seen.isPresent());
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> terms(PostSnapshot post, long supplyId, TermsCommand cmd, String idempotencyKey) {
+        idempotencyKey=lockTermsKey(post,idempotencyKey);
         // 与 adjust() 统一采用“项目行 → 供应事项行”的锁顺序，避免条款更新与数量调整互相等待。
         FrEngSupplyDO candidate = supplies.selectById(supplyId);
         if (candidate == null || candidate.getCompanyId() != post.orgId()) {
@@ -418,6 +442,22 @@ public class EngMaterialService {
         FrEngMaterialDO material = materials.selectById(supply.getMaterialId());
         if (material == null || FrEngMaterialDO.STATUS_CANCELLED.equals(material.getStatus())) {
             throw exception(ENGINEERING_INPUT_INVALID, "材料已取消，无需记录采购金额");
+        }
+        if (!java.util.Objects.equals(material.getCompanyId(), post.orgId())
+                || !java.util.Objects.equals(material.getProjectId(), supply.getProjectId())
+                || material.getQuantity().compareTo(supply.getQuantity()) != 0) {
+            throw exception(ENGINEERING_INPUT_INVALID, "请复核采购数量及原供应事项");
+        }
+        // 先重放再核版本。旧页面只允许未经过调量、尚未核价的首次采购；历史同键回执不受影响。
+        if (cmd.termsVersion() != null || cmd.expectedQuantity() != null) {
+            long edits = adjustmentCounts(post.orgId(), project.getId()).getOrDefault(material.getId(), 0L);
+            boolean pristineLegacy = "".equals(cmd.termsVersion()) && cmd.expectedQuantity() == null
+                    && edits == 0 && supply.getTermsAt() == null && supply.getPayableId() == null;
+            if (!pristineLegacy && (cmd.expectedQuantity() == null
+                    || material.getQuantity().compareTo(cmd.expectedQuantity()) != 0
+                    || !termsVersion(material, supply, edits).equals(cmd.termsVersion()))) {
+                throw exception(ENGINEERING_INPUT_INVALID, "供应事项已变化，请复核采购数量和条款后再保存");
+            }
         }
         // 已付款锁定：金额/凭据沿用原值（蓝本 :64）
         if (supply.getPayableId() != null && ledger.hasActivePayment(post, supply.getPayableId())) {
@@ -470,9 +510,34 @@ public class EngMaterialService {
         }
     }
 
+    // 一次批量查询，数量改回原值时历史调整仍使旧版本失效，不以整个项目版本误伤同批其他材料。
+    private Map<Long, Long> adjustmentCounts(long orgId, long projectId) {
+        return jdbcTemplate.query("""
+                SELECT material_id, count(*) FROM fr_eng_material_adjustment
+                WHERE company_id=? AND project_id=? GROUP BY material_id
+                """, rs -> {
+            Map<Long, Long> result = new LinkedHashMap<>();
+            while (rs.next()) result.put(rs.getLong(1),rs.getLong(2));
+            return result;
+        },orgId,projectId);
+    }
+
+    private static String termsVersion(FrEngMaterialDO material, FrEngSupplyDO supply, long edits) {
+        return cn.hutool.crypto.digest.DigestUtil.sha256Hex(JsonUtils.toJsonString(java.util.Arrays.asList(
+                material.getCompanyId(), material.getProjectId(), material.getId(), supply.getId(),
+                material.getQuantity().stripTrailingZeros().toPlainString(), edits, supply.getStatus(),
+                supply.getTermsAt() == null ? null : supply.getTermsAt().toInstant().toString(),
+                supply.getSupplier(), supply.getUnitPriceCents(), supply.getFreightCents(),
+                supply.getPromiseDate(), supply.getPayableId(), supply.getBasis())));
+    }
+
     private static Map<String, Object> termsPayload(long supplyId, TermsCommand cmd) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("supplyId", supplyId);
+        if (cmd.expectedQuantity()!=null || StrUtil.isNotBlank(cmd.termsVersion())) {
+            m.put("expectedQuantity", cmd.expectedQuantity()==null ? null : cmd.expectedQuantity().stripTrailingZeros().toPlainString());
+            m.put("termsVersion",cmd.termsVersion());
+        }
         m.put("supplier", StrUtil.trim(cmd.supplier()));
         m.put("unitPrice", cmd.unitPrice() == null ? null : cmd.unitPrice().stripTrailingZeros().toPlainString());
         m.put("freight", cmd.freight() == null ? "0" : cmd.freight().stripTrailingZeros().toPlainString());
@@ -498,6 +563,9 @@ public class EngMaterialService {
         projectService.requireOwned(post, supply.getProjectId(), "materials");
         // 分支判定+payload 归一先于重放：重放输入=落账输入，三形态同形（评审十三 P1-3）
         // 形态③：质检处置（对既有 REJECTED 行补「更换后合格」；顶层凭据/流水不适用）
+        if (cmd.qualityResolution() != null && (cmd.actual() != null || cmd.parentReceiptId() != null)) {
+            throw exception(ENGINEERING_INPUT_INVALID, "换货复验必须选择原批次，不能同时办理新到货或补发");
+        }
         String command;
         Map<String, Object> legacy = new LinkedHashMap<>();
         if (cmd.qualityResolution() != null && cmd.parentReceiptId() == null && cmd.actual() == null) {
@@ -569,7 +637,8 @@ public class EngMaterialService {
                 throw exception(ENGINEERING_INPUT_INVALID, "补发记录不存在或已登记实收");
             }
             var balance = reshipBalances(supplyReceipts.selectBySupply(post.orgId(), supplyId)).get(reship.getParentReceiptId());
-            BigDecimal expected = balance == null ? reship.getExpectedQuantity() : balance.remaining();
+            if (balance == null) throw exception(ENGINEERING_INPUT_INVALID, "补发缺少原批依据，请核对原单");
+            BigDecimal expected = balance.remaining();
             if (expected != null && expected.signum() <= 0) {
                 throw exception(ENGINEERING_INPUT_INVALID, "该补发记录已随原批次更正结清，请刷新后重试");
             }
@@ -583,6 +652,11 @@ public class EngMaterialService {
                 if (received.add(actual).compareTo(reshipMaterial.getQuantity()) > 0) {
                     throw overPlan(reshipMaterial, received, "补发登记，本次实到", actual);
                 }
+            }
+            if (actual.compareTo(expected) > 0) throw exception(ENGINEERING_INPUT_INVALID, "实到超过原批待补数量，请核对原单");
+            if (StrUtil.isNotBlank(cmd.quality()) && !FrEngSupplyReceiptDO.QUALITY_OK.equals(cmd.quality())
+                    && !FrEngSupplyReceiptDO.QUALITY_REJECTED.equals(cmd.quality())) {
+                throw exception(ENGINEERING_INPUT_INVALID, "请选择有效质量结论");
             }
             supplyReceipts.updateById(new FrEngSupplyReceiptDO().setId(reship.getId())
                     .setActualQuantity(actual)
@@ -673,12 +747,17 @@ public class EngMaterialService {
         // 已登记的流水可能正是计划已收齐的原因，应先提示查看原单。
         requireTxnFree(post, cmd.transactionNo());
         // 行锁（FOR UPDATE）串行化累计上限读-判-写（评审十三 P2-1：并发到货可越过计划量）
-        BigDecimal received = qualifiedMaterialQuantity(post, supply);
-        BigDecimal expected = cmd.expected() != null ? cmd.expected()
-                : material.getQuantity().subtract(received).max(BigDecimal.ZERO);
+        var rows = supplyReceipts.selectByMaterial(post.orgId(), supply.getProjectId(), supply.getMaterialId());
+        BigDecimal received = EngGuard.goodQuantity(rows);
+        BigDecimal free = ordinaryArrivalLimit(material.getQuantity().subtract(received), rows, reshipBalances(rows));
+        BigDecimal expected = cmd.expected() == null ? free : EngGuard.requireQuantity(cmd.expected());
         if (received.add(actual).compareTo(material.getQuantity().add(new BigDecimal("0.0001"))) > 0) {
             throw overPlan(material, received, "本次实到", actual);
         }
+        if (expected.compareTo(free) > 0 || actual.compareTo(free) > 0) {
+            throw exception(ENGINEERING_INPUT_INVALID, "本批超出可新收数量，补发或换货请在原批次登记");
+        }
+        if (actual.compareTo(expected) > 0) throw exception(ENGINEERING_INPUT_INVALID, "本批应到数量不能小于实到数量");
         FrEngSupplyReceiptDO receipt = new FrEngSupplyReceiptDO().setCompanyId(post.orgId())
                 .setProjectId(supply.getProjectId()).setSupplyId(supply.getId())
                 .setKind(FrEngSupplyReceiptDO.KIND_RECEIPT)
@@ -727,6 +806,23 @@ public class EngMaterialService {
 
     private static long originalId(FrEngSupplyReceiptDO row) {
         return FrEngSupplyReceiptDO.KIND_RESHIP.equals(row.getKind()) ? row.getParentReceiptId() : row.getId();
+    }
+
+    // 补发占原批短货，换货占原批拒收。两者不计入合格实收，也不能挤占下一批普通到货。
+    private static BigDecimal ordinaryArrivalLimit(BigDecimal remaining, List<FrEngSupplyReceiptDO> rows,
+                                                   Map<Long, ReshipBalance> balances) {
+        BigDecimal free = remaining;
+        for (var row : rows) {
+            if (pendingReship(row) && !balances.containsKey(row.getParentReceiptId())) return BigDecimal.ZERO;
+            if (row.getActualQuantity() != null && !EngGuard.qualityPassed(row)) {
+                free = free.subtract(row.getActualQuantity());
+            }
+        }
+        for (var balance : balances.values()) {
+            if (balance.needsReview()) return BigDecimal.ZERO;
+            free = free.subtract(balance.remaining());
+        }
+        return free.max(BigDecimal.ZERO);
     }
 
     private record ReshipBalance(BigDecimal target, BigDecimal delivered) {
@@ -902,7 +998,22 @@ public class EngMaterialService {
             throw exception0(MATERIAL_INVALID.getCode(), "本计划所属节点已完成，到货改少前请先撤回节点完成");
         }
         long original = originalId(receipt);
-        var balance = reshipBalances(receipts).get(original);
+        var balances = reshipBalances(materialReceipts);
+        var balance = balances.get(original);
+        // 普通原单虽无补发，也不能占用其他批次的短货、换货及尚未核实的余量。
+        BigDecimal increase = q.subtract(receipt.getActualQuantity());
+        if (balance == null && increase.signum() > 0) {
+            BigDecimal remaining = material.getQuantity().subtract(EngGuard.goodQuantity(materialReceipts));
+            BigDecimal free = ordinaryArrivalLimit(remaining,materialReceipts,balances);
+            if (increase.compareTo(free) > 0) {
+                if (balances.values().stream().anyMatch(ReshipBalance::needsReview)) {
+                    throw exception(ENGINEERING_INPUT_INVALID, "其他原批应到数量不明确，请核对原到货单");
+                }
+                throw exception0(MATERIAL_INVALID.getCode(),"其他原批待补或换货已预留{}，本批最多{}，请核对原到货单",
+                        quantityWithUnit(material,remaining.subtract(free).max(BigDecimal.ZERO)),
+                        quantityWithUnit(material,receipt.getActualQuantity().add(free)));
+            }
+        }
         var change = new LinkedHashMap<String, Object>();
         change.put("from", receipt.getActualQuantity().toPlainString());
         change.put("to", q.toPlainString());
@@ -910,7 +1021,13 @@ public class EngMaterialService {
         change.put("date", EngGuard.actualDate(null).toString());
         change.put("actorUserId", post.userId());
         if (balance != null) {
-            change.put("batchExpected", balance.verifiedTarget().toPlainString());
+            BigDecimal target=balance.verifiedTarget();
+            // 旧超批只允许往回纠正；不能把其他批次仍在路上的数量借给本批。
+            if (q.compareTo(receipt.getActualQuantity())>0
+                    && balance.delivered().subtract(receipt.getActualQuantity()).add(q).compareTo(target)>0) {
+                throw exception(ENGINEERING_INPUT_INVALID,"更正后超过原批应到数量，请核对原批到货单");
+            }
+            change.put("batchExpected", target.toPlainString());
             BigDecimal due = balance.target().subtract(balance.delivered()).add(receipt.getActualQuantity()).subtract(q)
                     .max(BigDecimal.ZERO);
             int pending = jdbcTemplate.update("""
@@ -1150,6 +1267,7 @@ public class EngMaterialService {
                         cancelledReviews.put(rs.getLong("id"),rs.getBoolean("pending"));
                     });
         }
+        Map<Long, Long> edits = finance && !rows.isEmpty() ? adjustmentCounts(post.orgId(), projectId) : Map.of();
         Map<Long, JsonNode> planDetails = full && !rows.isEmpty()
                 ? planDetails(post, projectId, materialPlanId) : Map.of();
 
@@ -1194,6 +1312,9 @@ public class EngMaterialService {
             line.put("spec", m.getSpec());
             line.put("unit", m.getUnit());
             line.put("quantity", m.getQuantity());
+            if (finance && s!=null && !cancelled) {
+                line.put("termsVersion", termsVersion(m, s, edits.getOrDefault(m.getId(),0L)));
+            }
             line.put("requiredDate", m.getRequiredDate());
             line.put("cancelled", cancelled);
             if (cancelled && s!=null && cancelledReviews.containsKey(s.getPayableId()))
@@ -1227,7 +1348,9 @@ public class EngMaterialService {
                 line.put("availableQuantity", supplyReceived.subtract(allocated).max(BigDecimal.ZERO));
                 line.put("allocationShortfallQuantity", allocated.subtract(supplyReceived).max(BigDecimal.ZERO));
                 line.put("movements", history.stream().map(row -> movementView(row, settledReturns)).toList());
-                var balances = reshipBalances(receipts);
+                var allReceipts = receiptsByMaterial.getOrDefault(m.getId(), List.of());
+                var balances = reshipBalances(allReceipts);
+                line.put("ordinaryArrivalLimit", cancelled ? BigDecimal.ZERO : ordinaryArrivalLimit(remaining, allReceipts, balances));
                 line.put("reshipReviewRequired", balances.values().stream().anyMatch(ReshipBalance::needsReview));
                 line.put("pendingReships", receipts.stream()
                         .filter(EngMaterialService::pendingReship)
