@@ -7,9 +7,12 @@
    <text>{{area==='business'?'业务概况':'工程概况'}}</text>
    <view class="owner-ranges" aria-label="选择概览统计期间">
     <block wx:for="{{ownerRanges}}" wx:key="key">
-     <picker wx:if="{{item.key==='month'&&ownerRange==='month'}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择月份，当前为{{periodText}}">
-      <view class="owner-range is-selected month-choice zs-select-trigger zs-select-compact" data-range="month" aria-selected="{{true}}">{{period===latestPeriod?'月':periodText}}</view>
-     </picker>
+     <view wx:if="{{item.key==='month'}}" class="owner-month-slot">
+      <picker wx:if="{{ownerRange==='month'}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择月份，当前为{{periodText}}">
+       <view class="owner-range is-selected month-choice zs-select-trigger zs-select-compact" data-range="month" aria-selected="{{true}}">{{period===latestPeriod?'月':periodText}}</view>
+      </picker>
+      <button wx:else class="owner-range" data-range="month" bindtap="changeOwnerRange" aria-selected="{{false}}">{{item.label}}</button>
+     </view>
      <button wx:else class="owner-range {{ownerRange===item.key?'is-selected':''}}" data-range="{{item.key}}" bindtap="changeOwnerRange" aria-selected="{{ownerRange===item.key}}">{{item.label}}</button>
     </block>
    </view>
@@ -28,22 +31,22 @@
   </view>
   <button wx:if="{{area==='business'}}" class="line channel" bindtap="openChannels"><view class="channel-icon"><view/><view/><view/></view>{{ownerRange==='month'?'':'本月'}}渠道线索与原单<view class="chev end"/></button>
  </view>
- <button wx:if="{{busy||refreshing||error}}" class="message" bindtap="reload">{{error?error+' · 重试':'更新中…'}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>
- <block wx:if="{{viewReady}}">
+ <button class="message department-status" bindtap="reload" disabled="{{!error}}" aria-live="polite">{{error?error+' · 重试':busy||refreshing?'更新中…':''}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>
+ <block wx:if="{{viewReady||periodFrame}}">
   <view class="panel team">
-   <view class="heading">{{area==='business'?'团队业务':'工程分工'}}<button class="more" bindtap="toggleTeam">全部 {{members.length}} 人<view class="chev"/></button></view>
+   <view class="heading">{{area==='business'?'团队业务':'工程分工'}}<button class="more" bindtap="toggleTeam" disabled="{{!viewReady}}">{{viewReady||members.length?'全部 '+members.length+' 人':'待核'}}<view class="chev"/></button></view>
    <view class="team-row team-label"><text>{{area==='business'?'业务员':'负责人'}}</text><text>{{area==='business'?'名下客户':'在建项目'}}</text><text>{{area==='business'?'待跟进':'待处理'}}</text></view>
-   <button class="team-row person" wx:for="{{members}}" wx:key="id" wx:if="{{index<4}}" data-id="{{item.id}}" bindtap="showMember">
+   <button class="team-row person" wx:for="{{members}}" wx:key="id" wx:if="{{index<4}}" data-id="{{item.id}}" bindtap="showMember" disabled="{{!viewReady}}">
     <view class="names"><image class="profile-icon" src="./art/{{area==='business'?'sales':'engineer'}}.png"/><text class="subject">{{item.name}}</text></view>
     <view><text class="figure">{{item.assigned}}</text>{{area==='business'?'人':'个'}}</view>
     <view class="{{item.pending>0?'amber':''}}"><text class="figure">{{item.pending}}</text>{{area==='business'?'人':'项'}}</view>
     <view class="chev"/>
    </button>
-   <text wx:if="{{!members.length}}" class="home-empty">暂无人员记录</text>
+   <text wx:if="{{!members.length}}" class="home-empty department-empty" style="{{periodFrame&&periodFrame.team?'min-height:'+periodFrame.team+'rpx':''}}">{{viewReady?'暂无人员记录':error?'人员记录待核':'正在读取人员…'}}</text>
   </view>
   <view class="panel focus">
-   <view class="heading">{{area==='business'?'客户跟进':'重点项目'}}<button class="more" bindtap="showFocus">全部 {{focusTotal}} {{area==='business'?'条':'个'}}<view class="chev"/></button></view>
-   <button wx:for="{{focus}}" wx:key="id" wx:if="{{index<3}}" id="focus-{{index}}" class="line focus-item" data-id="{{item.id}}" bindtap="original">
+   <view class="heading">{{area==='business'?'客户跟进':'重点项目'}}<button class="more" bindtap="showFocus" disabled="{{!viewReady}}">{{viewReady||focus.length?'全部 '+focusTotal+(area==='business'?' 条':' 个'):'待核'}}<view class="chev"/></button></view>
+   <button wx:for="{{focus}}" wx:key="id" wx:if="{{index<3}}" id="focus-{{index}}" class="line focus-item" data-id="{{item.id}}" data-source="focus" bindtap="original" disabled="{{!viewReady}}">
     <image wx:if="{{area==='engineering'}}" class="villa" src="/pages/admin/assets/owner-villa.png" mode="aspectFit"/>
     <view class="stretch">
      <view class="names"><text class="subject">{{item.title}}</text><text class="by">{{item.owner||'待分配'}}</text>
@@ -57,7 +60,7 @@
     </view>
     <text wx:if="{{area==='business'}}" class="tag {{item.status.tone}}">{{item.status.text}}</text><view class="chev"/>
    </button>
-   <text wx:if="{{!focus.length}}" class="home-empty">暂无对应记录</text>
+   <text wx:if="{{!focus.length}}" class="home-empty department-empty" style="{{periodFrame&&periodFrame.focus?'min-height:'+periodFrame.focus+'rpx':''}}">{{viewReady?'暂无对应记录':error?'记录待核':'正在读取记录…'}}</text>
   </view>
  </block>
 </view>
@@ -73,7 +76,7 @@
   <text wx:if="{{selected&&kind==='visitCustomers'}}" class="muted">{{periodText}} · 按本人实际接待客户去重</text>
   <scroll-view scroll-y class="sheet-body">
    <block wx:if="{{focusOpen}}">
-    <button class="record" wx:for="{{focus}}" wx:key="id" data-id="{{item.id}}" bindtap="original">
+    <button class="record" wx:for="{{focus}}" wx:key="id" data-id="{{item.id}}" data-source="focus" bindtap="original">
      <view class="grow">
       <text class="name">{{item.title}}</text>
       <text class="record-note">{{item.owner||'待分配'}}{{item.focusNote?' · '+item.focusNote:''}}</text>
@@ -92,7 +95,7 @@
     <text wx:if="{{!members.length}}" class="muted">暂无人员记录</text>
    </block>
    <block wx:else>
-    <button id="personal-{{index}}" class="record" wx:for="{{records}}" wx:key="recordKey" data-id="{{item.id}}" data-project="{{item.project_id}}" data-node="{{item.node_id}}" data-kind="{{item.kind}}" bindtap="original">
+    <button id="personal-{{index}}" class="record" wx:for="{{records}}" wx:key="recordKey" data-id="{{item.id}}" data-project="{{item.project_id}}" data-node="{{item.node_id}}" data-kind="{{item.kind}}" data-source="member" data-record-key="{{item.recordKey}}" bindtap="original">
      <view class="grow">
       <text class="name">{{item.title}}</text>
       <text wx:if="{{item.note&&kind!=='projects'&&item.kind!=='quality'}}" class="record-note">{{item.note}}</text>

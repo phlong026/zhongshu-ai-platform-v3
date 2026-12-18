@@ -65,6 +65,7 @@
 .business-period-card .primary-grid .metric{padding:4rpx 15rpx 8rpx}
 .business-period-card .secondary-grid .metric{padding:12rpx 15rpx 8rpx}
 .business-period-card .metric-number{margin-top:2rpx}
-.business-period-card .metric-caption{margin-top:3rpx}
+.business-period-card .overview-status,.business-period-card .overview-status.active{height:40rpx;min-height:40rpx;margin-bottom:0}
+.business-period-card .metric-caption{min-height:34rpx;margin-top:3rpx;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .business-period-card .follow-strip{margin-top:10rpx}
 .business-period-card .metric-value.compact{min-width:0;white-space:normal;overflow-wrap:anywhere}

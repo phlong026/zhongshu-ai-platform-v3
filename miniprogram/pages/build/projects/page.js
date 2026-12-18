@@ -7,6 +7,9 @@ const createForm=()=>({contractId:'',name:'',customer:'',city:'',phone:'',floors
 const statuses={'在建':'IN_PROGRESS','待开工':'PENDING_START','待交付':'READY_DELIVER','已交付':'DELIVERED','已归档':'ARCHIVED','待接收':'PENDING_ACCEPT'};
 const {routeValue}=require('../../../utils/view-container');
 const scope=require('../workspace-scope');
+const {canOpenMaterialPlan}=require('../material-flow/entry');
+const materialProjectStatuses=['在建','待开工'];
+const canPickMaterialProject=()=>P.online()&&canOpenMaterialPlan(require('../../../api/auth').currentApiPost());
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 // 同一次读取仅在各页前缀一致时替换当前视图。遇到重排、换服务版本，最多从头重试一次。
 async function readWindow(status,keyword,last,prior,alive,invalidate){
@@ -44,10 +47,13 @@ async function readWindow(status,keyword,last,prior,alive,invalidate){
 module.exports={
  data:{ allowed:false,canCreate:false,readOnly:true,hasMoreProjects:false,allCount:0,taskCount:0,moreSelected:false,platEng:false,projectRequestPending:false,navigationIndex:8,filter:'全部',keyword:'',destination:'',selectedLabel:'',mode:'',cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],error:'',loading:true,filters:['全部','在建','待交付'],creating:false,createForm:createForm(),filingRows:[],filingSelected:null,filingMode:'',filingKeyword:'',busy:false},
  applyProjectEntry(o={}){
-  const labels={prepare:'开工准备',schedule:'施工计划',documents:'项目资料',payments:'项目款项',site:'现场记录',inspection:'节点验收',materials:'材料'};
-  const destination=labels[o.destination]?o.destination:'';
+  const labels={prepare:'开工准备',schedule:'施工计划',documents:'项目资料',payments:'项目款项',site:'现场记录',inspection:'节点验收',materials:'材料','material-plan':'新建材料计划'};
+  const destination=Object.prototype.hasOwnProperty.call(labels,o.destination) ? o.destination : '';
   const mode=o.mode==='tasks'||(o.mode==='filing'&&!destination)?o.mode:'';
-  this.setData({filter:routeValue(o.filter)||(destination==='prepare'?'待开工':'全部'),destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
+  const requested=routeValue(o.filter);
+  const filter=destination==='material-plan' ? (materialProjectStatuses.includes(requested)?requested:'在建')
+    : requested||(destination==='prepare'?'待开工':'全部');
+  this.setData({filter,destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
  },
  showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__projectReadError=null;this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
@@ -109,11 +115,12 @@ module.exports={
  clear(){return this.changeProjectQuery({keyword:''});},
  filter(e){
   const filter=e.currentTarget.dataset.value;
+  if(this.data.destination==='material-plan'&&!materialProjectStatuses.includes(filter))return;
   if(filter!==this.data.filter||this.data.mode)return this.changeProjectQuery({filter,mode:''});
  },
  more(){const itemList=['待接收','待开工','已交付','已归档'];
   wx.showActionSheet({itemList,success:r=>this.changeProjectQuery({filter:itemList[r.tapIndex],mode:''})});},
- showProjects(){return this.changeProjectQuery({mode:'',filter:'全部',keyword:''});},
+ showProjects(){return this.changeProjectQuery({mode:'',filter:this.data.destination==='material-plan'?'在建':'全部',keyword:''});},
  applyProjectFilters(extra={},touch){
   const d=this.data, keyword=d.keyword.trim().toLowerCase();
   const cards=P.listCards(this.__platRows||[]).filter(c=>P.statusMatches(c.statusRaw||c.status,d.filter)
@@ -133,9 +140,31 @@ module.exports={
  toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
  open(e){
   if(this.__projectStale){if(!this.__projectFlight)return this.refresh();return;}
-  const d=e.currentTarget.dataset;if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
+  const d=e.currentTarget.dataset;
+  if(this.data.destination==='material-plan'){
+   this.syncWorkspaceScope();
+   if(this.data.destination!=='material-plan'||!canPickMaterialProject())return;
+   const p=this.data.cards.find(card=>card.id===d.id&&materialProjectStatuses.includes(card.status)
+     &&card.status===this.data.filter);
+   if(p)navigate({url:Hub.url(String(p.id),'materials',{focus:'new-material-plan'})});
+   return;
+  }
+  if(d.url){navigate({url:d.url});return;}const p=this.data.cards.find(p=>p.id===d.id);if(!p)return this.refresh();
   const view=({prepare:'opening',schedule:'project',documents:'documents',payments:'payments',site:'site',inspection:'inspection',node:'inspection',materials:'materials'})[d.view||this.data.destination]||'overview';
   navigate({url:'/pages/build/record/index?id='+encodeURIComponent(String(p.id))+'&view='+view});},
+ returnToMaterials(){
+  this.syncWorkspaceScope();
+  if(!this.__workspaceVisible||this.data.destination!=='material-plan'||!this.data.workspaceEnabled)return;
+  const previous=getCurrentPages().slice(-2,-1)[0], identity=scope();
+  const fallback=()=>{
+   if(this.__workspaceVisible&&this.data.destination==='material-plan'&&scope()===identity)
+    return this.switchWorkspaceTab({key:'materials'});
+  };
+  if(previous?.data.workspaceView==='materials'&&previous.__workspaceScope===identity
+     &&['pages/build/home/index','pages/build/projects/index'].includes(previous.route))
+   return wx.navigateBack({delta:1,fail:fallback});
+  return fallback();
+ },
  openCreate(){
   if(!this.data.canCreate)return;
   this.__projectReadError=null;
@@ -216,6 +245,10 @@ module.exports={
  },
  async refreshOnline(next=false,quiet=false){ // API 态：工程列表在线（工程岗仅本人/财务线全量）；失败显示错误态，不回落本地演示数据
   this.syncWorkspaceScope?.();
+  if(this.data.destination==='material-plan'&&!canPickMaterialProject()){
+   this.setData({allowed:false,cards:[],visibleCards:[],loading:false,projectRequestPending:false,error:'请使用具备工程办理权限的岗位'});
+   return;
+  }
   if(quiet&&(!this.canRefreshVisibleProjects()||this.__projectFlight)||next&&this.__projectFlight&&!this.__projectFlight.quiet)return;
   const h=require('../../../api/http'),current=h.requestGuard('engineering-projects'),identity=scope();
   const loadGen=this.__projectLoadGen=(this.__projectLoadGen||0)+1;
@@ -257,7 +290,7 @@ module.exports={
    const tabKey=readOnly?'owner-engineering':this.data.destination==='materials'?'materials':'projects';
    const navigationIndex=((navCtx&&Job.roles[navCtx.role]?Job.navigation(navCtx):Job.navigation(a)).tabs.find(tab=>tab.key===tabKey)?.index)??8;
    this.applyProjectFilters({hasMoreProjects,allowed:true,readOnly,...(this.data.workspaceEnabled?{}:{navigationIndex}),incoming:[],tasks:[],taskCount:0,error:'',loading:false,platEng:true},flight.touch);
-   const canCreate=await this.checkContractFiling(navCtx,this.data.mode==='filing'&&!this.data.creating);
+   const canCreate=this.data.destination==='material-plan'?false:await this.checkContractFiling(navCtx,this.data.mode==='filing'&&!this.data.creating);
    if(!alive())return;
    this.setData({canCreate});
    if(this.data.mode==='filing'&&!this.data.creating){

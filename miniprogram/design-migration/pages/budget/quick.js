@@ -2,9 +2,11 @@ const navigation = require('../../utils/navigation');
 const getDesignApp = require('../../utils/context').getApp;
 'use strict';
 const { protectedPage } = require('../../utils/access');
+const { scope: navigationScope } = require('../../../utils/page-navigation');
 const api = require('../../utils/api');
 const assertFreeBudget = require('../../utils/budget-free');
 const drafts = require('../../utils/budget-draft');
+const budgetRegions = require('../../utils/budget-regions');
 const selection = require('../../utils/budget-selection');
 const view = require('../../utils/budget-view');
 const QUANTITIES = [
@@ -13,29 +15,40 @@ const QUANTITIES = [
   ['LIGHTING_WALL_LAMP_COUNT', '壁灯数量', '个'], ['WATERPROOF_AREA', '天沟露台防水', '㎡'], ['INSULATED_WATERPROOF_AREA', '平顶保温防水', '㎡']
 ];
 const key = prefix => prefix + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 12);
+function clearRouteInputs(page) {
+  page._sourceScope = null; page._sourceCustomer = ''; page._caseEntry = null; page._requestedId = null;
+  page._openBlankDraft = false;
+}
 protectedPage({
-  data: { draft: null, draftRows: [], draftNames: [], draftIndex: 0, draftCursor: null, loading: false, busy: false, error: '', notice: '', storageError: '',
-    values: {}, overrides: {}, regions: [], regionNames: [], regionName: '请选择', floorNames: Array.from({ length: 20 }, (_, i) => (i + 1) + '层'),
+  data: { draft: null, draftRows: [], draftNames: [], draftIndex: 0, draftCursor: null, loading: false, draftListError: '', draftListEmpty: false, busy: false, error: '', notice: '', storageError: '',
+    values: {}, overrides: {}, regions: [], regionNames: [], regionName: '请选择', regionAvailable: false, regionsLoading: false, regionsError: '', floorNames: Array.from({ length: 20 }, (_, i) => (i + 1) + '层'),
     quantityRows: [], configCells: [], catalogReady: false, catalogLoading: false, catalogError: '', dirty: false, localConflict: false,
     projects: [], projectNames: [], projectCursor: null, projectsLoaded: false, showImport: false, regionIndex: 0, floorIndex: 0 },
   onLoad(options = {}) {
     this._sourceCustomer = drafts.id(options.customerId) || '';
-    this._sourceScope = drafts.sessionScope();
-    this._caseEntry=options.fromCase==='1'?getDesignApp().globalData.budgetCaseEntry:null;
-    if(this._caseEntry)getDesignApp().globalData.budgetCaseEntry=null;
+    this._sourceScope = navigationScope();
+    this._caseEntry = null;
+    if (options.fromCase === '1') {
+      const state = getDesignApp().globalData;
+      const entry = state.budgetCaseEntry;
+      state.budgetCaseEntry = null;
+      if (entry?.sourceScope === this._sourceScope) this._caseEntry = entry;
+    }
+    this._openBlankDraft = options.fromCase !== '1' || !!this._caseEntry;
     this._requestedId = options.draftId == null ? null : drafts.id(options.draftId);
     if (options.draftId != null && !this._requestedId) { this.setData({ error: '草稿编号无效' }); return; }
     this.load();
   },
   onShow() {
-    if (this._scope && this._scope !== drafts.sessionScope()) this.load();
+    if (this._scope && (this._scope !== drafts.sessionScope() || this._identity !== navigationScope())) this.load();
     else if (this.data.draft && !this.data.busy) this.loadCatalog();
   },
-  onUnload() { this._seq = (this._seq || 0) + 1; this._scope = null; },
+  onUnload() { this._seq = (this._seq || 0) + 1; this._scope = null; this._identity = null; clearRouteInputs(this); },
   current(seq) {
     if (seq !== this._seq) return false;
-    if (this._scope && this._scope === drafts.sessionScope()) return true;
+    if (this._scope && this._scope === drafts.sessionScope() && this._identity === navigationScope()) return true;
     this._seq++;
+    clearRouteInputs(this);
     this.resetContext();
     this.setData({ loading: false, busy: false, error: '登录状态已更新，请重新进入' });
     return false;
@@ -44,7 +57,8 @@ protectedPage({
   resetContext() {
     this._conflictingLocal = null; this._catalog = []; this._catalogRegion = null;
     this.setData({ draft: null, draftRows: [], draftNames: [], draftIndex: 0, draftCursor: null, values: {}, overrides: {}, quantityRows: [], configCells: [],
-      projects: [], projectNames: [], projectCursor: null, projectsLoaded: false, showImport: false, regions: [], regionNames: [], regionName: '请选择',
+      projects: [], projectNames: [], projectCursor: null, projectsLoaded: false, showImport: false,
+      loading: false, draftListError: '', draftListEmpty: false, regions: [], regionNames: [], regionName: '请选择', regionAvailable: false, regionsLoading: false, regionsError: '',
       dirty: false, localConflict: false, storageError: '', notice: '', catalogReady: false, catalogLoading: false, catalogError: '' });
   },
   canReplaceDraft() {
@@ -53,25 +67,67 @@ protectedPage({
     return false;
   },
   async load() {
-    const scope = drafts.sessionScope();
-    // Account changes must clear private state even when local storage is unavailable.
-    if (this._scope && this._scope === scope && (this.data.busy || !this.canReplaceDraft())) return;
+    const scope = drafts.sessionScope(), identity = scope ? navigationScope() : null;
+    // Navigation includes role and login generation. Keep the established
+    // per-account draft cache key, separate from this visit's route intent.
+    if (!identity || this._sourceScope !== identity) clearRouteInputs(this);
+    if (this._scope && this._scope === scope && this._identity === identity && (this.data.busy || !this.canReplaceDraft())) return;
     const seq = this._seq = (this._seq || 0) + 1;
-    this._scope = scope; this.resetContext();
-    this.setData({ busy: false, loading: true, error: '' });
+    this._scope = scope; this._identity = identity; this.resetContext();
+    this.setData({ busy: false, error: '' });
     if (!this._scope) { this.current(seq); return; }
+    await Promise.all([this.loadDraftList(), this.loadRegions()]);
+  },
+  async loadDraftList() {
+    const seq = this._seq;
+    if (!this.current(seq) || this.data.loading || this.data.busy) return;
+    this.setData({ loading: true, draftListError: '', draftListEmpty: false });
+    let rows;
     try {
-      const [rows, platform, mine] = await Promise.all([api.getBudgetDrafts(), api.getBudgetRegions(), api.listMyRegions()]);
+      rows = await api.getBudgetDrafts();
       if (!this.current(seq)) return;
-      if (!Array.isArray(rows) || !Array.isArray(platform) || !Array.isArray(mine)) throw Error('预算资料读取失败');
-      const regions = platform.concat(mine.map(r => ({ ...r, custom: true })));
-      this.setData({ regions, regionNames: regions.map(r => r.name), loading: false });
-      this.applyRows(rows, rows.length === 20 ? rows.at(-1).draftId : null);
-      if (this._caseEntry) await this.newDraft();
-      else if (this._requestedId) await this.openDraft(this._requestedId);
-      else if (rows.length) await this.openDraft(rows[0].draftId);
-      else await this.newDraft();
-    } catch (e) { if (this.current(seq)) this.setData({ loading: false, error: view.errorText(e) }); }
+      if (!Array.isArray(rows) || rows.some(row => typeof row?.draftId !== 'string' || !drafts.id(row.draftId))) {
+        throw Error('预算草稿列表格式异常，请重试');
+      }
+    } catch (e) {
+      if (!this.current(seq)) return;
+      this.setData({ loading: false, draftListError: view.errorText(e) });
+      // A known draft is recoverable even if its list is unavailable. A
+      // failed list is never evidence that there are no drafts.
+      if (!this.data.draft && this._requestedId && !this._caseEntry) await this.openDraft(this._requestedId);
+      return;
+    }
+    this.setData({ loading: false, draftListEmpty: rows.length === 0 });
+    this.applyRows(rows, rows.length === 20 ? rows.at(-1).draftId : null);
+    if (this.data.draft) return; // Retry the list without replacing an open draft.
+    if (this._caseEntry) await this.newDraft();
+    else if (this._requestedId) await this.openDraft(this._requestedId);
+    else if (rows.length) await this.openDraft(rows[0].draftId);
+    // A different identity can choose to create, but must not inherit an
+    // implicit write from another user's in-flight page entry.
+    else if (this._openBlankDraft && this._sourceScope === this._identity) await this.newDraft();
+  },
+  async loadRegions() {
+    const seq = this._seq;
+    if (!this.current(seq) || this.data.regionsLoading || this.data.busy) return;
+    // Drop catalog responses that were sent under the previous region list.
+    this._catalogRequest = (this._catalogRequest || 0) + 1;
+    this.setData({ regionsLoading: true, catalogReady: false, catalogLoading: false });
+    this.render();
+    let result;
+    try { result = await budgetRegions(api); }
+    catch (e) { result = { regions: [], regionsError: view.errorText(e) }; }
+    if (!this.current(seq)) return;
+    const regions = result.regions.filter(row => typeof row?.code === 'string' && row.code
+      && typeof row.name === 'string' && row.name);
+    const regionsError = [result.regionsError, regions.length !== result.regions.length && '地区配置不完整，请重试']
+      .filter(Boolean).join('；');
+    this.setData({ regions, regionNames: regions.map(r => r.name), regionsLoading: false, regionsError });
+    this.render();
+    return this.loadCatalog();
+  },
+  verifiedRegion(code) {
+    return !!code && !this.data.regionsLoading && this.data.regions.some(r => r.code === code);
   },
   applyRows(rows, cursor = this.data.draftCursor) {
     const current = this.data.draft;
@@ -100,7 +156,8 @@ protectedPage({
       if (this._caseEntry) {
         const entry=this._caseEntry;this._caseEntry=null;
         const values={...entry.values};
-        if(values.regionCode&&!this.data.regions.some(r=>r.code===values.regionCode))delete values.regionCode;
+        if (values.regionCode && !this.data.regionsLoading && !this.data.regionsError
+            && !this.verifiedRegion(values.regionCode)) delete values.regionCode;
         const draft={...this.data.draft,state:{...this.data.draft.state,inputOverrides:{...this.data.draft.state.inputOverrides,...values},optionIds:[]}};
         this.setData({draft,dirty:true,notice:'已带入户型参数：'+entry.title+'，请核对建造地区及工程量。'});this.render();this.persist();this.loadCatalog();
       }
@@ -148,7 +205,10 @@ protectedPage({
         optionIds: group.options.map(option => option.optionId),
         index: Math.max(0, group.options.findIndex(option => option.selected) + 1) });
     }));
-    this.setData({ values, overrides, regionName: region ? region.name : values.regionCode ? '原地区已不可选' : this.data.regions.length ? '请选择' : '暂无可选地区',
+    const pendingRegions = this.data.regionsLoading || this.data.regionsError;
+    this.setData({ values, overrides, regionAvailable: !!region && !this.data.regionsLoading, regionName: region ? region.name
+      : values.regionCode ? (pendingRegions ? '原地区待核' : '原地区已不可选')
+      : this.data.regions.length ? '请选择' : pendingRegions ? '地区待核' : '暂无可选地区',
       regionIndex: Math.max(0, this.data.regions.findIndex(r => r.code === values.regionCode)),
       floorIndex: Math.max(0, Number(values.floorCount || 1) - 1),
       quantityRows: QUANTITIES.map(([code, label, unit]) => ({ code, label, unit, value: quantities[code] || '' })),
@@ -181,7 +241,11 @@ protectedPage({
     this.setData({ draft: { ...d, state }, dirty: true }); this.render(); this.persist();
     if (field === 'regionCode') this.loadCatalog();
   },
-  region(event) { if (!this.current(this._seq) || this.data.busy || this.data.localConflict || !this.data.draft) return; const r = this.data.regions[Number(event.detail.value)]; if (r) this.setOverride('regionCode', r.code); },
+  region(event) {
+    if (!this.current(this._seq) || this.data.busy || this.data.localConflict || !this.data.draft || this.data.regionsLoading) return;
+    const region = this.data.regions[Number(event.detail.value)];
+    if (region) this.setOverride('regionCode', region.code);
+  },
   floor(event) { if (this.current(this._seq) && !this.data.busy && !this.data.localConflict && this.data.draft) this.setOverride('floorCount', Number(event.detail.value) + 1); },
   quantity(event) {
     if (!this.current(this._seq) || this.data.busy || this.data.localConflict || !this.data.draft) return;
@@ -193,7 +257,7 @@ protectedPage({
     const region = this.data.values.regionCode;
     const request = this._catalogRequest = (this._catalogRequest || 0) + 1, seq = this._seq, id = this.data.draft.draftId;
     this.setData({ catalogReady: false, catalogLoading: false, catalogError: '' });
-    if (!region) return;
+    if (!this.verifiedRegion(region)) return;
     this.setData({ catalogLoading: true });
     try {
       const raw = await api.getBudgetOptions(region);
@@ -252,7 +316,7 @@ protectedPage({
     if (this.data.showImport && !this.data.projectsLoaded) return this.loadProjects();
   },
   openPrices() {
-    if (!this.current(this._seq) || this.data.busy || !this.data.values.regionCode) return;
+    if (!this.current(this._seq) || this.data.busy || !this.verifiedRegion(this.data.values.regionCode)) return;
     wx.navigateTo({ url: '/design-migration/pages/budget/prices?regionCode=' + encodeURIComponent(this.data.values.regionCode) });
   },
   async loadProjects() {
@@ -279,7 +343,8 @@ protectedPage({
   },
   history() { if (this.current(this._seq) && !this.data.busy) wx.navigateTo({ url: '/design-migration/pages/budget/history?independent=1' }); },
   async generate() {
-    if (!this.current(this._seq) || this.data.busy || this.data.localConflict || !this.data.draft || !this.data.catalogReady || this._catalogRegion !== this.data.values.regionCode) return;
+    if (!this.current(this._seq) || this.data.busy || this.data.localConflict || !this.data.draft || !this.data.catalogReady
+        || this._catalogRegion !== this.data.values.regionCode || !this.verifiedRegion(this.data.values.regionCode)) return;
     const seq = this._seq; let attemptKey; this.setData({ busy: true, error: '' });
     try {
       await assertFreeBudget(api); if (!this.current(seq)) return;
@@ -293,7 +358,7 @@ protectedPage({
       const response = await api.createIndependentBudget(d.draftId, attempt.body, attempt.key);
       if (!this.current(seq)) return;
       if (!response || !drafts.id(response.budgetId) || response.draftId !== d.draftId || response.projectId !== null) throw Error('预算响应不匹配，请重试读取同一笔测算');
-      const customer = this._sourceScope === drafts.sessionScope() ? this._sourceCustomer : '';
+      const customer = this._sourceScope === this._identity ? this._sourceCustomer : '';
       require('../../utils/customer-context').bind('budget', response.budgetId, customer);
       wx.navigateTo({ url: '/design-migration/pages/budget/result?budgetId=' + response.budgetId + require('../../utils/customer-context').suffix(customer),
         success: () => { if (this.current(seq)) wx.removeStorageSync(attemptKey); },

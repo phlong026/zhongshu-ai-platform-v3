@@ -190,3 +190,21 @@ test('客户端仅核验服务返回的真实日期，日周年不是滚动7/30�
  assert.equal(Business.anchorForMonth('2026-04','2026-03-01'),'');
  assert.equal(Business.board().metrics.signed.value,'—');
 });
+
+test('换期间只更新业务卡，不插入推开概览与下方内容的状态行',async()=>{
+ const f=fixture();await homeValue(f);
+ const packageView=()=>graph(render(path.resolve('miniprogram/components/home-overview/index.wxml'),{...f.page.data,...f.page.properties}));
+ const status=()=>packageView().find(n=>n.attrs?.class?.split(' ').includes('overview-status'));
+ const slots=()=>packageView().filter(n=>n.attrs?.class?.split(' ').includes('metric-caption')).length;
+ const idle=status().attrs.class.trim().split(/\s+/)[0],count=slots();
+ const wait=select(f.page,'week');
+ assert.equal(status().attrs.class.trim().split(/\s+/)[0],idle);
+ assert.equal(slots(),count);
+ assert.equal(f.page.data.board.metrics.signed.known,false);assert.equal(f.page.data.businessWindow,null);
+ open(f.page,'signed');assert.equal(f.opened.length,0);
+ f.calls[1].reject({statusCode:503});await wait;
+ assert.equal(status().attrs.class.trim().split(/\s+/)[0],idle);assert.equal(slots(),count);
+ assert.match(txt([status()]),/概览暂时无法加载/);
+ const css=fs.readFileSync('miniprogram/components/home-overview/index.wxss','utf8');
+ assert.match(css,/\.business-period-card \.overview-status,\.business-period-card \.overview-status\.active\{[^}]*min-height:/);
+});

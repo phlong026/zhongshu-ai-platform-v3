@@ -39,7 +39,7 @@ module.exports = {
       return JSON.stringify(['projects', d.filter, d.keyword.trim(), d.mode, d.destination, d.creating]);
     if (d.workspaceView === 'materials')
       return JSON.stringify(['materials', d.materialState, d.materialKeyword, d.materialProjectFilter]);
-    return 'home';
+    return d.workspaceView==='profile'?'profile':'home';
   },
   interruptWorkspaceScroll() {
     // A new touch wins over a late layout callback. This is a passive event,

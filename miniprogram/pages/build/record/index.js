@@ -925,6 +925,7 @@ Page({
       if(data.nodeScreen==='inspection')title=data.node?.milestone==='start'?'开工记录':(data.canSubmitInspection?'登记验收':'验收记录');
     }
     const focusExpense=view==='expenses'&&this.entry?.focus==='expense-register'&&data.fields.length&&!this.__focusedExpenseForm;
+    const focusMaterial=view==='materials'&&this.entry?.focus==='new-material-plan'&&!this.__focusedMaterialForm;
     this.setData({...data,title,nodeId:this.nodeId,platEng:true},()=>{
       if(!alive())return;
       if(view==='node')this.loadNodeThumbnails(data,alive);
@@ -933,6 +934,10 @@ Page({
         wx.pageScrollTo?.({selector:'.fields-expenses',duration:0});
       }
     });
+    if(focusMaterial&&alive()){
+      this.__focusedMaterialForm=true;
+      if(data.canStartMaterialPlan&&!this.data.expanded.materialPlan)this.toggleMaterialPlan();
+    }
     if(refreshSiteReceipt&&alive())return this.refreshOnline(false);
    }catch(e){
     if(!alive())return;

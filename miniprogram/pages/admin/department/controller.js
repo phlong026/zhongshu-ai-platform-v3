@@ -8,8 +8,18 @@ const apiScope=require('../../../utils/api-scope');
 const kinds={business:[['customers','名下客户'],['followups','待跟进'],['visitCustomers','接待客户']],engineering:[['projects','主责在建'],['pending','待处理']]};
 const pendingLabels={overdue:'节点逾期',issue:'整改复验',quality:'材料质检'};
 const stateNames={PENDING_START:'待开工',IN_PROGRESS:'在建',READY_DELIVER:'待交付'};
-const emptyView=()=>({ownerWindow:null,viewReady:false,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
+const emptyView=()=>({ownerWindow:null,viewReady:false,periodFrame:null,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
 const scopeOf=page=>JSON.stringify([apiScope(),page.data.period,page.data.ownerRange,page.data.asOf]);
+const canUseView=page=>page.data.viewReady&&!!http.token()&&page.__scope===scopeOf(page)&&page.__readyArea===page.data.area;
+const sameId=(a,b)=>String(a??'')===String(b??'');
+const blankMetrics=(area,period,range)=>{
+  const board=Dashboard.metrics(null,period),engineering=area==='engineering';
+  const large=engineering?board.engineeringLarge:board.large;
+  if(engineering&&range!=='month')large[1].label={day:'今日交付',week:'本周交付',year:'本年交付'}[range];
+  return {large,small:engineering?board.engineeringSmall:board.business};
+};
+const viewRows=({members,focus,focusTotal,focusMore})=>({members,focus,focusTotal,focusMore});
+const frameRows=(members,focus,engineering)=>({team:Math.min(4,members.length)*69,focus:Math.min(3,focus.length)*(engineering?138:97)});
 module.exports={
   data:{area:'business',ownerRanges:OwnerPeriod.ranges,ownerRange:'month',ownerWindow:null,period:'',members:[],focus:[],large:[],small:[],more:false,expanded:false,selected:null,records:[],error:'',busy:false,refreshing:false},
   onLoad(o){this.setData({area:o.area==='engineering'?'engineering':'business',period:Dashboard.period(apiScope()),latestPeriod:Home.currentPeriod()});},
@@ -20,7 +30,7 @@ module.exports={
     this.reload();
   },
   onHide(){this.__resumeMember=!!this.data.selected;this.version=(this.version||0)+1;this.__flight=null;this.setData({focusBusy:false,memberBusy:false});},onUnload(){this.onHide();},
-  clearView(error){this.__views={};this.__readyArea='';this.__memberReady='';this.__resumeMember=false;this.__flight=null;this.version=(this.version||0)+1;this.memberRequest=(this.memberRequest||0)+1;this.setData({...emptyView(),busy:false,refreshing:false,error});},
+  clearView(error){this.__panelFrame=null;this.__views={};this.__readyArea='';this.__memberReady='';this.__resumeMember=false;this.__flight=null;this.version=(this.version||0)+1;this.memberRequest=(this.memberRequest||0)+1;this.setData({...emptyView(),busy:false,refreshing:false,error});},
   currentView(version,scope){if(version!==this.version)return false;if(scope===scopeOf(this)&&http.token())return true;this.clearView('身份已变化，请重新加载');return false;},
   rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','ownerWindow','lastSuccess','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];if(this.data.area==='business')saved.large=Dashboard.metrics(null,this.data.period).large;this.__views[this.data.area]=saved;},
   switchWorkspaceTab(tab){
@@ -33,10 +43,25 @@ module.exports={
   },
   reload(nextArea){
     const post=auth.currentApiPost(),area=['business','engineering'].includes(nextArea)?nextArea:this.data.area,period=this.data.period,scope=scopeOf(this);
-    if(this.__scope!==scope){this.__scope=scope;this.__views={};this.__readyArea='';this.__viewArea='';this.__memberReady='';this.__resumeMember=false;this.__flight=null;this.setData(emptyView());}
     if(!http.token()||!post||!['boss','owner'].includes(post.roleCode)||post.orgType!=='store'){this.clearView('请使用本公司老板岗位查看');return;}
+    const identity=apiScope();
+    if(this.__scope!==scope){
+      const prior=this.__panelFrame,same=prior?.identity===identity&&prior.area===area;
+      const frame=same?prior.frame:null;
+      // 团队和重点原单按月，只有同身份/部门/月的确认值才继续显示。
+      const keep=same&&prior.rowsReady&&prior.period===period;
+      this.__panelFrame={identity,area,period,frame,rowsReady:keep};
+      this.__scope=scope;this.__views={};this.__readyArea='';this.__viewArea=area;this.focusPage=keep?this.focusPage:1;
+      this.__memberReady='';this.__resumeMember=false;this.__flight=null;
+      this.setData({area,...emptyView(),...blankMetrics(area,period,this.data.ownerRange),
+        ...(keep?viewRows(this.data):{}),periodFrame:frame});
+    }
     if(this.__flight?.scope===scope&&this.__flight.area===area)return this.__flight.promise;
-    if(this.__viewArea!==area){const saved=this.__views[area];this.__viewArea=area;this.__readyArea=saved?area:'';this.__memberReady='';this.__resumeMember=false;this.focusPage=saved?.focusPage||1;this.setData({area,...emptyView(),...saved});}
+    if(this.__viewArea!==area){
+      const saved=this.__views[area];this.__viewArea=area;this.__readyArea=saved?area:'';this.__memberReady='';this.__resumeMember=false;this.focusPage=saved?.focusPage||1;
+      this.__panelFrame={identity,area,period,rowsReady:!!saved,frame:saved?frameRows(saved.members,saved.focus,area==='engineering'):null};
+      this.setData({area,...emptyView(),...blankMetrics(area,period,this.data.ownerRange),...saved});
+    }
     const ready=this.__readyArea===area,lastFocusPage=ready?this.focusPage||1:1,version=this.version=(this.version||0)+1;
     const current=()=>this.currentView(version,scope);
     this.__resumeMember=!!this.data.selected;
@@ -67,7 +92,9 @@ module.exports={
       }
       this.focusPage=page;this.__readyArea=area;
       const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
-      this.setData({viewReady:true,lastSuccess,large,small,ownerWindow,members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});this.rememberView();
+      this.setData({viewReady:true,periodFrame:null,lastSuccess,large,small,ownerWindow,members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});
+      this.__panelFrame={identity,area,period,rowsReady:true,frame:frameRows(members,rows,engineering)};
+      this.rememberView();
       const selected=this.data.selected&&members.find(row=>String(row.id)===String(this.data.selected.id));
       if(this.data.selected&&!selected)this.closeMember();
       else if(selected){this.setData({selected});if(this.__resumeMember&&!this.data.memberBusy)this.memberRows(false);}
@@ -102,21 +129,26 @@ module.exports={
   },
   month(e){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(e.detail.value)||e.detail.value===this.data.period)return;const period=Dashboard.period(apiScope(),e.detail.value);this.setData({period,periodText:Dashboard.monthLabel(period)});return this.reload();},
   metric(e){
-    if(this.__scope!==scopeOf(this)||!http.token())return;
-    const {key}=e.currentTarget.dataset,{ownerWindow,period,ownerRange}=this.data;
+    if(!canUseView(this))return;
+    const {key}=e.currentTarget.dataset,{ownerWindow,period,ownerRange,large,small}=this.data;
+    if(![...large,...small].some(item=>item.key===key&&item.known))return;
     if(ownerRange!=='month'&&OwnerPeriod.periodicKey(key)){
       if(ownerWindow)nav.open(OwnerPeriod.detailUrl(key,ownerWindow));
     }else nav.open(Home.detailUrl('owner',key,period));
   },
   openChannels(){if(this.data.area==='business'&&this.__scope===scopeOf(this)&&http.token())nav.open('/pages/admin/department/channel?period='+encodeURIComponent(this.data.period));},
-  toggleTeam(){this.setData({teamOpen:true,selected:null});},
-  showMember(e){const m=this.data.members.find(v=>v.id===e.currentTarget.dataset.id);if(!m)return;this.setData({selected:m,filters:kinds[this.data.area],kind:kinds[this.data.area][0][0]});this.memberRows(false);},
-  selectKind(e){this.setData({kind:e.currentTarget.dataset.kind});this.memberRows(false);},
+  toggleTeam(){if(!canUseView(this))return;this.setData({teamOpen:true,selected:null});},
+  showMember(e){if(!canUseView(this))return;const m=this.data.members.find(v=>sameId(v.id,e.currentTarget.dataset.id));if(!m)return;this.setData({selected:m,filters:kinds[this.data.area],kind:kinds[this.data.area][0][0]});this.memberRows(false);},
+  selectKind(e){
+    const {kind}=e.currentTarget.dataset;
+    if(!canUseView(this)||!this.data.selected||!kinds[this.data.area].some(([key])=>key===kind))return;
+    this.setData({kind});this.memberRows(false);
+  },
   stopTap(){},
   closeMember(){this.memberRequest=(this.memberRequest||0)+1;this.setData({teamOpen:false,focusOpen:false,selected:null,records:[],memberError:'',memberBusy:false});},
   moreRows(){this.memberRows(true);},
   async memberRows(append){
-    if(!this.data.selected||append&&(this.data.memberBusy||this.data.busy||this.data.refreshing))return;
+    if(!canUseView(this)||!this.data.selected||append&&(this.data.memberBusy||this.data.busy||this.data.refreshing))return;
     const gen=this.memberRequest=(this.memberRequest||0)+1,alive=http.sessionGuard(),version=this.version,scope=scopeOf(this);
     const {area,period,kind,selected}=this.data;
     const key=JSON.stringify([scope,area,kind,selected.id]),retain=this.__memberReady===key;
@@ -133,9 +165,9 @@ module.exports={
       this.memberPage=page;this.__memberReady=key;this.setData({records:append?this.data.records.concat(this.decorate(rows)):this.decorate(rows),more,memberBusy:false});
     }catch(e){if(gen===this.memberRequest&&this.currentView(version,scope)&&alive()){if(OwnerPeriod.denied(e))this.clearView(e.msg||e.message||'当前身份无法查看');else this.setData({memberError:e.msg||e.message||'读取失败',memberBusy:false});}}
   },
-  showFocus(){this.setData({focusOpen:true,teamOpen:false,selected:null});},
+  showFocus(){if(!canUseView(this))return;this.setData({focusOpen:true,teamOpen:false,selected:null});},
   async expandFocus(){
-    if(!this.data.focusMore||this.data.focusBusy||this.data.busy||this.data.refreshing)return;
+    if(!canUseView(this)||!this.data.focusMore||this.data.focusBusy||this.data.busy||this.data.refreshing)return;
     const {area,period}=this.data,page=this.focusPage+1,version=this.version,alive=http.sessionGuard(),scope=scopeOf(this);
     this.setData({focusBusy:true,focusError:''});
     try{const d=await Home.teamFocus(area,period,page);
@@ -143,7 +175,17 @@ module.exports={
     }catch(e){if(this.currentView(version,scope)&&alive()){if(OwnerPeriod.denied(e))this.clearView(e.msg||e.message||'当前身份无法查看');else this.setData({focusError:e.msg||e.message});}}
     finally{if(this.currentView(version,scope)&&alive())this.setData({focusBusy:false});}
   },
-  original(e){const {id,node,project,kind}=e.currentTarget.dataset;
+  original(e){
+    if(!canUseView(this))return;
+    const click=e.currentTarget.dataset;
+    if(click.id==null||click.id==='')return;
+    // Queued events carry the rendered row, not authority to navigate. Only the current list can resolve it.
+    const focus=click.source==='focus',row=focus?this.data.focus.find(item=>sameId(item.id,click.id)):
+      click.source==='member'&&this.data.selected&&this.data.records.find(item=>sameId(item.id,click.id)
+        &&item.recordKey===click.recordKey&&sameId(item.project_id,click.project)&&sameId(item.node_id,click.node));
+    if(!row)return;
+    const id=encodeURIComponent(String(row.id)),node=!focus&&row.node_id?encodeURIComponent(String(row.node_id)):'';
+    const project=!focus&&row.project_id?encodeURIComponent(String(row.project_id)):'',kind=!focus&&row.kind;
     if(kind==='issue'||kind==='quality'){
       const row=kind==='issue'?'issue='+id:'supply='+node+'&receipt='+id;
       return nav.open('/pages/build/issues/index?project='+project+'&'+row);

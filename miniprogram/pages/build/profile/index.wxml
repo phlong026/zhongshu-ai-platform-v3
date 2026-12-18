@@ -1,0 +1,3 @@
+<import src="../../profile/profile.wxml"/>
+<template wx:if="{{profilePaneReady}}" is="profile" data="{{loggedIn,workbenchUnavailable,headquartersProfile,courseSummary,name,identityOrganization,identityRole,learningAvailable,learningLoading,learningError,courseId,profileLoading,profileError,avatar,unread,announcementTitle,progress,courseImage,courseTitle,entries,showStoreServices,showAdminMap,showStoreMap,ownerProfile,managementEntries,nested:true}}"/>
+<block wx:elif="{{active}}"><brand-header branded divider title="我的"/><view class="eng-profile-pending" aria-live="polite">正在读取…</view></block>

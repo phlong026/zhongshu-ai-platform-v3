@@ -19,12 +19,12 @@ const flat = nodes => nodes.flatMap(node => [node, ...flat(node.children)]);
 const content = node => (node.text || '') + node.children.map(content).join('');
 const rendered = (file, data) => flat(render(path.resolve(__dirname, '../miniprogram', file), data));
 
-async function setup(role = 'engineer', supportsFiling = true) {
+async function setup(role = 'engineer', supportsFiling = true, permissions = [], userId) {
   const runtime = await connect({lifecycles:true});
   const auth = require('../miniprogram/api/auth');
-  const post = { postId: 'workbench-ui-' + role, orgId: 'ui-test', orgType: 'store', roleCode: role };
-  auth.saveLogin({ accessToken: 'isolated-ui-test' }); auth.savePosts([post]); auth.switchPost(post.postId);
-  let projects = rows;
+  const post = { postId: 'workbench-ui-' + role, orgId: 'ui-test', orgType: 'store', roleCode: role, permissions, userId };
+  auth.saveLogin({ accessToken: 'isolated-ui-test', ...(userId ? {userId} : {}) }); auth.savePosts([post]); auth.switchPost(post.postId);
+  let projects = rows, details = rows;
   const writes = [];
   const filingRequests = [];
   const projectRequests = [], materialRequests = [];
@@ -55,13 +55,13 @@ async function setup(role = 'engineer', supportsFiling = true) {
       const {page = 1, pageSize = 50} = options.data || {};
       data = projects.slice((page - 1) * pageSize, page * pageSize); projectRequests.push(options.data);
     }
-    else if (/\/franchise\/engineering\/\d+$/.test(url)) data = rows.find(row => url.endsWith('/' + row.id));
+    else if (/\/franchise\/engineering\/\d+$/.test(url)) data = details.find(row => url.endsWith('/' + row.id));
     else if (url.endsWith('/materials/page')) {
       const query = options.data || {};
       materialRequests.push(query);
       const scoped = materials.filter(row => !query.keyword || (row.projectName+row.name).includes(query.keyword));
       const counts = Object.fromEntries(['pending','confirm','received'].map(state=>[state,scoped.filter(row=>row.materialState===state).length]));
-      const filtered = scoped.filter(row => row.materialState===query.state);
+      const filtered = query.state==='all' ? scoped : scoped.filter(row => row.materialState===query.state);
       data = {items:filtered.slice((query.page-1)*query.pageSize, query.page*query.pageSize), counts,
         hasMore:query.page*query.pageSize<filtered.length, revision:JSON.stringify([counts,filtered])};
     }
@@ -75,7 +75,7 @@ async function setup(role = 'engineer', supportsFiling = true) {
     if (options.method !== 'GET') writes.push(options.url);
     setImmediate(() => options.success({ statusCode: 200, data: { code: 0, data } }));
   };
-  return { runtime, writes, filingRequests, projectRequests, materialRequests, materials(value) {materials=value;}, toasts, filing(value) {filingResult=value;}, projects(value) { projects = value; }, async open(url) { await runtime.callWxMethod('reLaunch', { url }); await flush(); return runtime.currentPage(); } };
+  return { runtime, writes, filingRequests, projectRequests, materialRequests, materials(value) {materials=value;}, toasts, filing(value) {filingResult=value;}, projects(value) { projects = value; }, details(value) { details = value; }, async open(url) { await runtime.callWxMethod('reLaunch', { url }); await flush(); return runtime.currentPage(); } };
 }
 
 function workspaceBar(t) {
@@ -197,7 +197,7 @@ test('材料真实翻页并按供货事项返回原工作台，保留完整快�
   const page = current();
   assert.equal(page.data.materialRows.length,20);
   assert.deepEqual(h.materialRequests.map(row=>[row.page,row.pageSize,row.projectStatus]),[[1,20,'IN_PROGRESS']]);
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[21,0,0]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[21,21,0,0]);
   await page.moreMaterials();
   assert.equal(page.data.materialRows.length, 21);
   assert.equal(page.data.materialMore,false);
@@ -243,7 +243,7 @@ test('材料加载第二页失败后重试第二页，去重并继续第三页',
   assert.equal(page.data.materialError,'合成分页暂不可用');
   assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.slice(0,20).map(row=>row.supplyId));
   assert.equal(page.data.materialPage,1);
-  assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[41,1,1]);
+  assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[43,41,1,1]);
 
   const retry = await screen.$('.eng-empty button');
   const inFlight = retry.tap(); await flush();
@@ -261,7 +261,7 @@ test('材料加载第二页失败后重试第二页，去重并继续第三页',
   await (await screen.$('.material-next')).tap();
   assert.equal(page.data.materialPage,3);
   assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.map(row=>row.supplyId));
-  assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[41,1,1]);
+  assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[43,41,1,1]);
   assert.deepEqual(calls,[[1,'IN_PROGRESS'],[2,'IN_PROGRESS'],[2,'IN_PROGRESS'],[3,'IN_PROGRESS']]);
   assert.equal(await screen.$('.material-next'),null);
 });
@@ -315,7 +315,7 @@ for (const change of ['筛选','任职']) {
     assert.deepEqual(calls,[1,2,1,2]);
 
     if (change==='筛选') {
-      await (await screen.$('.eng-search')).trigger('confirm',{value:'合成无匹配'});
+      await (await screen.$('.eng-search input')).trigger('confirm',{value:'合成无匹配'});
     } else {
       const auth = require('../miniprogram/api/auth');
       const currentPost = auth.currentApiPost();
@@ -329,7 +329,7 @@ for (const change of ['筛选','任职']) {
     await stale;
     assert.deepEqual(calls,[1,2,1,2,1]);
     assert.deepEqual(page.data.materialRows,[]);
-    assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[0,0,0]);
+    assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[0,0,0,0]);
     assert.equal(page.data.materialPage,1);
     assert.equal(page.data.materialError,'');
   });
@@ -413,7 +413,7 @@ test('旧接口冷开及从详情返回都只展示当次首屏，保留真实�
   const screen = await h.open('/pages/build/projects/index?destination=materials');
   const page = current();
   assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),many.slice(0,20).map(row=>row.supplyId));
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[21,2,3]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[26,21,2,3]);
   assert.match(await (await screen.$('.material-first-page')).text(),/旧版.*前 20 项/);
   assert.equal(await screen.$('.material-next'),null);
   await page.moreMaterials();
@@ -425,7 +425,7 @@ test('旧接口冷开及从详情返回都只展示当次首屏，保留真实�
   await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
   assert.equal(current(),page);
   assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),listed.slice(0,20).map(row=>row.supplyId));
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[22,1,3]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[26,22,1,3]);
   assert.deepEqual(queries.map(row=>[row.page,row.pageSize]),[[1,20],[1,20]]);
 });
 
@@ -448,7 +448,7 @@ test('新版分页已读到第二页时降级到旧接口，仅替换为新的�
   };
   await page.loadMaterials();
   assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),updated.slice(0,20).map(row=>row.supplyId));
-  assert.equal(page.data.materialTabs[0].count,21);
+  assert.equal(page.data.materialTabs.find(tab=>tab.key==='pending').count,21);
   assert.equal(page.data.materialPage,1);
   assert.deepEqual(queries,[1]);
   assert.ok(await screen.$('.material-first-page'));
@@ -470,17 +470,17 @@ test('旧接口当前首页刷新失败会清空旧条目和徽标，重试可�
   const screen = await h.open('/pages/build/projects/index?destination=materials');
   const page = current();
   assert.equal(page.data.materialRows.length,1);
-  assert.equal(page.data.materialTabs[0].count,1);
+  assert.equal(page.data.materialTabs.find(tab=>tab.key==='pending').count,1);
   failed = true;
   await page.loadMaterials();
   assert.deepEqual(page.data.materialRows,[]);
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,0]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,0,0]);
   assert.match(await (await screen.$('.eng-error')).text(),/材料首屏暂不可用/);
   list = [supply(rows[1],2),supply(rows[2],3)];
   failed = false;
   await (await screen.$('button[bindtap="retryMaterials"]')).tap();
   assert.deepEqual(page.data.materialRows.map(row=>row.supplyId),list.map(row=>row.supplyId));
-  assert.equal(page.data.materialTabs[0].count,2);
+  assert.equal(page.data.materialTabs.find(tab=>tab.key==='pending').count,2);
   assert.deepEqual(calls,[1,1,1]);
 });
 
@@ -498,7 +498,7 @@ for (const change of ['首项转出', '等量更替', '排序变更']) {
     await page.moreMaterials();
     const visible = next.filter(row => row.materialState === 'pending');
     assert.deepEqual(page.data.materialRows.map(row=>row.supplyId), visible.map(row=>row.supplyId));
-    assert.equal(page.data.materialTabs[0].count, visible.length);
+    assert.equal(page.data.materialTabs.find(tab=>tab.key==='pending').count, visible.length);
     assert.equal(page.data.materialMore, false);
     assert.deepEqual(h.materialRequests.map(row=>row.page), visible.length === 20 ? [1,2,1] : [1,2,1,2]);
     assert.ok(h.materialRequests.every(row=>row.pageSize===20));
@@ -543,14 +543,14 @@ test('新搜索立即清空旧徽标，忽略旧分页和旧岗位的迟到回�
   wx.request = options => options.url.endsWith('/materials/page') ? pending.push(options) : request(options);
   const append = page.moreMaterials();
   const search = page.searchMaterials({detail:{value:'新查询'}});
-  assert.equal(page.data.materialTabs[0].count,0);
+  assert.equal(page.data.materialTabs.find(tab=>tab.key==='pending').count,0);
   pending[0].success({statusCode:200,data:{code:0,data:{items:many.slice(20),
     counts:{pending:21,confirm:0,received:0},hasMore:false,revision:'changed'}}});
   await append;
   assert.equal(pending.length,2);
   pending[1].success({statusCode:200,data:{code:1,msg:'查询失败'}});
   await search;
-  assert.equal(page.data.materialTabs[0].count,0);
+  assert.equal(page.data.materialTabs.find(tab=>tab.key==='pending').count,0);
   assert.equal(page.data.materialError,'查询失败');
   const read = page.loadMaterials();
   const auth = require('../miniprogram/api/auth'), original = auth.currentApiPost();
@@ -559,7 +559,7 @@ test('新搜索立即清空旧徽标，忽略旧分页和旧岗位的迟到回�
     counts:{pending:21,confirm:0,received:0},hasMore:true,revision:'new'}}});
   await read;
   assert.deepEqual(page.data.materialRows,[]);
-  assert.equal(page.data.materialTabs[0].count,0);
+  assert.equal(page.data.materialTabs.find(tab=>tab.key==='pending').count,0);
 });
 
 test('同岗位项目刷新失败保留可见列表，403 失权清空缓存和建档草稿', async () => {
@@ -895,7 +895,7 @@ test('门店任职的地图权限投影为空，材料底栏和项目入口沿�
   workspaceBar(t)(9); await flush();
   assert.equal(reads.filter(([url])=>url.endsWith('/materials/page')).length,1,
     '材料底栏首次读取应发送后端请求，页面错误：'+current().data.materialError);
-  assert.deepEqual(current().data.materialTabs.map(row=>row.count),[1,0,0]);
+  assert.deepEqual(current().data.materialTabs.map(row=>row.count),[1,1,0,0]);
   await (await (await h.runtime.currentPage()).$('.material-supply')).tap();
   await assertOriginal();
   assert.ok(reads.some(([url])=>url.endsWith('/projects/contract-filing')),'工程岗位只有读取授权时必须由服务端明确拒绝写权限');
@@ -973,7 +973,7 @@ test('项目搜索与材料三栏独立，晚返回的材料请求不能覆盖�
   page.toggleProjects();
   tap(9); await flush();
   assert.equal(page.data.materialState,'pending');
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,1,1]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[3,1,1,1]);
 
   const request = wx.request, delayed = [];
   wx.request = options => options.url.endsWith('/materials/page') && options.data.state==='confirm'
@@ -997,7 +997,7 @@ test('项目搜索与材料三栏独立，晚返回的材料请求不能覆盖�
   tap(9);await flush();
   assert.equal(page.data.materialState,'confirm');
   await page.searchMaterials({detail:{value:'林家'}});
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,1,0,0]);
   assert.deepEqual(page.data.materialRows,[]);
 });
 
@@ -1120,14 +1120,14 @@ test('从项目列表进入工程办理后，再切材料栏会刷新已缓存�
   const screen=await h.open('/pages/build/projects/index');
   const page=current(), tap=workspaceBar(t);
   tap(9); await flush();
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,1,0,0]);
   tap(8); await flush();
   await (await screen.$('.eng-project-open')).tap(); await flush();
   h.materials([{...pending,materialState:'received',received:12,remaining:0}]);
   await h.runtime.callWxMethod('navigateBack',{delta:1}); await flush();
   assert.equal(current(),page);
   tap(9); await flush();
-  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[0,0,1]);
+  assert.deepEqual(page.data.materialTabs.map(row=>row.count),[1,0,0,1]);
   assert.deepEqual(page.data.materialRows,[]);
 });
 
@@ -1398,6 +1398,187 @@ test('P-LAYOUT A03 分组留住长尾和失败，不把漏记或全超时当达�
   assert.ok(timeout.issues.length);
 });
 
+test('材料页默认待到货，全部跨状态真分页，且只移除旧提醒文案', async () => {
+  const h=await setup(), states=['pending','confirm','received'];
+  h.materials(Array.from({length:24},(_,i)=>supply(rows[0],i+1,states[i%3])));
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page=current();
+  assert.equal(page.data.materialState,'pending');
+  assert.deepEqual(page.data.materialTabs.map(t=>[t.key,t.count]),[['all',24],['pending',8],['confirm',8],['received',8]]);
+  await page.selectMaterialState({currentTarget:{dataset:{state:'all'}}});
+  assert.equal(page.data.materialRows.length,20);
+  await page.moreMaterials();
+  assert.equal(page.data.materialRows.length,24);
+  assert.equal(new Set(page.data.materialRows.map(r=>r.supplyId)).size,24);
+  assert.equal(page.data.materialMore,false);
+  assert.deepEqual(h.materialRequests.map(({state,page})=>[state,page]),[['pending',1],['all',1],['all',2]]);
+  const nodes=rendered('pages/build/materials/view.wxml',page.data);
+  assert.ok(nodes.find(n=>n.tag==='input'&&n.attrs['confirm-type']==='search'));
+  assert.ok(!rendered('pages/build/materials/view.wxml',{...page.data,materialState:'pending'}).map(content).join(' ').includes('按节点计划开工日排序'));
+});
+
+test('旧后端不支持全部时不把部分查到的其他状态冒充全部', async()=>{
+  const h=await setup();await h.open('/pages/build/projects/index?destination=materials');
+  const page=current(), req=wx.request;
+  wx.request=o=>o.url.endsWith('/franchise/engineering/materials/page')&&o.data?.state==='all'
+    ? setImmediate(()=>o.success({statusCode:200,data:{code:1115000001,msg:'提交内容不合法：材料状态或页码无效'}})) : req(o);
+  await page.selectMaterialState({currentTarget:{dataset:{state:'all'}}});
+  assert.equal(page.data.materialPage,0);
+  assert.equal(page.data.materialRows.length,0);
+  assert.match(page.data.materialError,/暂不支持「全部」/);
+  await page.selectMaterialState({currentTarget:{dataset:{state:'pending'}}});
+  assert.equal(page.data.materialPage,1);
+  assert.ok(page.data.materialRows.length);
+});
+
+test('材料搜索沿用去抖和清空，旧关键词返回不得覆盖新请求', async t=>{
+  const h=await setup();
+  await h.open('/pages/build/projects/index?destination=materials');
+  const page=current(), req=wx.request, held=[];
+  t.mock.timers.enable({apis:['setTimeout']});
+  wx.request=o=>o.url.endsWith('/franchise/engineering/materials/page')?held.push(o):req(o);
+  page.inputMaterialSearch({detail:{value:'螺'}});t.mock.timers.tick(100);
+  page.inputMaterialSearch({detail:{value:'螺纹'}});t.mock.timers.tick(249);
+  assert.equal(held.length,0);
+  t.mock.timers.tick(1);await flush();
+  assert.equal(held.length,1);
+  assert.equal(held[0].data.keyword,'螺纹');
+  page.clearMaterialSearch();await flush();
+  assert.equal(held.length,2);
+  assert.equal(held[1].data.keyword,'');
+  req(held[1]);await flush();
+  held[0].success({statusCode:200,data:{code:0,data:{items:[supply(rows[0],999)],counts:{pending:1,confirm:0,received:0},revision:'old'}}});await flush();
+  assert.ok(!page.data.materialRows.some(r=>r.supplyId==='2999'));
+  assert.equal(page.data.materialKeyword,'');
+});
+
+test('材料新建只对具有工程写权限的岗显示，先选授权在建或待开工工程而不写订单', async () => {
+  const h=await setup('engineer',true,['franchise:engineering:write']);
+  await h.open('/pages/build/projects/index?destination=materials');
+  const p=current();
+  assert.equal(p.data.materialPlanCreateAvailable,true);
+  assert.ok(rendered('pages/build/materials/view.wxml',p.data).some(n=>n.attrs?.bindtap==='openNewMaterialPlan'));
+  p.openNewMaterialPlan();
+  await flush();
+  const picker=current();
+  assert.equal(picker.data.destination,'material-plan');
+  assert.equal(picker.data.filter,'在建');
+  assert.deepEqual(picker.data.cards.map(c=>c.id),[rows[0].id]);
+  await picker.filter({currentTarget:{dataset:{value:'待开工'}}});
+  assert.deepEqual(picker.data.cards.map(c=>c.id),[rows[1].id]);
+  picker.open({currentTarget:{dataset:{id:rows[0].id}}});
+  await flush();
+  assert.equal(current().data.destination,'material-plan','已经不在当前项目结果中的编号不能打开');
+  picker.open({currentTarget:{dataset:{id:rows[1].id}}});
+  await flush();
+  assert.equal(current().route,'pages/build/record/index');
+  assert.equal(current().data.view,'materials');
+  assert.equal(!!current().data.expanded.materialPlan,false,'原记录无未完节点时不得打开填写表单');
+  assert.equal(h.writes.length,0);
+
+  const other=await setup('engineer',true,[]);
+  await other.open('/pages/build/projects/index?destination=materials');
+  const readonly=current();
+  assert.equal(readonly.data.materialPlanCreateAvailable,false);
+  readonly.openNewMaterialPlan();
+  await flush();
+  assert.equal(current(),readonly);
+});
+
+test('材料选工程用真实返回按钮还原同页筛选；直链也能返回默认材料', async()=>{
+  const h=await setup('engineer',true,['franchise:engineering:write']);
+  h.materials([supply(rows[0],5,'confirm'),supply(rows[0],6)]);
+  await h.open('/pages/build/projects/index?destination=materials&filter='+encodeURIComponent('在建'));
+  const page=current();
+  await page.selectMaterialState({currentTarget:{dataset:{state:'confirm'}}});
+  await page.searchMaterials({detail:{value:'螺纹钢 5'}});
+  await (await (await h.runtime.currentPage()).$('button[bindtap="openNewMaterialPlan"]')).tap();
+  await flush();
+  assert.equal(current().data.destination,'material-plan');
+  assert.ok(current()!==page,'选工程使用独立窗口，不覆盖该工作台里的建档草稿');
+  await (await (await h.runtime.currentPage()).$('button[bindtap="returnToMaterials"]')).tap();
+  await flush();
+  assert.ok(current()===page,'应回到原材料窗，而非重建一份新列表');
+  assert.equal(page.data.workspaceView,'materials');
+  assert.equal(page.data.materialState,'confirm');
+  assert.equal(page.data.materialKeyword,'螺纹钢 5');
+  assert.equal(page.data.materialProjectFilter,'在建');
+  assert.deepEqual(page.data.materialRows.map(r=>r.supplyId),['2005']);
+  assert.equal(h.writes.length,0);
+
+  await h.open('/pages/build/projects/index?destination=material-plan');
+  await (await (await h.runtime.currentPage()).$('button[bindtap="returnToMaterials"]')).tap();
+  await flush();
+  assert.equal(current().data.workspaceView,'materials');
+  assert.equal(current().data.materialState,'pending');
+});
+
+test('组合回归：材料全部和搜索经过同页我的与独立选工程原路返回，输入值和权限不变',async t=>{
+  const h=await setup('engineer',true,['franchise:engineering:write']);
+  h.materials([supply(rows[0],5,'confirm'),supply(rows[0],6,'pending')]);
+  let screen=await h.open('/pages/build/projects/index?destination=materials&filter='+encodeURIComponent('在建'));
+  const source=current(), depth=getCurrentPages().length, nav=require('../miniprogram/utils/workspace-navigation');
+  const button=await screen.$('button[data-state="all"]');
+  await button.tap();await flush();
+  await (await screen.$('.eng-search input')).trigger('confirm',{value:'螺纹钢 5'});await flush();
+  t.mock.timers.enable({apis:['setTimeout']});
+  nav.select(4,true,9);t.mock.timers.tick(100);await flush();
+  assert.equal(current(),source);assert.equal(source.data.workspaceView,'profile');
+  nav.select(9,true,4);t.mock.timers.tick(100);await flush();
+  assert.equal(current(),source);assert.equal(getCurrentPages().length,depth);
+  const verify=async()=>{
+    assert.equal(source.data.materialState,'all');assert.equal(source.data.materialProjectFilter,'在建');
+    assert.equal(source.data.materialKeyword,'螺纹钢 5');assert.equal(source.data.materialSearchValue,'螺纹钢 5');
+    const nodes=rendered('pages/build/materials/view.wxml',source.data);
+    assert.equal(nodes.find(n=>n.attrs?.bindconfirm==='searchMaterials').attrs.value,'螺纹钢 5');
+    assert.deepEqual(source.data.materialRows.map(r=>r.supplyId),['2005']);
+    assert.ok(nodes.some(n=>n.attrs?.bindtap==='openNewMaterialPlan'));
+  };
+  await verify();
+  screen=await h.runtime.currentPage();
+  await (await screen.$('button[bindtap="openNewMaterialPlan"]')).tap();await flush();
+  assert.equal(current().data.destination,'material-plan');assert.equal(getCurrentPages().length,depth+1);
+  await (await (await h.runtime.currentPage()).$('button[bindtap="returnToMaterials"]')).tap();await flush();
+  assert.equal(current(),source);assert.equal(getCurrentPages().length,depth);await verify();
+  assert.equal(h.writes.length,0);
+});
+
+test('工程只读岗位深链不能新建，但能从真实按钮返回授权材料查询', async()=>{
+  const h=await setup('engineer',true,[]);
+  await h.open('/pages/build/projects/index?destination=material-plan');
+  assert.equal(current().data.allowed,false);
+  await (await (await h.runtime.currentPage()).$('button[bindtap="returnToMaterials"]')).tap();
+  await flush();
+  assert.equal(current().data.workspaceView,'materials');
+  assert.equal(current().data.materialPlanCreateAvailable,false);
+  assert.equal(h.writes.length,0);
+});
+
+test('材料新建跳转只在真实负责人和未完节点时展开原表单，初次预算挡住提交', async()=>{
+  const h=await setup('engineer',true,['franchise:engineering:write'],'8872');
+  const target={...rows[1],companyId:'ui-test',managerUserId:'8872',materialBudgetState:'DRAFT',
+    nodes:[{id:'8081',nodeIndex:1,name:'主体施工',milestone:'TOPPING',status:'PENDING',startDate:'2026-12-20',endDate:'2026-12-22'}]};
+  h.details([target]);
+  await h.open('/pages/build/projects/index?destination=materials');
+  current().openNewMaterialPlan();await flush();
+  const pick=current();
+  assert.ok(pick.data.destination==='material-plan');
+  await pick.filter({currentTarget:{dataset:{value:'待开工'}}});
+  pick.open({currentTarget:{dataset:{id:rows[1].id}}});
+  await flush();
+  const page=current();
+  assert.equal(page.data.expanded.materialPlan,true,JSON.stringify({route:page.route,entry:page.entry,err:page.data.error,nodes:page.data.materialNodes,own:page.data.own,actions:page.data.actions,can:page.data.canStartMaterialPlan}));
+  assert.equal(page.data.form.nodeId,'8081');
+  assert.equal(page.data.materialBudgetDue,true);
+  await page.perform({currentTarget:{dataset:{action:'material-plan',projectId:target.id,objectId:''}}});
+  assert.equal(h.writes.length,0);
+  assert.match(page.data.error,/预算/);
+  h.details([{...target,managerUserId:'9981'}]);
+  await h.open('/pages/build/record/index?view=materials&id='+target.id+'&focus=new-material-plan');
+  assert.equal(!!current().data.expanded.materialPlan,false);
+  assert.equal(current().data.canStartMaterialPlan,false);
+});
+
 test('P-LAYOUT 同一身份材料刷新临时失败保留上版，403 必须清空', async () => {
   const h=await setup();
   await h.open('/pages/build/projects/index?destination=materials');
@@ -1623,7 +1804,7 @@ test('按合同建档：输入立即使旧候选与在途同词请求失效，�
 });
 
 for(const target of ['projects','materials']){
- test('工程原生我的→'+target+'：重建工作台从服务器恢复筛选与锚点，详情正常压栈返回',async t=>{
+ test('工程我的→'+target+'：同一工作台保留筛选与锚点，详情正常压栈返回',async t=>{
   const h=await setup(), nav=require('../miniprogram/utils/workspace-navigation');
   const material=target==='materials', index=material?9:8;
   if(material)h.materials(Array.from({length:24},(_,i)=>supply(rows[0],i+1)));
@@ -1650,20 +1831,26 @@ for(const target of ['projects','materials']){
   const mark=source.__workspaceScroll[key];
   assert.equal(mark.pages,2);
   t.mock.timers.enable({apis:['setTimeout']});
+  const stack=getCurrentPages().length, visibleIds=list().map(r=>material?r.supplyId:r.id);
   nav.select(4,true,index);
   t.mock.timers.tick(100);await flush();
-  assert.equal(current().route,'pages/profile/index');
-  assert.equal(source.__workspaceVisible,false);
-  top=0;
+  assert.equal(current(),source);
+  assert.equal(getCurrentPages().length,stack);
+  assert.equal(source.data.workspaceView,'profile');
+  assert.equal(source.data.navigationIndex,4);
+  assert.equal(source.workspaceKey(),'profile');
+  assert.equal(source.__workspaceVisible,true);
   const requests=material?h.materialRequests:h.projectRequests, before=requests.length;
-  nav.select(index,false,4);
+  top=40;source.onPageScroll({scrollTop:top});
+  nav.select(index,true,4);
   t.mock.timers.tick(100);await flush();
   const rebuilt=current();
-  assert.notEqual(rebuilt,source);
+  assert.equal(rebuilt,source);
   assert.equal(rebuilt.data.workspaceView,target);
   assert.equal(rebuilt.data.navigationIndex,index);
   assert.equal(rebuilt.workspaceKey(),key);
-  assert.deepEqual(requests.slice(before).map(q=>q.page),[1,2]);
+  assert.deepEqual(list().map(r=>material?r.supplyId:r.id),visibleIds);
+  assert.deepEqual(requests.slice(before).map(q=>q.page),material?[1]:[]);
   assert.equal(top,mark.top);
   const previous=getCurrentPages().length;
   if(material)await (await (await h.runtime.currentPage()).$('.material-supply')).tap();
@@ -1678,14 +1865,15 @@ for(const target of ['projects','materials']){
 }
 
 for(const changed of ['新登录','明确深链','首页']){
- test('工程我的返回书签仅同一身份、同一列表有效：'+changed,async t=>{
+ test('工程我的仅同身份复用，深链接与新登录隔离：'+changed,async t=>{
   const h=await setup(), nav=require('../miniprogram/utils/workspace-navigation');
   await h.open('/pages/build/projects/index');
   const page=current();
   await page.filter({currentTarget:{dataset:{value:'在建'}}});
   t.mock.timers.enable({apis:['setTimeout']});
   nav.select(4,true,8);t.mock.timers.tick(100);await flush();
-  assert.equal(current().route,'pages/profile/index');
+  assert.equal(current(),page);
+  assert.equal(page.data.workspaceView,'profile');
   if(changed==='新登录'){
     const auth=require('../miniprogram/api/auth'),post=auth.currentApiPost();
     auth.saveLogin({accessToken:'new-fixture',userId:'new-engineer'});
@@ -1694,13 +1882,135 @@ for(const changed of ['新登录','明确深链','首页']){
   if(changed==='明确深链'){
    await h.runtime.callWxMethod('navigateTo',{url:'/pages/build/projects/index?filter='+encodeURIComponent('待开工')});
   }else{
-   nav.select(changed==='首页'?2:8,false,4);t.mock.timers.tick(100);
+   nav.select(changed==='首页'?2:8,true,4);t.mock.timers.tick(100);
   }
   await flush();
   assert.equal(current().data.workspaceView,changed==='首页'?'home':'projects');
   assert.equal(current().data.navigationIndex,changed==='首页'?2:8);
-  assert.equal(current().data.filter,changed==='明确深链'?'待开工':'全部');
+  assert.equal(current().data.filter,changed==='明确深链'?'待开工':changed==='首页'?'在建':'全部');
   assert.equal(current().data.keyword,'');
+ });
+}
+
+test('工程同页我的复用真实资料模板：只在可见时读，换号或失去身份不显示或操作旧资料',async t=>{
+  const h=await setup('project-manager');
+  await h.open('/pages/build/projects/index');
+  const page=current(), auth=require('../miniprogram/api/auth');
+  const post=auth.currentApiPost();
+  auth.saveLogin({accessToken:'first-engineering-fixture',userId:'first-engineer'});
+  auth.savePosts([{...post,userId:'first-engineer'}]);auth.switchPost(post.postId);
+  page.syncWorkspaceScope();
+  const profileRequests=[],request=wx.request;
+  t.mock.method(wx,'request',options=>options.url.endsWith('/platform/profile/mine')?profileRequests.push(options):request(options));
+  const file=require.resolve('../miniprogram/pages/build/profile/index.js');
+  let definition;
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(file,'utf8'), {
+    Component: value=>{definition=value;},require:require('node:module').createRequire(file)
+  });
+  const pane={...definition.methods,data:JSON.parse(JSON.stringify(definition.data)),properties:{active:false,identity:page.data.profileIdentity},
+    setData(patch){Object.assign(this.data,patch);}};
+  const prop=(name,value)=>{pane.properties[name]=value;definition.properties[name].observer.call(pane);};
+  definition.lifetimes.attached.call(pane);
+  assert.equal(profileRequests.length,0);
+  const show=workspaceBar(t);show(4);
+  assert.equal(current(),page);
+  const host=rendered('pages/build/projects/index.wxml',page.data).find(n=>n.tag==='engineering-profile-pane');
+  assert.equal(host?.attrs.active,true);
+  assert.equal(host?.attrs.identity,page.data.profileIdentity);
+  prop('active',true);await flush();
+  assert.equal(profileRequests.length,1);
+  const deliver=(index,nickname)=>profileRequests[index].success({statusCode:200,data:{code:0,data:{nickname}}});
+  deliver(0,'原任职资料');await flush();
+  const profileNodes=()=>rendered('pages/build/profile/index.wxml',{...pane.data,...pane.properties});
+  assert.equal(content(profileNodes().find(n=>n.attrs?.class==='profile-name')),'原任职资料');
+  assert.ok(profileNodes().some(n=>n.attrs?.['data-action']==='identity'),'仍是原“我的”岗位切换入口');
+  prop('active',false);prop('active',true);await flush();
+  assert.equal(profileRequests.length,2);
+  auth.saveLogin({accessToken:'next-engineering-fixture',userId:'next-engineer'});
+  auth.savePosts([{...post,userId:'next-engineer'}]);auth.switchPost(post.postId);
+  const count=getCurrentPages().length;
+  pane.open({currentTarget:{dataset:{action:'identity'}}});
+  assert.equal(getCurrentPages().length,count,'换号后的旧事件不能执行');
+  page.syncWorkspaceScope();prop('identity',page.data.profileIdentity);await flush();
+  assert.equal(profileRequests.length,3);
+  deliver(1,'迟到旧任职资料');await flush();
+  assert.ok(!profileNodes().some(n=>n.text==='迟到旧任职资料'||n.text==='原任职资料'));
+  deliver(2,'现任职资料');await flush();
+  assert.equal(content(profileNodes().find(n=>n.attrs?.class==='profile-name')),'现任职资料');
+  page.clearWorkspaceAccess();prop('identity',page.data.profileIdentity);
+  assert.ok(!profileNodes().some(n=>n.text==='现任职资料'));
+  pane.open({currentTarget:{dataset:{action:'identity'}}});
+  assert.equal(getCurrentPages().length,count,'服务端拒绝后旧事件不能执行');
+  definition.lifetimes.detached.call(pane);
+  page.onUnload();
+});
+
+for (const result of ['switched','retry','hidden']) {
+ test('工程我的任职复核期间不显示旧机构项目：'+result,async t=>{
+  const h=await setup('project-manager'), auth=require('../miniprogram/api/auth');
+  const old=auth.currentApiPost(), next={...old,postId:'new-engineering-role',orgId:'other-engineering-store',orgName:'新门店'};
+  h.projects([{...rows[0],name:'旧门店项目'}]);
+  await h.open('/pages/build/home/index');
+  const page=current();
+  assert.equal(page.data.eng.recent.name,'旧门店项目');
+  const tap=workspaceBar(t);tap(4);
+  assert.equal(current(),page);
+  const posts=[],request=wx.request;
+  let first=true;
+  const http=require('../miniprogram/api/http');
+  http.endPostInvalidRecovery();t.after(()=>http.endPostInvalidRecovery());
+  t.mock.method(wx,'request',options=>{
+    if(options.url.endsWith('/platform/posts/mine'))return posts.push(options);
+    if(first&&options.url.endsWith('/platform/profile/mine')){
+      first=false;return options.success({statusCode:200,data:{code:1103000002}});
+    }
+    return request(options);
+  });
+  const file=require.resolve('../miniprogram/pages/build/profile/index.js');
+  let definition;
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(file,'utf8'),{Component:value=>{definition=value;},
+    require:require('node:module').createRequire(file)});
+  const pane={...definition.methods,data:JSON.parse(JSON.stringify(definition.data)),properties:{active:true,identity:page.data.profileIdentity},
+    setData(patch){Object.assign(this.data,patch);}};
+  page.selectComponent=id=>id==='#engineering-profile'?pane:null;
+  definition.lifetimes.attached.call(pane);await flush();
+  assert.equal(posts.length,1,'真实个人资料拒绝触发实际 auth 任职复核');
+  assert.equal(pane.data.profileLoading,true);
+  tap(2);await flush();
+  assert.equal(current(),page);
+  assert.equal(page.data.workspaceView,'profile','复核期间点首页不得回露已撤旧店');
+  assert.equal(page.data.eng,null,'已授权旧数据也应随旧岗位失效清除');
+  assert.deepEqual(page.data.cards,[]);
+  const deliver=(index,data)=>posts[index].success({statusCode:200,data:{code:0,data}});
+  if(result==='hidden'){
+    pane.open({currentTarget:{dataset:{action:'retryProfileWorkspace'}}});
+    await h.runtime.callWxMethod('navigateTo',{url:'/pages/account/index?view=privacy'});await flush();
+    definition.pageLifetimes.hide.call(pane);
+    const detail=current();
+    assert.notEqual(detail,page);
+    h.projects([{...rows[1],name:'新门店项目'}]);
+    deliver(0,[next]);await flush();
+    assert.equal(current(),detail,'终态不能劫持其他已打开的详情');
+    assert.equal(auth.currentApiPost().orgId,next.orgId);
+    assert.equal(page.data.eng,null);
+    return;
+  }
+  if(result==='retry'){
+    deliver(0,{unexpected:true});await flush();
+    assert.match(pane.data.profileError,/未核实/);
+    tap(2);await flush();
+    assert.equal(page.data.workspaceView,'profile');
+    assert.equal(auth.currentApiPost().orgId,old.orgId);
+    pane.open({currentTarget:{dataset:{action:'retryProfileWorkspace'}}});await flush();
+    assert.equal(posts.length,2,'保留同原岗显式核对入口');
+  }
+  h.projects([{...rows[0],name:'新门店项目'}]);
+  deliver(result==='retry'?1:0,[next]);await flush();
+  assert.notEqual(current(),page);
+  assert.equal(current().route,'pages/build/home/index');
+  assert.equal(current().data.eng.recent.name,'新门店项目');
+  assert.equal(auth.currentApiPost().orgId,next.orgId);
+  definition.lifetimes.detached.call(pane);
  });
 }
 

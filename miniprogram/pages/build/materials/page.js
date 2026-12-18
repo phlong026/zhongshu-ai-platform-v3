@@ -1,12 +1,17 @@
 const http = require('../../../api/http');
 const P = require('../../../utils/platform-engineering');
-const { materialReceiptText, materialTermsMissingText, materialBuckets:tabs } = require('../material-flow/entry');
+const { materialReceiptText, materialTermsMissingText, materialBuckets, canOpenMaterialPlan } = require('../material-flow/entry');
 const Hub = require('../project-home');
 const scope = require('../workspace-scope');
 const { routeValue } = require('../../../utils/view-container');
 
 const pageSize = 20;
 const refreshLimit = 2;
+const tabs = counts => {
+  const groups = materialBuckets(counts);
+  return [{key:'all',label:'全部',count:groups.reduce((sum,group)=>sum+group.count,0)}, ...groups];
+};
+const canCreate = () => !!http.token() && canOpenMaterialPlan(require('../../../api/auth').currentApiPost());
 const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false,
   materialPageUnavailable:false, materialAppendError:'' };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
@@ -14,7 +19,7 @@ const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '�
 const loginRequired = '请先登录后查看工程材料';
 const readDenied = error => error?.postInvalid || [error?.code, error?.statusCode]
   .some(code => [401, 403, 1103000002].includes(Number(code)));
-const validCounts = counts => tabs().every(({key}) => {
+const validCounts = counts => materialBuckets().every(({key}) => {
   const value = counts?.[key];
   return (typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value)))
     && Number.isSafeInteger(Number(value)) && Number(value) >= 0;
@@ -22,7 +27,7 @@ const validCounts = counts => tabs().every(({key}) => {
 
 module.exports = {
   data: { ...empty, materialState:'pending', materialTabs:tabs(),
-    materialLoading:false, materialError:'', materialKeyword:'', materialProjectFilter:'' },
+    materialLoading:false, materialError:'', materialKeyword:'', materialSearchValue:'', materialProjectFilter:'', materialPlanCreateAvailable:false },
   forgetMaterialPositions() {
     this.cancelWorkspaceScroll?.();
     for (const [key, pos] of Object.entries(this.__workspaceScroll || {})) {
@@ -35,14 +40,20 @@ module.exports = {
     this.__materialRevision = '';
     this.setData({ ...module.exports.data });
   },
+  cancelMaterialSearch() {
+    if (!this.__materialSearch) return;
+    clearTimeout(this.__materialSearch.timer);
+    this.__materialSearch = null;
+  },
   stopMaterialRead() {
+    this.cancelMaterialSearch();
     this.__materialRequest = null;
     this.setData({ materialLoading:false });
   },
   applyMaterialEntry(options) {
     const filter = routeValue(options.filter || '');
-    if (this.data.materialProjectFilter === filter && !this.data.materialKeyword) return;
-    this.setData({ materialProjectFilter:filter, materialKeyword:'' });
+    if (this.data.materialProjectFilter === filter && !this.data.materialSearchValue) return;
+    this.setData({ materialProjectFilter:filter, materialKeyword:'', materialSearchValue:'' });
     this.resetMaterialRows();
   },
   selectMaterialState(e) {
@@ -52,12 +63,35 @@ module.exports = {
     this.resetMaterialRows();
     return this.loadMaterials();
   },
-  searchMaterials(e) {
-    const keyword = e.detail.value.trim();
-    if (keyword === this.data.materialKeyword) return;
-    this.setData({ materialKeyword:keyword });
+  updateMaterialSearch(value, debounce) {
+    this.syncWorkspaceScope();
+    if (!this.__workspaceVisible || this.data.workspaceView !== 'materials' || !http.token()) return;
+    const keyword = value.trim();
+    if (this.data.materialSearchValue !== value) this.setData({materialSearchValue:value});
+    if (keyword === this.data.materialKeyword) {
+      if (!debounce && this.__materialSearch) return this.__materialSearch.run();
+      return;
+    }
+    // Invalidate the previous response now, before the 250ms input delay.
+    this.setData({materialKeyword:keyword});
     this.resetMaterialRows();
-    return this.loadMaterials();
+    if (!debounce) return this.loadMaterials();
+    const identity = scope();
+    const job = this.__materialSearch = {run:() => {
+      if (this.__materialSearch !== job) return;
+      this.cancelMaterialSearch();
+      if (identity !== scope() || !this.__workspaceVisible || this.data.workspaceView !== 'materials') return;
+      return this.loadMaterials();
+    }};
+    job.timer = setTimeout(job.run,250);
+  },
+  inputMaterialSearch(e) { return this.updateMaterialSearch(String(e.detail.value ?? ''),true); },
+  searchMaterials(e) { return this.updateMaterialSearch(String(e.detail.value ?? ''),false); },
+  clearMaterialSearch() { return this.updateMaterialSearch('',false); },
+  openNewMaterialPlan() {
+    this.syncWorkspaceScope();
+    if (!this.__workspaceVisible || this.data.workspaceView !== 'materials' || !this.data.materialPlanCreateAvailable || !canCreate()) return;
+    require('../../../utils/page-navigation').open('/pages/build/projects/index?destination=material-plan');
   },
   clearMaterialFilter() {
     this.setData({ materialProjectFilter:'' });
@@ -71,7 +105,7 @@ module.exports = {
     if (this.data.workspaceView === 'materials') this.restoreWorkspaceScroll?.();
   },
   showMaterialPanel() {
-    if (!this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh)) return this.loadMaterials();
+    if (!this.__materialSearch && !this.data.materialLoading && (!this.data.materialPage || this.__materialsNeedRefresh)) return this.loadMaterials();
   },
   moreMaterials() {
     if (this.data.materialMore && !this.data.materialLoading) return this.loadMaterials(true);
@@ -83,6 +117,7 @@ module.exports = {
   async loadMaterials(append = false) {
     if (!this.__workspaceVisible || this.data.workspaceView !== 'materials') return;
     this.syncWorkspaceScope();
+    this.cancelMaterialSearch();
     append = append === true && this.data.materialMore;
     if (!http.token()) {
       this.clearMaterials();
@@ -123,11 +158,13 @@ module.exports = {
             ...(projectStatus ? {projectStatus} : {}), keyword:materialKeyword }, {includeHttpStatus:true});
           if (!alive()) return;
           if (!Array.isArray(result?.items) || !validCounts(result.counts)) throw Error('未收到材料状态清单');
+          const materialPlanCreateAvailable = canCreate();
           const nextRevision = typeof result.revision === 'string' ? result.revision : '';
           if (page > 1 && (!nextRevision || nextRevision !== revision)) break;
           if (!attempt && page === 1 && currentRevision) {
             if (nextRevision === currentRevision) {
               this.__materialsNeedRefresh = false;
+              if (this.data.materialPlanCreateAvailable !== materialPlanCreateAvailable) this.setData({materialPlanCreateAvailable});
               // The same snapshot still has the same failed continuation after returning from a detail.
               if (this.data.materialAppendError) this.setData({materialError:this.data.materialAppendError});
               return;
@@ -153,7 +190,7 @@ module.exports = {
             this.__materialsNeedRefresh = false;
             this.__materialRevision = revision;
             this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
-              materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'' });
+              materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'', materialPlanCreateAvailable });
             if (first === 1 && request.touch === this.__scrollTouch) this.restoreWorkspaceScroll?.(true);
             return;
           }
@@ -167,13 +204,15 @@ module.exports = {
       throw Error('材料清单正在变化，请重试');
     } catch (error) {
       if (!alive()) return;
-      const message = P.errorText(error);
+      const outdatedAll = materialState === 'all' && Number(error?.code) === 1115000001
+        && String(error?.msg ?? error?.message ?? '').includes('材料状态或页码无效');
+      const message = outdatedAll ? '当前后端暂不支持「全部」，可切回其他材料状态。' : P.errorText(error);
       if (readDenied(error)) {
         this.clearMaterials();
       } else if (error?.statusCode === 404) {
         this.forgetMaterialPositions();
         this.resetMaterialRows();
-        this.setData({materialPageUnavailable:true});
+        this.setData({materialPageUnavailable:true,materialPlanCreateAvailable:false});
         return;
       } else if (append && this.data.materialPage) {
         this.setData({materialAppendError:message});

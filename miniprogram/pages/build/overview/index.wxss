@@ -30,5 +30,6 @@
 .eng-fact-value{font-size:39rpx;line-height:1.08}
 .eng-fact-value.small{font-size:32rpx}
 .eng-fact-note,.eng-metric-status{display:block;font-size:22rpx;color:#7d746a;line-height:1.2}
-.eng-metric-status{display:flex;align-items:center;justify-content:space-between}
+.eng-fact-note{min-height:28rpx;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.eng-metric-status{display:flex;align-items:center;justify-content:space-between;min-height:44px}
 .eng-metric-status .eng-metric-retry{min-height:44px;padding:0 12rpx;color:#8b522b}

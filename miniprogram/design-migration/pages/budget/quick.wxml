@@ -1,7 +1,12 @@
 <view class="v12-page quick-budget" wx:if="{{accessReady}}">
   <v12-navbar title="快速预算" show-back show-brand="{{false}}" />
   <view class="card" wx:if="{{loading}}"><v12-state status="loading" text="正在读取本人预算草稿…" card="{{false}}" /></view>
-  <view class="card error" wx:if="{{error}}"><text>{{error}}</text><button wx:if="{{!draft}}" bindtap="load" disabled="{{busy}}">重试</button></view>
+  <view class="card error" wx:if="{{draftListError}}"><text>{{draftListError}}</text><button bindtap="loadDraftList" disabled="{{busy || loading}}">重试读取草稿</button></view>
+  <view class="card error" wx:if="{{regionsError}}"><text>{{regionsError}}</text><button bindtap="loadRegions" disabled="{{busy || regionsLoading}}">重试地区</button></view>
+  <view class="card error" wx:if="{{error}}"><text>{{error}}</text><button wx:if="{{!draft && !draftListError}}" bindtap="load" disabled="{{busy || loading}}">重试</button></view>
+  <view class="card" wx:if="{{draftListEmpty && !draft && !loading && !busy && !draftListError && !error}}">
+    <text>本人暂无预算草稿</text><button class="ghost" bindtap="newDraft">新建草稿</button>
+  </view>
   <block wx:if="{{draft}}">
     <view class="card head-card">
       <view class="name-row">
@@ -16,7 +21,7 @@
     </view>
     <view class="card">
       <text class="section-title">基础参数</text>
-      <picker range="{{regionNames}}" value="{{regionIndex}}" bindchange="region" disabled="{{busy || localConflict || !regions.length}}"><view class="parameter"><text>建造地区</text><view class="picker-value zs-select-trigger {{busy || localConflict || !regions.length?'zs-select-disabled':''}}"><text>{{regionName}}</text></view></view></picker>
+      <picker range="{{regionNames}}" value="{{regionIndex}}" bindchange="region" disabled="{{busy || localConflict || regionsLoading || !regions.length}}"><view class="parameter"><text>建造地区</text><view class="picker-value zs-select-trigger {{busy || localConflict || regionsLoading || !regions.length?'zs-select-disabled':''}}"><text>{{regionName}}</text></view></view></picker>
       <view class="grid-2">
         <view class="field"><text class="field-label">面宽（米）</text><input type="digit" maxlength="20" value="{{overrides.faceWidth || ''}}" data-field="faceWidth" bindinput="edit" disabled="{{busy}}" placeholder="如 12" aria-label="面宽" /></view>
         <view class="field"><text class="field-label">进深（米）</text><input type="digit" maxlength="20" value="{{overrides.depth || ''}}" data-field="depth" bindinput="edit" disabled="{{busy}}" placeholder="如 15" aria-label="进深" /></view>
@@ -33,14 +38,14 @@
       <view class="parameter" wx:for="{{quantityRows}}" wx:key="code"><text>{{item.label}}（{{item.unit}}）</text><input type="digit" maxlength="20" value="{{item.value}}" data-code="{{item.code}}" bindinput="quantity" disabled="{{busy}}" placeholder="待核定" aria-label="{{item.label}}" /></view>
     </view>
     <view class="card">
-      <view class="section-head"><text class="section-title">预算配置</text><button wx:if="{{values.regionCode}}" class="text-action" bindtap="openPrices" disabled="{{busy}}">当地单价 <t-icon name="chevron-right" size="14px" color="#8b4818" /></button></view>
+      <view class="section-head"><text class="section-title">预算配置</text><button wx:if="{{values.regionCode}}" class="text-action" bindtap="openPrices" disabled="{{busy || !regionAvailable}}">当地单价 <t-icon name="chevron-right" size="14px" color="#8b4818" /></button></view>
       <text wx:if="{{!values.regionCode}}" class="notice">请先选择建造地区</text><text wx:if="{{catalogLoading}}">正在读取本地区配置…</text>
       <view wx:if="{{catalogError}}" class="error"><text>{{catalogError}}</text><button bindtap="loadCatalog" disabled="{{busy}}">重试配置</button></view>
       <view class="config-grid">
         <view class="config-cell" wx:for="{{configCells}}" wx:key="key">
           <text class="config-label">{{item.label}}</text>
-          <picker range="{{item.range}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="choose" disabled="{{busy || localConflict}}">
-            <view class="config-value zs-select-trigger {{busy || localConflict?'zs-select-disabled':''}} {{item.index === 0 ? 'empty' : ''}}"><text>{{item.range[item.index]}}</text></view>
+          <picker range="{{item.range}}" value="{{item.index}}" data-key="{{item.key}}" bindchange="choose" disabled="{{busy || localConflict || !catalogReady}}">
+            <view class="config-value zs-select-trigger {{busy || localConflict || !catalogReady?'zs-select-disabled':''}} {{item.index === 0 ? 'empty' : ''}}"><text>{{item.range[item.index]}}</text></view>
           </picker>
         </view>
       </view>

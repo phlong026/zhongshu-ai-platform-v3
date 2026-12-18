@@ -3,37 +3,9 @@ const materials=require('./materials/page');
 const scope=require('./workspace-scope');
 const auth=require('../../api/auth'),http=require('../../api/http');
 const engineering=()=>!!http.token()&&['engineer','project-manager'].includes(auth.currentApiPost()?.roleCode);
-const indexFor={home:2,projects:8,materials:9};
+const indexFor={home:2,projects:8,materials:9,profile:4};
 const defaults=view=>({...home.data,...projects.data,...materials.data,workspaceView:view,view,workspaceEnabled:false,
- homeMounted:view==='home',projectsMounted:view==='projects',materialsMounted:view==='materials',navigationIndex:indexFor[view]});
-
-// switchTab(我的) 会销毁工程 Page。只交接一次原列表的位置与筛选，不保存行数据、表单或凭据。
-let profileBookmark;
-const bookmarkScope=()=>JSON.stringify([scope(),http.currentUserId?.(),auth.currentApiPost()?.userId,auth.currentApiPost()?.permissions]);
-function rememberList(page){
-  profileBookmark=null;
-  const d=page.data,view=d.workspaceView;
-  if(!page.__workspaceVisible||!page.data.workspaceEnabled||page.__workspaceScope!==scope())return;
-  let query;
-  if(view==='projects'&&!d.creating&&!d.mode&&!d.destination&&d.allowed){
-    query={filter:d.filter,keyword:d.keyword,expandedProjects:d.expandedProjects,moreSelected:d.moreSelected};
-  }else if(view==='materials'&&d.materialPage){
-    query={materialState:d.materialState,materialKeyword:d.materialKeyword,materialProjectFilter:d.materialProjectFilter};
-  }else return;
-  const key=page.workspaceKey(),position=page.__workspaceScroll[key];
-  profileBookmark={view,query,key,position:position&&{...position},scope:bookmarkScope(),time:Date.now()};
-}
-function resumeList(page,view,options){
-  const saved=profileBookmark;
-  profileBookmark=null;
-  if(!saved||saved.view!==view||!page.data.workspaceEnabled||saved.scope!==bookmarkScope()
-    ||Date.now()-saved.time>300000||getCurrentPages().slice(-2)[0]?.route!=='pages/profile/index'
-    ||page.route!=='pages/build/projects/index'||Object.keys(options).some(k=>k!=='destination'||options[k]!=='materials'))return;
-  page.setData(saved.query);
-  if(saved.position)page.__workspaceScroll[saved.key]=saved.position;
-  // 新实例只有身份和查询条件，没有缓存数据；showProjectList 仍按原权限重新读取。
-  if(view==='projects')page.__identity=scope();
-}
+ homeMounted:view==='home',projectsMounted:view==='projects',materialsMounted:view==='materials',profileMounted:view==='profile',profileIdentity:'',navigationIndex:indexFor[view]});
 
 // Both historical entry routes host this same build-subpackage workbench.
 // Public Page lifecycles run only on native navigation, never on local tab changes.
@@ -42,22 +14,22 @@ module.exports=initial=>({
  onLoad(options={}){
   const view=options.destination==='materials'?'materials':['home','projects'].includes(options.view)?options.view:initial;
   this.__workspaceScope=scope();this.__workspaceScroll={};
-  this.setData({...defaults(view),workspaceEnabled:engineering()});
+  this.setData({...defaults(view),workspaceEnabled:engineering(),profileIdentity:engineering()?this.__workspaceScope:''});
   this.initHome();
   if(view==='projects')this.applyProjectEntry(options);
   if(view==='materials')this.applyMaterialEntry(options);
-  resumeList(this,view,options);
  },
  syncWorkspaceScope(){
   const identity=scope();
   if(this.__workspaceScope===identity)return;
   this.cancelWorkspaceScroll();
   this.__workspaceScope=identity;
+  this.__workspaceProfileRecovery=null;
   const view=this.data.workspaceView;
   this.invalidateHome();this.hideProjectList();this.stopMaterialRead();
   this.__platRows=[];this.__projectPage=0;this.__projectQuery='';this.__projectRevision='';this.__projectStale=false;this.__projectReadError=null;this.__workspaceScroll={};
   this.__homeVisited=false;this.__projectsVisited=false;this.homeProfileName='';
-  this.setData({...defaults(view),workspaceEnabled:engineering()});
+  this.setData({...defaults(view),workspaceEnabled:engineering(),profileIdentity:engineering()?this.__workspaceScope:''});
   const todoGeneration=this.__ptLoadGen||0;
   this.initHome();this.__ptLoadGen=todoGeneration+1;
   this.__disposed=false;this.__inactive=false;
@@ -69,7 +41,7 @@ module.exports=initial=>({
   this.__platRows=[];this.__projectPage=0;this.__projectQuery='';this.__projectRevision='';this.__projectStale=false;this.__projectReadError=null;this.__workspaceScroll={};this.clearMaterials();
   this.__homeVisited=false;this.__projectsVisited=false;this.homeProfileName='';
   const {navigationIndex,destination,selectedLabel,mode}=this.data;
-  this.setData({...projects.data,navigationIndex,destination,selectedLabel,mode,eng:null,homeError:'',loading:false});
+  this.setData({...projects.data,navigationIndex,destination,selectedLabel,mode,profileIdentity:this.workspaceProfileRecoveryActive()?this.__workspaceScope:'',eng:null,homeError:'',loading:false});
   const todoGeneration=this.__ptLoadGen||0;
   this.initHome();this.__ptLoadGen=todoGeneration+1;
  },
@@ -78,7 +50,8 @@ module.exports=initial=>({
   this.syncWorkspaceScope();
   if(this.data.workspaceView==='home'){this.__homeVisited=true;this.showHome();}
   else if(this.data.workspaceView==='materials')this.loadMaterials();
-  else{this.__projectsVisited=true;this.showProjectList();}
+  else if(this.data.workspaceView==='projects'){this.__projectsVisited=true;this.showProjectList();}
+  else if(!engineering())wx.switchTab({url:'/pages/profile/index'});
   clearInterval(this.__projectRefreshTimer);
   this.__skipProjectTick=false;
   this.__projectRefreshTimer=setInterval(()=>{
@@ -98,21 +71,32 @@ module.exports=initial=>({
  hasWorkspaceSubpage(){return this.data.workspaceView==='projects'&&!!(this.data.mode||this.data.destination);},
  switchWorkspaceTab(tab){
   this.syncWorkspaceScope();
-  if(tab.key==='profile'&&tab.native&&engineering()){rememberList(this);return false;}
-  if(!engineering()||!['engineering','projects','materials'].includes(tab.key))return false;
+  if(!engineering()||!['engineering','projects','materials','profile'].includes(tab.key))return false;
+  if(this.workspaceProfileRecoveryActive())return true;
   this.__skipProjectTick=false;
   if(tab.key!=='projects')this.cancelProjectSearch();
   if(tab.key!=='materials'){
    if(this.data.workspaceView==='materials')this.__materialsNeedRefresh=true;
    this.stopMaterialRead();
   }
-  if(tab.key==='engineering'){
+  if(tab.key==='profile'){
+   // Retire hidden requests, but keep the verified same-role list and its scroll anchor.
+   if(this.data.workspaceView==='home'){
+    this.invalidateHome();
+    this.__homeVisited=!!this.data.eng?.loaded;
+   }else if(this.data.workspaceView==='projects'){
+    if(this.__projectStale||this.__projectFlight&&!this.__projectFlight.quiet||!this.data.allowed)this.__projectsVisited=false;
+    this.hideProjectList();
+   }
+   this.setData({workspaceView:'profile',view:'profile',profileMounted:true,profileIdentity:this.__workspaceScope,navigationIndex:4});
+  }else if(tab.key==='engineering'){
    this.setData({workspaceView:'home',view:'home',homeMounted:true,navigationIndex:2});
    if(!this.__homeVisited){this.__homeVisited=true;this.showHome();}
   }else if(tab.key==='materials'){
    this.setData({workspaceView:'materials',view:'materials',materialsMounted:true,navigationIndex:9});
    this.showMaterialPanel();
   }else{
+   this.__inactive=false;
    this.setData({workspaceView:'projects',view:'projects',projectsMounted:true,destination:'',selectedLabel:'',mode:'',navigationIndex:8});
    if(!this.__projectsVisited){this.__projectsVisited=true;this.showProjectList();}
   }
@@ -121,6 +105,7 @@ module.exports=initial=>({
  openWorkspaceUrl(url){
   this.syncWorkspaceScope();
   if(!engineering()||url.split('?')[0]!=='/pages/build/projects/index')return false;
+  if(this.workspaceProfileRecoveryActive())return true;
   const options={};
   (url.split('?')[1]||'').split('&').filter(Boolean).forEach(pair=>{
    const [key,...value]=pair.split('=');if(['filter','destination','mode'].includes(key))options[key]=value.join('=');
@@ -136,6 +121,7 @@ module.exports=initial=>({
   this.applyProjectEntry(options);
   const changed=previousQuery!==this.data.filter+'\n';
   const needsRead=!this.__projectsVisited||changed;
+  this.__inactive=false;
   this.setData({workspaceView:'projects',view:'projects',projectsMounted:true,keyword:'',expandedProjects:false,
     ...(needsRead?{projectRequestPending:true}:{}),
     ...(changed?{cards:[],visibleCards:[],hasMoreProjects:false,error:''}:{})});
@@ -148,6 +134,20 @@ module.exports=initial=>({
   this.syncWorkspaceScope();
   if(this.data.workspaceView==='home')this.showHome();
   else if(this.data.workspaceView==='materials')this.loadMaterials();
-  else{if(this.data.workspaceEnabled)this.setData({navigationIndex:8});this.showProjectList();}
+  else if(this.data.workspaceView==='projects'){if(this.data.workspaceEnabled)this.setData({navigationIndex:8});this.showProjectList();}
+ },
+ workspaceProfileRecoveryActive(){return this.__workspaceProfileRecovery?.scope===scope();},
+ profilePostRecovery(event){
+  const id=String(event.invalidPostId||'');
+  if(event.phase==='begin'){
+   if(!event.visible||this.data.workspaceView!=='profile'||!id||id!==String(http.currentPostId())||!engineering())return;
+   this.__workspaceProfileRecovery={id,scope:scope()};
+   // The pane handles the existing identity prompt. Invalidate retained engineering data before another tab can reveal it.
+   this.clearWorkspaceAccess();
+  }else{
+   if(this.__workspaceProfileRecovery?.id!==id)return;
+   if(event.status!=='retry')this.__workspaceProfileRecovery=null;
+  }
+  this.selectComponent?.('#engineering-profile')?.receivePostRecovery(event);
  }
 });
