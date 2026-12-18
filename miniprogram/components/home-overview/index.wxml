@@ -21,7 +21,6 @@
    <picker wx:else class="overview-month" mode="date" fields="month" value="{{month}}" bindchange="changeMonth"><view class="month zs-select-trigger zs-select-compact">{{monthLabel||month}}</view></picker>
    <block wx:if="{{role==='finance'}}"><slot/></block>
   </view>
-  <text wx:if="{{businessPeriod&&role==='business'&&businessWindow}}" class="business-period-label" aria-label="统计期间 {{businessWindow.label}}">{{businessWindow.label}}</text>
   <view class="overview-status {{(error||loading)?'active':''}}" aria-live="polite"><text class="status-text">{{error||(loading?'正在更新业务数据…':'')}}</text><button class="status-button ov-button" wx:if="{{error}}" bindtap="load">重新加载</button></view>
   <text wx:if="{{role==='owner'&&lastSuccess}}" class="metric-caption">指标最后成功 {{lastSuccess}}</text>
   <block wx:if="{{role==='business'||role==='engineering'||(role==='owner'&&tab==='operating')}}">
@@ -91,5 +90,5 @@
    <image class="finance-info" src="/assets/finance-info.png" aria-hidden="true"/>待付已含报销款和已取消材料的未付款
   </view>
  </view>
- <block wx:if="{{role==='owner'}}"><view class="summary-card owner-engineering"><view class="overview-heading"><text class="heading-title">所选月工程交付</text></view><template is="metric" data="{{item:board.metrics.delivered}}"/><view class="overview-heading"><text class="heading-title">当前工程状态</text></view><view class="metric-grid two"><template is="metric" data="{{item:board.metrics.building}}"/><template is="metric" data="{{item:board.metrics.attention}}"/></view></view><view class="summary-card"><view class="overview-heading"><text class="heading-title">资金关注</text><text class="current">截至今天</text></view><view class="funds-grid"><template wx:for="{{board.funds}}" wx:key="key" is="metric" data="{{item:item}}"/></view><button class="caption-footer ov-button" data-key="incomplete" bindtap="metric">账务资料待完善 {{board.metrics.incomplete.value}} 笔 ›</button></view></block>
+ <block wx:if="{{role==='owner'}}"><view class="summary-card owner-engineering"><view class="overview-heading"><text class="heading-title">所选月工程交付</text></view><template is="metric" data="{{item:board.metrics.delivered}}"/><view class="overview-heading"><text class="heading-title">当前工程状态</text></view><view class="metric-grid two"><template is="metric" data="{{item:board.metrics.building}}"/><template is="metric" data="{{item:board.metrics.attention}}"/></view></view><view class="summary-card"><view class="overview-heading"><text class="heading-title">资金关注</text></view><view class="funds-grid"><template wx:for="{{board.funds}}" wx:key="key" is="metric" data="{{item:item}}"/></view><button class="caption-footer ov-button" data-key="incomplete" bindtap="metric">账务资料待完善 {{board.metrics.incomplete.value}} 笔 ›</button></view></block>
 </view>

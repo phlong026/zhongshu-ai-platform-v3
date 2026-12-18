@@ -6,13 +6,13 @@
   <view class="heading">
    <text>{{area==='business'?'业务概况':'工程概况'}}</text>
    <view class="owner-ranges" aria-label="选择概览统计期间">
-    <button wx:for="{{ownerRanges}}" wx:key="key" class="owner-range {{ownerRange===item.key?'is-selected':''}}" data-range="{{item.key}}" bindtap="changeOwnerRange" aria-selected="{{ownerRange===item.key}}">{{item.label}}</button>
+    <block wx:for="{{ownerRanges}}" wx:key="key">
+     <picker wx:if="{{item.key==='month'&&ownerRange==='month'}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择月份，当前为{{periodText}}">
+      <view class="owner-range is-selected month-choice zs-select-trigger zs-select-compact" data-range="month" aria-selected="{{true}}">{{period===latestPeriod?'月':periodText}}</view>
+     </picker>
+     <button wx:else class="owner-range {{ownerRange===item.key?'is-selected':''}}" data-range="{{item.key}}" bindtap="changeOwnerRange" aria-selected="{{ownerRange===item.key}}">{{item.label}}</button>
+    </block>
    </view>
-  </view>
-  <view class="range-caption period-row">
-   <picker wx:if="{{ownerRange==='month'}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择统计月份"><view class="month-link zs-select-trigger zs-select-compact">{{periodText}}</view></picker>
-   <text wx:else>{{ownerWindow.label}}</text>
-   <text>{{area==='business'?'待确认、待移交按当前状态':'除交付外均为当前状态'}}</text>
   </view>
   <view class="columns hero-row">
    <button wx:for="{{large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">

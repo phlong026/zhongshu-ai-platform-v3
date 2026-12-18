@@ -66,8 +66,8 @@ test('业务新入口默认月，实际期间下两大三小与经营快照分�
  assert.deepEqual(graph(view).filter(n=>n.attrs?.bindtap==='changeBusinessRange').map(n=>n.attrs['data-range']),['day','week','month','year']);
  assert.deepEqual(graph(view).filter(n=>n.attrs?.bindtap==='metric').map(n=>n.attrs['data-key']),
   ['signed','customerNet','newCustomers','visits','publications','followups','handover']);
- for(const part of ['业务概览','合同签约额','净回款','新增客户','实际接待','发布内容','1 单合同','财务已核实','3月1日','逾期 1'])assert.ok(txt(view).includes(part),part);
- assert.doesNotMatch(txt(view),/待确认预算|设计办理中|跟进商机/);
+ for(const part of ['业务概览','合同签约额','净回款','新增客户','实际接待','发布内容','1 单合同','财务已核实','逾期 1'])assert.ok(txt(view).includes(part),part);
+ assert.doesNotMatch(txt(view),/待确认预算|设计办理中|跟进商机|3月1日/);
  assert.equal(f.page.data.board.metrics.publications.value,'0');
  assert.equal(f.page.data.board.metrics.signed.value,'65');
  open(f.page,'signed');

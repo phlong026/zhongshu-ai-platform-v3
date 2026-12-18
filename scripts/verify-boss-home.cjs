@@ -1083,7 +1083,7 @@ test('老板首页同排日周月年，定稿四格数据分清期间与当前�
   assert.equal(board.overdueCount,1);assert.equal(board.overdue.value,'15');
   assert.equal(h.page.platPeriod,period);assert.deepEqual(h.page.data.platformTodos,before);
   assert.equal(h.calls.slice(calls).some(call=>call.url==='/platform/todos'),false);
-  assert.match(h.nodes().map(text).join(''),/在建、待交付按当前状态/);
+  assert.doesNotMatch(h.nodes().map(text).join(''),/在建、待交付按当前状态/);
   const oldDepartment=Dashboard.metrics({metrics:today},period);
   assert.deepEqual(oldDepartment.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
 });
@@ -1664,5 +1664,37 @@ test('老板和岗位工作台暂不展示合同建档或经营简报入口',()=
     if(template==='admin/finance-desk/finance-home')assert.match(source,/资金归集/);
     if(template==='admin/department/panel')assert.match(source,/渠道线索与原单/);
     assert.doesNotMatch(source,/按合同建档|经营简报|openContractFiling|openDepartmentBrief|openBrief|admin\/brief\/index/,template);
+  }
+});
+
+test('概况标题与指标之间不再显示日期和统计说明，选中的月仍可回看历史月份',async()=>{
+  const h=await setup({},'department','boss');
+  const view=()=>h.nodes().map(text).join('');
+  for(const area of ['business','engineering']){
+    h.intercept((url,req)=>{
+      if(url!==ownerRoute)return false;
+      cashSend(req,departmentBoard(req.data,3));return true;
+    });
+    await h.page.reload(area);
+    for(const range of ['week','year','day','month']){
+      await clickRange(h.page,range);await flush();
+      assert.equal(h.page.data.viewReady,true);
+      assert.equal(h.nodes().filter(n=>hasClass(n,'owner-range')).length,4);
+      assert.doesNotMatch(view(),/按当前状态|均为当前状态|\d+月\d+日/);
+      assert.equal(h.nodes().some(n=>hasClass(n,'range-caption')),false);
+      assert.equal(h.nodes().some(n=>n.attrs?.bindchange==='month'),range==='month');
+    }
+  }
+  await h.page.month({detail:{value:'2026-10'}});
+  assert.equal(h.page.data.period,'2026-10');
+  assert.match(text(h.nodes().find(n=>hasClass(n,'is-selected'))),/2026年10月/);
+});
+
+test('各工作台概况不展示期间解释行，保留期间选择控件',()=>{
+  const read=name=>require('node:fs').readFileSync(path.resolve(__dirname,'../miniprogram/'+name+'.wxml'),'utf8');
+  for(const [name,action] of [['pages/admin/home/index','changeOwnerRange'],['components/home-overview/index','changeBusinessRange'],['pages/build/overview/index','select']]){
+    const source=read(name);
+    assert.ok(source.includes('bindtap="'+action+'"'));
+    assert.doesNotMatch(source,/range-caption|business-period-label|eng-overview-dates|按当前状态|>截至今天</);
   }
 });
