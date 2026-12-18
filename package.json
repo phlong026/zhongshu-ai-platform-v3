@@ -5,7 +5,7 @@
   "scripts": {
     "check:customer-flow": "node --test scripts/verify-customer-flow-*.cjs && node scripts/verify-wxml-complete.cjs",
     "check:announcements": "node --test scripts/verify-announcements.cjs",
-    "check:role-homes": "node --test scripts/verify-home-metrics-view.cjs scripts/verify-todo-preview.cjs scripts/verify-finance-workbench-20261117.cjs scripts/verify-finance-live-view.cjs scripts/verify-finance-journey.cjs scripts/verify-business-audit-regressions.cjs && node scripts/verify-wxml-complete.cjs && node scripts/verify-finance-wxml.cjs && node --test scripts/verify-profile-services.cjs",
+    "check:role-homes": "node --test scripts/verify-home-metrics-view.cjs scripts/verify-todo-preview.cjs scripts/verify-finance-workbench-20261117.cjs scripts/verify-finance-live-view.cjs scripts/verify-finance-journey.cjs scripts/verify-finance-receipt-options.cjs scripts/verify-business-audit-regressions.cjs && node scripts/verify-wxml-complete.cjs && node scripts/verify-finance-wxml.cjs && node --test scripts/verify-profile-services.cjs",
     "check:sales": "node scripts/verify-sales-customers.cjs && node scripts/verify-sales-publication.cjs && node scripts/verify-sales-creation-chain.cjs && node scripts/verify-sales-design.cjs && node scripts/verify-business-four-flows.cjs && node scripts/verify-guest-home-role-nav.cjs && npm run check",
     "check:sales:native": "node scripts/verify-sales-offline-native.cjs && node scripts/verify-sales-typography-native.cjs",
     "check:mini-readiness:native": "node scripts/verify-mini-readiness-native.cjs",

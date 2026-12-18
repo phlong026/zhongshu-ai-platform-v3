@@ -362,6 +362,7 @@ module.exports = function (page, api) {
     if (field === 'fundingType' && this.data.ledgerSpending && this.data.ledgerSpendStatus === 'partial') return;
     this.clearExpenseReview();
     const value = field === 'fundingType' ? ['COMPANY', 'EMPLOYEE'][Number(e.detail.value)] : e.detail.value;
+    if (field === 'accountName') this.touchReceiptAccount?.();
     const patch = { ['wbForm.' + field]: value };
     if (field === 'amount' && this.data.wbForm?.payrollRecordId) {
       const amount = Money.toCents(value);
@@ -501,6 +502,10 @@ module.exports = function (page, api) {
           if (!initial || initial >= amountCents || f.type!=='expense') throw Error('首付款须大于零且小于发生金额');
           body.initialPaymentCents = initial;
         }
+        if (f.type === 'receipt' && f.receiptMode === 'other' && !f.stageId && f.receiptAccountId) {
+          if (!this.validReceiptAccount?.()) throw Error('当前收款账户尚未核实，请重新选择');
+          body.receiptAccountId = f.receiptAccountId;
+        }
         endpoint = '/entries';
       }
       this.setData({ wbBusy: true, wbError: '' });
@@ -556,7 +561,10 @@ module.exports = function (page, api) {
           transactionNo:body.transactionNo,receivedDate:body.date,voucherFileId:body.voucherFileId,accountName:body.accountName},
           this.wbKey,f,'stage-collection');
       }
-      if (endpoint==='/entries') return await this.dispatchPreparedPayment(body,this.wbKey,f,'workbench-entry');
+      if (endpoint==='/entries') {
+        if (body.receiptAccountId && !this.validReceiptAccount?.()) throw Error('工作身份或收款账户已变化，请重新核对');
+        return await this.dispatchPreparedPayment(body,this.wbKey,f,'workbench-entry');
+      }
       if (f.type==='recovery') return await this.dispatchPreparedPayment(
         {...body,payableId:String(f.payableId)},this.wbKey,f,'employee-recovery');
       const result=await http.post(endpoint.startsWith('/franchise/')?endpoint:base + endpoint, body, { 'Idempotency-Key': this.wbKey });
