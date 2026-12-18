@@ -15,6 +15,7 @@ const kind = entry => kinds[entry.type || 'payment']; // Existing saved payments
 const payroll = entry => entry.type === 'payroll-payment';
 const fund = entry => entry.type === 'fund-movement';
 const workbench = entry => entry.type === 'workbench-entry';
+const directoryReceipt = entry => workbench(entry) && entry.body?.type === 'receipt' && entry.body.receiptAccountId != null;
 const employeeRecovery = entry => entry.type === 'employee-recovery';
 const financeId = id => typeof id === 'string' && !!require('../accounting/model').id(id);
 const stageCollection = entry => entry.type === 'stage-collection';
@@ -91,6 +92,7 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
           { 'Idempotency-Key': entry.idem }, { includeHttpStatus: true })
       : employeeRecovery(entry) ? http.post(path(entry), recoveryBody, { 'Idempotency-Key': entry.idem })
       : payroll(entry) || stageCollection(entry) ? http.post(path(entry), payment, { 'Idempotency-Key': entry.idem })
+      : directoryReceipt(entry) ? http.post('/franchise/finance/workbench/receipt-accounts/entries', entry.body, { 'Idempotency-Key': entry.idem }, { includeHttpStatus:true })
       : workbench(entry) || fund(entry) ? http.post(path(entry), entry.body, { 'Idempotency-Key': entry.idem }) : api[kind(entry).call](entry.body, entry.idem);
     entry.flight = dispatch.then(result => {
       entry.result = result;
@@ -101,8 +103,9 @@ module.exports = function attachRecovery(page, api, http, auth, wx, PF) {
       // serialized with registration must still establish whether it committed.
       const code = Number(err.code);
       const supplementMissing = cancelledMaterial(entry) && [404, 405].includes(Number(err.statusCode ?? err.code));
-      if (supplementMissing || (code >= 1000000000 && code < 2000000000) || code === 400 || code === 422 || payroll(entry) && code === 409) {
-        entry.rejection = supplementMissing ? '后端暂不支持取消材料后的补记，请更新后从原单重试。没有改用普通付款登记。' : PF.errorMessage(err);
+      const directoryMissing = directoryReceipt(entry) && [404, 405].includes(Number(err.statusCode ?? err.code));
+      if (directoryMissing || supplementMissing || (code >= 1000000000 && code < 2000000000) || code === 400 || code === 422 || payroll(entry) && code === 409) {
+        entry.rejection = directoryMissing ? '当前服务不支持目录账户登记，未改用手填账户。请刷新核对。' : supplementMissing ? '后端暂不支持取消材料后的补记，请更新后从原单重试。没有改用普通付款登记。' : PF.errorMessage(err);
         if (workbench(entry) && code === 1102000051 && require('./expense-review').duplicate(err)) {
           entry.reviewCandidates = err.data.candidates;
         }

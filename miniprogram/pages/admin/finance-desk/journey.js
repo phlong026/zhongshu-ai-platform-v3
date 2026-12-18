@@ -14,6 +14,8 @@ const stageId=value=>(typeof value==='string'||Number.isSafeInteger(value))&&/^[
 const receivablePrefix='fr-fin-workbench:receivable:';
 const contractStageName=(row,stages=[])=>row.stageLabel||row.stage_label||stages.find(s=>String(s.id)===String(row.stage_id||row.stageId))?.stageLabel||J.stageName(row.stage);
 module.exports=function(page,api){
+ require('./receipt-options').attach(page);
+ require('./receipt-directory').attach(page);
  page.openPayrollExpense=async function(){
   const route=this.options||{},post=auth.currentApiPost();
   if(!route.payrollRecord||this.__payrollOpened||!this.data.journeyEnabled||this.data.wbForm||this.data.registerBusy||this.data.paymentPending)return;
@@ -308,6 +310,7 @@ module.exports=function(page,api){
  };
  page.syncJourneyForm=function(){
   if(!this.data.journeyEnabled)return;
+  this.syncReceiptOptions();this.syncReceiptDirectory();
   const f=this.data.wbForm,books=this.data.workbenchBooks||[],stages=this.data.financialStages||[];
   if(f&&['receipt','expense','payable'].includes(f.type)){
    const contract=f.type==='receipt'&&f.receiptMode!=='other';
@@ -364,15 +367,16 @@ module.exports=function(page,api){
   if(this.options?.fromExpenseReview==='1'||this.options?.fromCashLedger==='1')return require('../../../utils/page-navigation').back({skipLocal:true});
   this.refresh();if(this.data.view==='desk'){this.refreshFinanceTasks?.();this.syncPlatformTasks();}wx.pageScrollTo({scrollTop:scroll,duration:0});
  };
- page.changeReceiptMode=function(e){const mode=e.currentTarget.dataset.mode;if(this.data.wbBusy||this.data.paymentPending)return;const f=this.data.wbForm||{},keep=mode==='other'?!String(f.scope||'').startsWith('contract:'):String(f.scope||'').startsWith('project:')||String(f.scope||'').startsWith('contract:');this.setData({'wbForm.receiptMode':mode,'wbForm.stageId':'','wbForm.stageLabel':'','wbForm.name':'','wbForm.scope':keep?f.scope:'','wbForm.scopeLabel':keep?f.scopeLabel:'',wbError:'',journeyErrorField:''});this.syncJourneyForm();};
+ page.changeReceiptMode=function(e){const mode=e.currentTarget.dataset.mode;if(this.data.wbBusy||this.data.paymentPending)return;const f=this.data.wbForm||{};if(f.receiptMode===mode)return;this.resetReceiptDirectory();const keep=mode==='other'?!String(f.scope||'').startsWith('contract:'):String(f.scope||'').startsWith('project:')||String(f.scope||'').startsWith('contract:');this.setData({'wbForm.receiptMode':mode,'wbForm.category':mode==='other'?'其他收款':'合同回款','wbForm.counterparty':'',...(f.receiptAccountId?{'wbForm.accountName':'','wbForm.receiptAccountId':null}:{}),'wbForm.stageId':'','wbForm.stageLabel':'','wbForm.name':'','wbForm.scope':keep?f.scope:'','wbForm.scopeLabel':keep?f.scopeLabel:'',wbError:'',journeyErrorField:''});this.syncJourneyForm();};
  page.journeyPick=function(e){
   if(this.data.paymentPending||this.data.wbBusy||this.data.declarationPending||this.data.journeyDeclaration&&!this.__declarationFormAlive?.())return;
   this.clearExpenseReview?.();
   const field=e.currentTarget.dataset.field,i=Number(e.detail.value),f=this.data.wbForm||{};
-  if(field==='scope'){const r=this.data.journeyScopes[i];if(r)this.setData({'wbForm.scope':r.scope,'wbForm.scopeLabel':r.name,'wbForm.stageId':'','wbForm.stageLabel':''});}
+  if(field==='scope'){const r=this.data.journeyScopes[i];if(r)this.setData({...(f.receiptMode==='other'&&f.scope!==r.scope?{'wbForm.counterparty':''}:{}),'wbForm.scope':r.scope,'wbForm.scopeLabel':r.name,'wbForm.stageId':'','wbForm.stageLabel':''});}
   if(field==='stageId'){const r=this.data.journeyStages[i];if(r)this.setData({'wbForm.stageId':String(r.id),'wbForm.stageLabel':(r.stageLabel||J.stageName(r.stage)),'wbForm.name':(r.stageLabel||J.stageName(r.stage)),'wbForm.counterparty':r.customer_name,'wbForm.category':'合同回款'});}
   if(field==='category')this.setData({'wbForm.category':this.data.journeyCategories[i],...(i===0?{'wbForm.fundingType':'COMPANY'}:{})});
-  if(field==='account')this.setData({[this.data.journeyDeclaration?'declarationForm.accountName':f.type?'wbForm.accountName':'registerForm.accountName']:this.data.journeyAccounts[i]});
+  if(field==='account'&&f.type==='receipt'&&f.receiptMode==='other'&&this.data.receiptDirectory)this.pickReceiptAccount(i);
+  else if(field==='account')this.setData({[this.data.journeyDeclaration?'declarationForm.accountName':f.type?'wbForm.accountName':'registerForm.accountName']:this.data.journeyAccounts[i]});
   this.setData({journeyErrorField:'',wbError:'',registerError:''});this.syncJourneyForm();
  };
  page.openMaterialProject=function(e){
@@ -526,6 +530,7 @@ module.exports=function(page,api){
   if(f.type!=='receipt'&&!String(f.counterparty||'').trim())return this.journeyInvalid('counterparty','请填写收款方',true);
   if(f.type!=='payable'&&!String(f.accountName||'').trim())return this.journeyInvalid('account','请选择或填写实际收付账户',true);
   if(!f.date||f.date>today())return this.journeyInvalid('date','请选择实际发生日期，不能晚于今天',true);
+  if(!this.validReceiptAccount())return this.journeyInvalid('account','当前收款账户尚未核实，请重选后再登记',true);
   this.setData({journeyErrorField:'',wbError:''});return submitEntry.call(this);
  };
  // Every secondary form keeps the same return target as the primary entry points.
