@@ -1,0 +1,7 @@
+:host{display:block;flex:none}
+.range-switch{display:flex;align-items:center;position:relative}
+.range-switch::before{content:"";position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);height:50rpx;background:#f6f0e8;border-radius:14rpx}
+.range-choice{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:44px;height:44px;padding:0;margin:0;background:transparent;border:0;color:#634c3c;font-size:26rpx;line-height:1}
+.range-choice::after{border:0}
+.range-choice text{display:grid;place-items:center;width:calc(100% - 6rpx);height:44rpx;border-radius:12rpx}
+.range-choice.chosen text{background:#8b522b;color:#fff;font-weight:600}

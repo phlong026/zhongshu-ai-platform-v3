@@ -2,6 +2,7 @@
 @import "../department/panel.wxss";
 @import "../../../styles/profile.wxss";
 .tabs{gap:32rpx}
+@media(max-width:350px){.dashboard .heading .tabs{gap:14rpx}.dashboard .heading .tab{font-size:25rpx}}
 .dashboard .tab{color:#706760;font-size:29rpx;font-weight:480;padding:0 0 10rpx;position:relative;white-space:nowrap}
 .dashboard .tab.chosen{color:var(--brown);font-weight:660}
 .tab.chosen::before{content:'';position:absolute;left:0;right:0;bottom:0;height:6rpx;background:var(--brown);border-radius:5rpx}

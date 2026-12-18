@@ -13,7 +13,7 @@ const facts=(signed=65000000)=>({signed:number(1,signed),customerNet:number(2,19
  publications:number(0),followups:{...number(1),overdue_count:1},handover:number(0)});
 
 function runtime(file,component=false){
- const state={post:{postId:'p1',userId:'u1',orgId:'one',tenantId:'tenant',roleCode:'sales',orgType:'store'},session:1};
+ const state={now:Date.parse('2026-03-01T01:00:00Z'),post:{postId:'p1',userId:'u1',orgId:'one',tenantId:'tenant',roleCode:'sales',orgType:'store'},session:1};
  const calls=[], opened=[];
  const http={token:()=>state.post?'session':'',currentPostId:()=>state.post?.postId,sessionGeneration:()=>state.session,currentUserId:()=>state.post?.userId,
   tenantId:()=>state.post?.tenantId, requestGuard:()=>()=>true,
@@ -37,13 +37,14 @@ function runtime(file,component=false){
   throw Error(name);
  };
  const define=d=>definition=d;
- vm.runInNewContext(fs.readFileSync(file,'utf8'),{Component:define,Page:define,require:baseRequire});
+ class FixtureDate extends Date{constructor(...args){super(...(args.length?args:[state.now]));}static now(){return state.now;}}
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{Component:define,Page:define,require:baseRequire,Date:FixtureDate});
  const page={...(component?definition.methods:definition),data:JSON.parse(JSON.stringify(definition.data)),
   properties:component?{role:'business',businessPeriod:true}:{},setData(p){Object.assign(this.data,p);}};
  return{state,calls,opened,page,definition};
 }
 const open=(p,key)=>p.metric({currentTarget:{dataset:{key}}});
-const select=(p,range)=>p.changeBusinessRange({currentTarget:{dataset:{range}}});
+const select=(p,range)=>p.changeBusinessRange({detail:{value:range}});
 const graph=nodes=>nodes.flatMap(n=>[n,...graph(n.children)]);
 const txt=nodes=>graph(nodes).map(n=>n.text||'').join('');
 const fixture=()=>runtime('miniprogram/components/home-overview/index.js',true);
@@ -63,7 +64,7 @@ test('业务新入口默认月，实际期间下两大三小与经营快照分�
  assert.equal(f.calls[0].url,api);assert.equal(f.calls[0].params.range,'month');
  assert.equal(f.calls[0].params.includeCurrent,true);
  const view=render(path.resolve('miniprogram/components/home-overview/index.wxml'),{...f.page.data,...f.page.properties});
- assert.deepEqual(graph(view).filter(n=>n.attrs?.bindtap==='changeBusinessRange').map(n=>n.attrs['data-range']),['day','week','month','year']);
+ assert.deepEqual(graph(view).filter(n=>n.attrs?.class?.split(' ').includes('range-choice')).map(n=>n.attrs['data-range']),['day','week','month','year']);
  assert.deepEqual(graph(view).filter(n=>n.attrs?.bindtap==='metric').map(n=>n.attrs['data-key']),
   ['signed','customerNet','newCustomers','visits','publications','followups','handover']);
  for(const part of ['业务概览','合同签约额','净回款','新增客户','实际接待','发布内容','1 单合同','财务已核实','逾期 1'])assert.ok(txt(view).includes(part),part);
@@ -207,4 +208,35 @@ test('换期间只更新业务卡，不插入推开概览与下方内容的状�
  assert.match(txt([status()]),/概览暂时无法加载/);
  const css=fs.readFileSync('miniprogram/components/home-overview/index.wxss','utf8');
  assert.match(css,/\.business-period-card \.overview-status,\.business-period-card \.overview-status\.active\{[^}]*min-height:/);
+});
+
+test('业务金额冷切换显示等高加载块，热切换只复用同岗同日近20秒的精确期间',async()=>{
+ const f=fixture();await homeValue(f,6100000);
+ const source=path.resolve('miniprogram/components/home-overview/index.wxml');
+ const draw=()=>graph(render(source,{...f.page.data,...f.page.properties}));
+ let p=select(f.page,'week');
+ const cold=draw();
+ assert.equal(cold.filter(n=>n.attrs?.class==='metric-pending').length,5);
+ assert.equal(cold.filter(n=>n.attrs?.class==='metric-unit').length,0);
+ open(f.page,'signed');assert.equal(f.opened.length,0);
+ f.calls.at(-1).resolve({...week,metrics:facts(-1200)});await p;
+ assert.equal(f.page.data.board.metrics.signed.value,'-12');
+ await select(f.page,'month');
+ assert.equal(f.calls.length,2);
+ assert.equal(f.page.data.board.metrics.signed.value,'6.1');
+ open(f.page,'signed');assert.match(f.opened.at(-1),/range=month&asOf=2026-03-01$/);
+ await select(f.page,'week');assert.equal(f.page.data.board.metrics.signed.value,'-12');
+ f.state.now+=20001;
+ p=select(f.page,'month');assert.equal(f.calls.length,3);
+ f.calls.at(-1).resolve({...month,metrics:facts(6230000)});await p;
+ f.state.post={...f.state.post,permissions:['changed']};
+ p=select(f.page,'week');assert.equal(f.calls.at(-1).params.includeCurrent,true);
+ assert.equal(f.page.data.businessWindow,null);
+ f.calls.at(-1).reject({statusCode:403});await p;
+ assert.equal(f.page.data.board.metrics.signed.known,false);
+ f.state.now+=86400000;
+ p=select(f.page,'month');assert.equal(f.calls.length,5);
+ assert.equal(f.page.data.businessWindow,null);
+ f.calls.at(-1).resolve({...month,asOf:'2026-03-02',endDateExclusive:'2026-03-03',metrics:facts(0)});await p;
+ assert.equal(f.page.data.board.metrics.signed.value,'0');
 });

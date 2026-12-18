@@ -1,1 +1,7 @@
-{"component":true,"usingComponents":{"brand-header":"/components/brand-header/index"}}
+{
+  "component": true,
+  "usingComponents": {
+    "brand-header": "/components/brand-header/index",
+    "period-switch": "/components/period-switch/index"
+  }
+}

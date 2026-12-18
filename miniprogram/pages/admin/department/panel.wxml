@@ -4,34 +4,29 @@
  <view class="panel cover">
   <image class="sketch" src="/pages/admin/assets/owner-hero.png" mode="aspectFit"/>
   <view class="heading">
-   <text>{{area==='business'?'业务概况':'工程概况'}}</text>
-   <view class="owner-ranges" aria-label="选择概览统计期间">
-    <block wx:for="{{ownerRanges}}" wx:key="key">
-     <view wx:if="{{item.key==='month'}}" class="owner-month-slot">
-      <picker wx:if="{{ownerRange==='month'}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择月份，当前为{{periodText}}">
-       <view class="owner-range is-selected month-choice zs-select-trigger zs-select-compact" data-range="month" aria-selected="{{true}}">{{period===latestPeriod?'月':periodText}}</view>
-      </picker>
-      <button wx:else class="owner-range" data-range="month" bindtap="changeOwnerRange" aria-selected="{{false}}">{{item.label}}</button>
-     </view>
-     <button wx:else class="owner-range {{ownerRange===item.key?'is-selected':''}}" data-range="{{item.key}}" bindtap="changeOwnerRange" aria-selected="{{ownerRange===item.key}}">{{item.label}}</button>
-    </block>
-   </view>
+   <text class="department-title">{{area==='business'?'业务概况':'工程概况'}}</text>
+   <period-switch value="{{ownerRange}}" label="选择部门统计期间" bind:change="changeOwnerRange"/>
+  </view>
+  <view class="department-date">
+   <picker wx:if="{{ownerRange==='month'}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择月份，当前为{{periodText}}">
+    <view class="month-choice zs-select-trigger zs-select-compact"><text>{{periodText}}</text></view>
+   </picker>
   </view>
   <view class="columns hero-row">
    <button wx:for="{{large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
     <view class="hero-label">{{item.label}}</view>
-    <view class="big-value {{item.value.length>8?'small-value':item.value.length>6?'long-value':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+    <view class="big-value {{item.value.length>8?'small-value':item.value.length>6?'long-value':''}}"><view wx:if="{{busy&&!item.known}}" class="period-placeholder" aria-label="正在读取"/><block wx:else>{{item.value}}<text wx:if="{{item.known}}" class="unit">{{item.unit}}</text></block></view>
    </button>
   </view>
   <view class="columns tiles">
    <button wx:for="{{small}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
     <view class="tile-label">{{item.label}}</view>
-    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}"><view wx:if="{{busy&&!item.known}}" class="period-placeholder" aria-label="正在读取"/><block wx:else>{{item.value}}<text wx:if="{{item.known}}" class="unit">{{item.unit}}</text></block></view>
    </button>
   </view>
   <button wx:if="{{area==='business'}}" class="line channel" bindtap="openChannels"><view class="channel-icon"><view/><view/><view/></view>{{ownerRange==='month'?'':'本月'}}渠道线索与原单<view class="chev end"/></button>
  </view>
- <button class="message department-status" bindtap="reload" disabled="{{!error}}" aria-live="polite">{{error?error+' · 重试':busy||refreshing?'更新中…':''}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>
+ <button class="message department-status" bindtap="reload" disabled="{{!error&&!rowsError}}" aria-live="polite">{{error||rowsError?(error||rowsError)+' · 重试':busy||refreshing?'更新中…':''}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>
  <block wx:if="{{viewReady||periodFrame}}">
   <view class="panel team">
    <view class="heading">{{area==='business'?'团队业务':'工程分工'}}<button class="more" bindtap="toggleTeam" disabled="{{!viewReady}}">{{viewReady||members.length?'全部 '+members.length+' 人':'待核'}}<view class="chev"/></button></view>

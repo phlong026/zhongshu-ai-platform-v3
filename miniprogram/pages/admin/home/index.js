@@ -54,7 +54,7 @@ function reviewRow(item) {
 Page({
   ...base,
   data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false,
-    ownerRange:'month', ownerRanges:OwnerPeriod.ranges, ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
+    ownerRange:'month', ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
     ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
   onLoad(options={}) {
     base.onLoad.call(this, options);
@@ -255,7 +255,7 @@ Page({
     }).catch(error => { if (current() && denied(error)) this.invalidateOwnerAccess(error); });
   },
   changeOwnerRange(e) {
-    const range=e.currentTarget.dataset.range,key=Workspace.scope();
+    const range=e.detail?.value??e.currentTarget.dataset.range,key=Workspace.scope();
     if (!OwnerPeriod.validRange(range)||range===this.data.ownerRange||this.data.ownerArea!=='home'||
         this.__ownerHidden||!key||this.ownerHomeScope!==key) return;
     const today=this.ownerHomePeriodPatch();

@@ -8,7 +8,7 @@ const apiScope=require('../../../utils/api-scope');
 const kinds={business:[['customers','名下客户'],['followups','待跟进'],['visitCustomers','接待客户']],engineering:[['projects','主责在建'],['pending','待处理']]};
 const pendingLabels={overdue:'节点逾期',issue:'整改复验',quality:'材料质检'};
 const stateNames={PENDING_START:'待开工',IN_PROGRESS:'在建',READY_DELIVER:'待交付'};
-const emptyView=()=>({ownerWindow:null,viewReady:false,periodFrame:null,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
+const emptyView=()=>({ownerWindow:null,summaryReady:false,viewReady:false,periodFrame:null,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
 const scopeOf=page=>JSON.stringify([apiScope(),page.data.period,page.data.ownerRange,page.data.asOf]);
 const canUseView=page=>page.data.viewReady&&!!http.token()&&page.__scope===scopeOf(page)&&page.__readyArea===page.data.area;
 const sameId=(a,b)=>String(a??'')===String(b??'');
@@ -21,7 +21,7 @@ const blankMetrics=(area,period,range)=>{
 const viewRows=({members,focus,focusTotal,focusMore})=>({members,focus,focusTotal,focusMore});
 const frameRows=(members,focus,engineering)=>({team:Math.min(4,members.length)*69,focus:Math.min(3,focus.length)*(engineering?138:97)});
 module.exports={
-  data:{area:'business',ownerRanges:OwnerPeriod.ranges,ownerRange:'month',ownerWindow:null,period:'',members:[],focus:[],large:[],small:[],more:false,expanded:false,selected:null,records:[],error:'',busy:false,refreshing:false},
+  data:{area:'business',ownerRange:'month',ownerWindow:null,period:'',members:[],focus:[],large:[],small:[],more:false,expanded:false,selected:null,records:[],error:'',busy:false,refreshing:false},
   onLoad(o){this.setData({area:o.area==='engineering'?'engineering':'business',period:Dashboard.period(apiScope()),latestPeriod:Home.currentPeriod()});},
   onShow(){
     const asOf=OwnerPeriod.request(this.data.ownerRange).asOf;
@@ -30,9 +30,9 @@ module.exports={
     this.reload();
   },
   onHide(){this.__resumeMember=!!this.data.selected;this.version=(this.version||0)+1;this.__flight=null;this.setData({focusBusy:false,memberBusy:false});},onUnload(){this.onHide();},
-  clearView(error){this.__panelFrame=null;this.__views={};this.__readyArea='';this.__memberReady='';this.__resumeMember=false;this.__flight=null;this.version=(this.version||0)+1;this.memberRequest=(this.memberRequest||0)+1;this.setData({...emptyView(),busy:false,refreshing:false,error});},
+  clearView(error){this.__panelFrame=null;this.__views={};this.__readyArea='';this.__memberReady='';this.__resumeMember=false;this.__flight=null;this.version=(this.version||0)+1;this.memberRequest=(this.memberRequest||0)+1;this.setData({...emptyView(),busy:false,refreshing:false,error,rowsError:''});},
   currentView(version,scope){if(version!==this.version)return false;if(scope===scopeOf(this)&&http.token())return true;this.clearView('身份已变化，请重新加载');return false;},
-  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','ownerWindow','lastSuccess','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];if(this.data.area==='business')saved.large=Dashboard.metrics(null,this.data.period).large;this.__views[this.data.area]=saved;},
+  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','summaryReady','ownerWindow','lastSuccess','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];if(this.data.area==='business')saved.large=Dashboard.metrics(null,this.data.period).large;this.__views[this.data.area]=saved;},
   switchWorkspaceTab(tab){
     const area=tab.key==='owner-business'?'business':tab.key==='owner-engineering'?'engineering':'';
     const post=auth.currentApiPost();
@@ -44,41 +44,36 @@ module.exports={
   reload(nextArea){
     const post=auth.currentApiPost(),area=['business','engineering'].includes(nextArea)?nextArea:this.data.area,period=this.data.period,scope=scopeOf(this);
     if(!http.token()||!post||!['boss','owner'].includes(post.roleCode)||post.orgType!=='store'){this.clearView('请使用本公司老板岗位查看');return;}
-    const identity=apiScope();
+    const identity=apiScope(),asOf=this.data.asOf;
+    let keepRows=false;
     if(this.__scope!==scope){
       const prior=this.__panelFrame,same=prior?.identity===identity&&prior.area===area;
       const frame=same?prior.frame:null;
       // 团队和重点原单按月，只有同身份/部门/月的确认值才继续显示。
-      const keep=same&&prior.rowsReady&&prior.period===period;
-      this.__panelFrame={identity,area,period,frame,rowsReady:keep};
-      this.__scope=scope;this.__views={};this.__readyArea='';this.__viewArea=area;this.focusPage=keep?this.focusPage:1;
+      const keep=keepRows=!!(same&&prior.rowsReady&&prior.period===period&&prior.asOf===asOf);
+      this.__panelFrame={identity,area,period,asOf,frame,rowsReady:keep};
+      this.__scope=scope;this.__views={};this.__readyArea=keep?area:'';this.__viewArea=area;this.focusPage=keep?this.focusPage:1;
       this.__memberReady='';this.__resumeMember=false;this.__flight=null;
       this.setData({area,...emptyView(),...blankMetrics(area,period,this.data.ownerRange),
-        ...(keep?viewRows(this.data):{}),periodFrame:frame});
+        ...(keep?{...viewRows(this.data),viewReady:true}:{}),periodFrame:frame});
     }
     if(this.__flight?.scope===scope&&this.__flight.area===area)return this.__flight.promise;
     if(this.__viewArea!==area){
       const saved=this.__views[area];this.__viewArea=area;this.__readyArea=saved?area:'';this.__memberReady='';this.__resumeMember=false;this.focusPage=saved?.focusPage||1;
-      this.__panelFrame={identity,area,period,rowsReady:!!saved,frame:saved?frameRows(saved.members,saved.focus,area==='engineering'):null};
+      this.__panelFrame={identity,area,period,asOf,rowsReady:!!saved,frame:saved?frameRows(saved.members,saved.focus,area==='engineering'):null};
       this.setData({area,...emptyView(),...blankMetrics(area,period,this.data.ownerRange),...saved});
     }
     const ready=this.__readyArea===area,lastFocusPage=ready?this.focusPage||1:1,version=this.version=(this.version||0)+1;
     const current=()=>this.currentView(version,scope);
     this.__resumeMember=!!this.data.selected;
     this.memberRequest=(this.memberRequest||0)+1;
-    this.setData({busy:!ready,refreshing:ready,error:'',focusBusy:false,memberBusy:false});
+    this.setData({busy:!this.data.summaryReady,refreshing:this.data.summaryReady,error:'',rowsError:'',focusBusy:false,memberBusy:false});
     // 月视图与渠道明细保留历史月份，其余期间截至今天。
     const rangeRequest=this.data.ownerRange==='month'?null:OwnerPeriod.request(this.data.ownerRange,this.data.asOf);
     const flight={scope,area,promise:null};this.__flight=flight;
-    flight.promise=(async()=>{try{
-      const [home,members,first]=await Promise.all([
-        rangeRequest?OwnerPeriod.home(http,{...rangeRequest,department:area},false):Home.load('owner',period,area),
-        http.get('/franchise/home/team',{area,period}),Home.teamFocus(area,period)
-      ]);
-      if(!current())return;
-      let focus=first,rows=first.rows,page=1;
-      while(focus.more&&page<lastFocusPage){focus=await Home.teamFocus(area,period,++page);if(!current())return;rows=rows.concat(focus.rows);}
-      rows=await Dashboard.focusStatus(area,rows,period,Home.details);
+    const readSummary=async()=>{
+     try {
+      const home=await (rangeRequest?OwnerPeriod.home(http,{...rangeRequest,department:area},false):Home.load('owner',period,area));
       if(!current())return;
       if(!home?.metrics || home.department!=null&&home.department!==area || home.period!=null&&home.period!==period)throw Error('部门或月份与所选范围不匹配');
       const ownerWindow=rangeRequest?OwnerPeriod.windowOf(home,rangeRequest):null;
@@ -90,17 +85,43 @@ module.exports={
           throw Error('统计数据与所选部门或期间不匹配');
         if(engineering)large[1].label={day:'今日交付',week:'本周交付',year:'本年交付'}[rangeRequest.range];
       }
-      this.focusPage=page;this.__readyArea=area;
       const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
-      this.setData({viewReady:true,periodFrame:null,lastSuccess,large,small,ownerWindow,members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more,busy:false,refreshing:false});
-      this.__panelFrame={identity,area,period,rowsReady:true,frame:frameRows(members,rows,engineering)};
-      this.rememberView();
+      this.setData({summaryReady:true,lastSuccess,large,small,ownerWindow,busy:false,refreshing:false});
+     }catch(e){if(current()){
+      const error=e.msg||e.message||'期间指标暂时无法读取';
+      if(OwnerPeriod.denied(e))this.clearView(error);
+      else this.setData({busy:false,refreshing:false,error,...(area==='business'?{large:Dashboard.metrics(null,period).large}:{})});
+     }}
+    };
+    const readRows=async()=>{
+     try {
+      const [members,first]=await Promise.all([http.get('/franchise/home/team',{area,period}),Home.teamFocus(area,period)]);
+      if(!current())return;
+      let focus=first,rows=first.rows,page=1;
+      while(focus.more&&page<lastFocusPage){focus=await Home.teamFocus(area,period,++page);if(!current())return;rows=rows.concat(focus.rows);}
+      rows=await Dashboard.focusStatus(area,rows,period,Home.details);
+      if(!current())return;
+      this.focusPage=page;this.__readyArea=area;
+      this.setData({viewReady:true,periodFrame:null,members,focus:this.decorate(rows),focusTotal:first.total,focusMore:focus.more});
+      this.__panelFrame={identity,area,period,asOf,rowsReady:true,frame:frameRows(members,rows,area==='engineering')};
       const selected=this.data.selected&&members.find(row=>String(row.id)===String(this.data.selected.id));
       if(this.data.selected&&!selected)this.closeMember();
       else if(selected){this.setData({selected});if(this.__resumeMember&&!this.data.memberBusy)this.memberRows(false);}
       this.__resumeMember=false;
-    }catch(e){if(current()){const error=e.msg||e.message||'业务数据暂时无法读取';if(OwnerPeriod.denied(e))this.clearView(error);else{this.setData({busy:false,refreshing:false,error,...(area==='business'?{large:Dashboard.metrics(null,period).large}:{})});if(this.__resumeMember&&this.data.selected&&!this.data.memberBusy)this.memberRows(false);this.__resumeMember=false;}}}
-    finally{if(this.__flight===flight)this.__flight=null;}})();
+     }catch(e){if(current()){
+      const error=e.msg||e.message||'团队或重点记录暂时无法读取';
+      if(OwnerPeriod.denied(e))this.clearView(error);
+      else {
+       this.setData({rowsError:error});
+       if(this.__resumeMember&&this.data.selected&&!this.data.memberBusy)this.memberRows(false);
+       this.__resumeMember=false;
+      }
+     }}
+    };
+    // Monthly lists don't change on same-month date-range clicks. A slow list no longer gates the period cards.
+    flight.promise=Promise.all([readSummary(),...(keepRows?[]:[readRows()])]).then(()=>{
+      if(current())this.rememberView();
+    }).finally(()=>{if(this.__flight===flight)this.__flight=null;});
     return flight.promise;
   },
   decorate(rows){
@@ -120,7 +141,7 @@ module.exports={
     });
   },
   changeOwnerRange(e){
-    const range=e.currentTarget.dataset.range;
+    const range=e.detail?.value??e.currentTarget.dataset.range;
     if(!OwnerPeriod.validRange(range)||range===this.data.ownerRange||!OwnerPeriod.canRead(auth.currentApiPost()))return;
     const {asOf}=OwnerPeriod.request(range);
     const period=range==='month'?Dashboard.period(apiScope()):asOf.slice(0,7);
@@ -129,7 +150,7 @@ module.exports={
   },
   month(e){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(e.detail.value)||e.detail.value===this.data.period)return;const period=Dashboard.period(apiScope(),e.detail.value);this.setData({period,periodText:Dashboard.monthLabel(period)});return this.reload();},
   metric(e){
-    if(!canUseView(this))return;
+    if(!this.data.summaryReady||!http.token()||this.__scope!==scopeOf(this)||this.__viewArea!==this.data.area)return;
     const {key}=e.currentTarget.dataset,{ownerWindow,period,ownerRange,large,small}=this.data;
     if(![...large,...small].some(item=>item.key===key&&item.known))return;
     if(ownerRange!=='month'&&OwnerPeriod.periodicKey(key)){

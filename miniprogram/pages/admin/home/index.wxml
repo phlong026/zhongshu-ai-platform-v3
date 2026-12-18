@@ -11,9 +11,7 @@
     <button class="tab {{homeFinanceTab==='operating'?'chosen':''}}" data-tab="operating" bindtap="switchHomeFinanceTab">经营概况</button>
     <button class="tab {{homeFinanceTab==='ledger'?'chosen':''}}" data-tab="ledger" bindtap="switchHomeFinanceTab">财务概况</button>
    </view>
-   <view class="owner-ranges" aria-label="选择概览统计期间">
-    <button wx:for="{{ownerRanges}}" wx:key="key" class="owner-range {{ownerRange===item.key?'is-selected':''}}" data-range="{{item.key}}" bindtap="changeOwnerRange" aria-selected="{{ownerRange===item.key}}">{{item.label}}</button>
-   </view>
+   <period-switch value="{{ownerRange}}" label="选择老板统计期间" bind:change="changeOwnerRange"/>
   </view>
   <view class="columns hero-row">
    <button wx:for="{{homeFinanceTab==='operating'?board.large:finance.large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known&&item.key!=='profit'}}">

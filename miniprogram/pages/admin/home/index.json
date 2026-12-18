@@ -5,6 +5,7 @@
     "todo-preview": "/components/todo-preview/index",
     "home-overview": "/components/home-overview/index",
     "owner-department-pane": "../department/workspace",
-    "owner-profile-pane": "./workspace-profile"
+    "owner-profile-pane": "./workspace-profile",
+    "period-switch": "/components/period-switch/index"
   }
 }

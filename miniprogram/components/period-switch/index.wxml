@@ -1,0 +1,3 @@
+<view class="range-switch" aria-role="group" aria-label="{{label}}">
+ <button wx:for="{{choices}}" wx:key="key" class="range-choice {{value===item.key?'chosen':''}}" data-range="{{item.key}}" bindtap="select" aria-pressed="{{value===item.key}}" aria-label="按{{item.label}}"><text>{{item.label}}</text></button>
+</view>
