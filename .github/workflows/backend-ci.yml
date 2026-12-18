@@ -159,6 +159,32 @@ jobs:
           -Dplatform.test.jdbc.password=postgres
           -Dplatform.test.redis.address=redis://127.0.0.1:6379
           package
+      - name: Verify performance archive visibility against real cross-domain migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The isolated performance Maven module does not depend on the CRM/finance/engineering domains.
+          # Supply their real Flyway resources only to this separate test JVM. Never add app dependencies or shared tables.
+          resources=()
+          for domain in crm sales finance engineering content commission; do
+            resources+=("$PWD/平台程序/domains/franchise/franchise-$domain/src/main/resources")
+          done
+          resources+=("$PWD/平台程序/platform/platform-identity/src/main/resources")
+          extra=$(IFS=,; echo "${resources[*]}")
+          mvn -B -ntp -f 平台程序/pom.xml -pl domains/franchise/franchise-performance -am \
+            -Dtest=PerfBoundArchiveScopeIT -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dmaven.test.additionalClasspath=$extra" \
+            -Dplatform.test.jdbc.url=jdbc:postgresql://127.0.0.1:5432/postgres \
+            -Dplatform.test.jdbc.username=postgres -Dplatform.test.jdbc.password=postgres test
+          python3 - <<'PYTEST'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          reports = Path("平台程序/domains/franchise/franchise-performance/target/surefire-reports")
+          suite = ElementTree.parse(reports / "TEST-cn.iocoder.yudao.module.franchise.performance.content.PerfBoundArchiveScopeIT.xml").getroot()
+          assert suite.get("failures") == suite.get("errors") == suite.get("skipped") == "0", suite.attrib
+          assert suite.find("testcase[@name='archivedBoundTasksFollowLiveViewerScopeWithoutChangingFrozenLegacyRows']") is not None
+          print("PerfBoundArchiveScopeIT: archive visibility verified with real domain migrations")
+          PYTEST
       - name: Verify R01 PostgreSQL suite and testcase selection
         run: |
           python3 -I 平台程序/script/release-rehearsal/test_verify_r01.py
