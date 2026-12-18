@@ -7,6 +7,12 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.groups.Tuple.tuple;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import org.springframework.context.annotation.Import;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -42,6 +48,90 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var all=home.home(post,"owner","2026-11",true);
   assertThat(all).doesNotContainKey("department");
   assertThat(calls).hasSizeGreaterThan(6);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ @SuppressWarnings("unchecked")
+ void financePeriodCardsAndOriginalsCrossYearWithoutChangingCurrentUnsettled() throws Exception {
+  createHomeCommissionTables();
+  createHomeMaterialQueueTables();
+  jdbc.execute("CREATE TEMP TABLE fr_sale_collection_declaration(id bigint,company_id bigint,stage_id bigint,received_date date,amount_cents bigint,status text)");
+  var store=fixture.store();
+  var finance=fixture.post(store.orgId(),"finance",null);
+  long org=store.orgId(),other=fixture.store().orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,name) VALUES
+       (11,?,1000,'已登记','2025-12-29','前月原单'),(12,?,2000,'已登记','2026-01-01','当日原单'),
+       (13,?,8000,'已登记','2026-01-02','未来日期'),(14,?,9000,'已登记','2025-12-28','周一以前'),
+       (15,?,7000,'已登记','2026-01-01','账户转入'),(16,?,7000,'已登记','2026-01-01','外店同额')
+      """,org,org,org,org,org,other);
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,amount_cents,status,pay_date,funding_type) VALUES
+       (21,?,500,'已核实','2025-12-31','COMPANY'),(22,?,600,'已核实','2026-01-01','EMPLOYEE'),
+       (23,?,7000,'已核实','2026-01-01','COMPANY')
+      """,org,org,org);
+  jdbc.update("INSERT INTO fr_fin_fund_movement VALUES (?,'TRANSFER',15,23)",org);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,receipt_id,payment_id,amount_cents,status,date,refund_direction,funding_type)
+      VALUES (31,?,12,NULL,200,'已核实','2026-01-01','client','COMPANY'),
+             (32,?,NULL,21,100,'已核实','2026-01-01','expense','COMPANY'),
+             (33,?,NULL,22,500,'已核实','2026-01-01','expense','EMPLOYEE')
+      """,org,org,org);
+  var home=new HomeMetricsService(jdbc);
+  var today=cn.iocoder.yudao.module.franchise.api.HomeCalendarRange.today();
+  jdbc.update("INSERT INTO fr_customer(id,company_id,name) VALUES (51,?,'当前未结客户')",org);
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES (52,?,51,'SIGNED',?)",org,today);
+  jdbc.update("""
+      INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,stage,amount_cents,due_date)
+      VALUES (53,?,52,51,'SIGN_AFTER',12000,?)
+      """,org,today);
+  var week=cn.iocoder.yudao.module.franchise.api.HomeCalendarRange.at("week","2026-01-01",today);
+  var year=cn.iocoder.yudao.module.franchise.api.HomeCalendarRange.at("year","2026-01-01",today);
+  var w=home.financePeriodHome(finance,week,true,true);
+  var y=home.financePeriodHome(finance,year,true,true);
+  assertThat(w).containsEntry("role","finance").containsEntry("startDate","2025-12-29")
+       .containsEntry("endDateExclusive","2026-01-02").containsEntry("receivableView","verified-v1");
+  var metrics=(Map<String,Map<String,Object>>)w.get("metrics");
+  assertThat(metrics.get("receivable")).containsEntry("centsExact","12000");
+  assertThat(metrics.get("received")).containsEntry("centsExact","3000");
+  assertThat(metrics.get("paid")).containsEntry("centsExact","500");
+  assertThat(metrics.get("clientRefund")).containsEntry("centsExact","200");
+  assertThat(metrics.get("expenseRefund")).containsEntry("centsExact","100");
+  assertThat(metrics.get("net")).containsEntry("centsExact","2400");
+  var yearMetrics=(Map<String,Map<String,Object>>)y.get("metrics");
+  assertThat(yearMetrics.get("net")).containsEntry("centsExact","1900");
+  for(String key:List.of("receivable","payable","verify","reimbursements","incomplete"))
+   assertThat(metrics.get(key)).isEqualTo(yearMetrics.get(key));
+  assertThat(((Map<?,?>)home.financePeriodHome(finance,week,false,true).get("metrics")).size()).isEqualTo(5);
+  var detail=home.financePeriodDetail(finance,week,"net",1);
+  assertThat(detail).containsEntry("startDate","2025-12-29").containsEntry("centsExact","2400");
+  assertThat((List<Map<String,Object>>)detail.get("rows")).extracting(r->r.get("id"))
+       .containsExactlyInAnyOrder("11","12","21","31","32");
+  assertThat(home.financePeriodRecord(finance,week,"clientRefund","refund",31))
+       .containsEntry("amount_cents","200").containsEntry("original_cents","200");
+  assertThat(home.financePeriodRecord(finance,week,"net","refund",31))
+       .containsEntry("amount_cents","-200").containsEntry("original_cents","200");
+  assertThat(home.financePeriodRecord(finance,week,"expenseRefund","refund",32))
+       .containsEntry("amount_cents","100").containsEntry("original_cents","100");
+  assertThat(home.financePeriodRecord(finance,week,"received","receipt",11))
+       .containsEntry("date","2025-12-29").containsEntry("original_cents","1000");
+  assertThatThrownBy(()->home.financePeriodRecord(finance,year,"received","receipt",11)).isInstanceOf(ServiceException.class);
+  assertThatThrownBy(()->home.financePeriodRecord(finance,week,"received","receipt",16)).isInstanceOf(ServiceException.class);
+  assertThatThrownBy(()->home.financePeriodHome(fixture.post(org,"boss",null),week,false,false)).isInstanceOf(ServiceException.class);
+  assertThatThrownBy(()->home.financePeriodDetail(finance,week,"receivable",1)).isInstanceOf(ServiceException.class);
+  var currentPost=mock(cn.iocoder.yudao.module.platform.authz.CurrentPost.class);
+  when(currentPost.require()).thenReturn(finance);
+  var http=MockMvcBuilders.standaloneSetup(new cn.iocoder.yudao.module.franchise.performance.controller.admin.HomeMetricsController(currentPost,home)).build();
+  String base="/franchise/home/finance-period";
+  http.perform(get(base).param("range","week").param("asOf","2026-01-01").param("receivableView","verified-v1")
+       .param("includeCurrent","true")).andExpect(status().isOk()).andExpect(jsonPath("$.code").value(0))
+       .andExpect(jsonPath("$.data.receivableView").value("verified-v1"))
+       .andExpect(jsonPath("$.data.metrics.net.centsExact").value("2400"))
+       .andExpect(jsonPath("$.data.metrics.receivable.centsExact").value("12000"));
+  http.perform(get(base+"/metrics/net").param("range","week").param("asOf","2026-01-01"))
+       .andExpect(status().isOk()).andExpect(jsonPath("$.data.centsExact").value("2400"));
+  http.perform(get(base+"/metrics/net/record").param("range","week").param("asOf","2026-01-01").param("type","receipt").param("id","11"))
+       .andExpect(status().isOk()).andExpect(jsonPath("$.data.original_cents").value("1000"));
  }
 
  @Resource JdbcTemplate jdbc;

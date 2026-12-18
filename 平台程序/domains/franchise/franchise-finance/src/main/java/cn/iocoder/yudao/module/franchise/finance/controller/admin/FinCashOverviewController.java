@@ -28,8 +28,9 @@ public class FinCashOverviewController {
     @GetMapping("/cash-overview")
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
     public CommonResult<Map<String,Object>> overview(@RequestParam String period,
-            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf) {
-        return success(cash.overview(current.require(),period,range,asOf));
+            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf,
+            @RequestParam(required=false) String rangeView) {
+        return success(cash.overview(current.require(),period,range,asOf,rangeView));
     }
 
     @GetMapping("/profit-review")
@@ -45,8 +46,10 @@ public class FinCashOverviewController {
     public CommonResult<?> entries(@RequestParam String period,
             @RequestParam(defaultValue = "ALL") String groupKey,
             @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "30") int pageSize,
-            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf) {
+            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf,
+            @RequestParam(required=false) String rangeView) {
         var post=current.require();
+        if (rangeView!=null) return success(cash.rangedEntries(post,period,groupKey,pageNo,pageSize,range,asOf,rangeView));
         return range==null&&asOf==null?success(cash.entries(post,period,groupKey,pageNo,pageSize)):
                 success(cash.ownerEntries(post,period,groupKey,pageNo,pageSize,range,asOf));
     }
@@ -55,7 +58,8 @@ public class FinCashOverviewController {
     @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
     public CommonResult<Map<String,Object>> record(@RequestParam String period,@RequestParam String type,
             @RequestParam long id,@RequestParam(defaultValue="false") boolean undated,
-            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf) {
-        return success(cash.record(current.require(),period,type,id,undated,range,asOf));
+            @RequestParam(required=false) String range,@RequestParam(required=false) String asOf,
+            @RequestParam(required=false) String rangeView) {
+        return success(cash.record(current.require(),period,type,id,undated,range,asOf,rangeView));
     }
 }
