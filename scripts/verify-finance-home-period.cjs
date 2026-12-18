@@ -27,7 +27,7 @@ function fixture(file,kind='Page'){
   if(name.endsWith('/api-scope'))return ()=>JSON.stringify(actor.post);
   if(name.endsWith('/page-navigation'))return {open:url=>opened.push(url)};
   if(name.endsWith('/finance-home-period'))return scoped;
-  if(name.endsWith('/home-metrics'))return {...Home,currentPeriod:()=>month.period,load:(role,period)=>apiRead('/franchise/home',{role,period})};
+  if(name.endsWith('/home-metrics'))return {...Home,currentPeriod:()=>month.period,details:(role,period,key,page)=>apiRead('/franchise/home/metrics/'+key,{role,period,page}),load:(role,period)=>apiRead('/franchise/home',{role,period})};
   return original(name);
  },console,wx:{pageScrollTo(){}}});
  const page={...(kind==='Component'?def.methods:def),data:structuredClone(def.data),
@@ -59,6 +59,46 @@ test('财务真实 WXML 默认月、日周月年同一行；周跨年点击金�
  f.page.metric(event({key:'received'}));f.page.metric(event({key:'receivable'}));
  assert.match(f.opened[0],/metric=received&period=2026-01&range=week&asOf=2026-01-02$/);
  assert.match(f.opened[1],/metric=receivable&period=2026-01$/);
+});
+test('切换期间不展开状态行、不增加虚构的退款行，失败能沿原选择重试',async()=>{
+ const f=home();
+ const status=()=>deepNodes(f.draw()).find(n=>n.attrs?.['aria-live']==='polite');
+ const refunds=()=>deepNodes(f.draw()).filter(n=>n.attrs?.class==='refunds').length;
+ const css=fs.readFileSync('miniprogram/components/home-overview/index.wxss','utf8');
+ assert.match(css,/\.overview-status\.finance-period-status\{[^}]*height:44rpx/);
+ for(const withRefund of [false,true]){
+  const metrics={...facts,clientRefund:withRefund?item(1,200):item(0,0)};
+  const p=f.def.lifetimes.attached.call(f.page);f.calls.at(-1).resolve(payload(month,metrics));await p;
+  assert.match(status().attrs.class,/finance-period-status/);
+  assert.equal(refunds(),Number(withRefund));
+  const switchTo=range(f,'week');
+  assert.equal(refunds(),Number(withRefund));
+  assert.match(text([status()]),/正在更新数据/);assert.doesNotMatch(status().attrs.class,/active/);
+  assert.equal(f.page.data.financeWindow,null);assert.equal(f.page.data.board.metrics.net.value,'—');
+  f.calls.at(-1).reject({code:503});await switchTo;
+  assert.equal(refunds(),Number(withRefund));
+  const retry=deepNodes([status()]).find(n=>n.attrs?.bindtap==='load');
+  assert.ok(retry);assert.match(text([status()]),/无法加载.*重新加载/);
+  const again=f.page[retry.attrs.bindtap]();assert.equal(f.calls.at(-1).params.range,'week');
+  f.calls.at(-1).resolve(payload(week,metrics));await again;
+  assert.equal(f.page.data.board.metrics.net.value,'23');assert.match(text([status()]),/12月29日–2026年1月2日/);
+  assert.doesNotMatch(text([status()]),/更新|重载|重新加载/);
+  f.page.properties.financeSelection={range:'month',asOf};
+ }
+});
+test('从当前未结待付余额点击到原明细才显示范围说明，邻近材料待核及待收不显示',async()=>{
+ const f=home(),p=f.def.lifetimes.attached.call(f.page);
+ f.calls[0].resolve(payload(month,{...facts,materialPayableReview:item(1,100)}));await p;
+ f.page.toggleDetails();const nodes=deepNodes(f.draw()),note='待付已含报销款和已取消材料的未付款';
+ assert.ok(!text(nodes).includes(note));
+ for(const key of ['payable','materialPayableReview','receivable']){
+  const ctl=nodes.find(n=>n.attrs?.['data-key']===key);assert.ok(ctl&&!ctl.attrs.disabled);
+  f.page[ctl.attrs.bindtap](event({key}));
+  const opened=new URL(f.opened.at(-1),'http://local');assert.equal(opened.searchParams.get('metric'),key);
+  const d=fixture('miniprogram'+opened.pathname+'.js');d.page.onLoad(Object.fromEntries(opened.searchParams));
+  const pending=d.page.load();d.calls[0].resolve({rows:[],total:0,cents:0,monthly:false,page:1,pageSize:20,period:month.period});await pending;
+  assert.equal(d.page.data.ready,true);assert.equal(text(d.draw()).includes(note),key==='payable');
+ }
 });
 test('快速切日/年丢弃迟到结果；换岗后不显示之前数据且未知金额不作零',async()=>{
  const f=home();let p=f.def.lifetimes.attached.call(f.page);

@@ -11,7 +11,7 @@
 </template>
 <block wx:if="{{dashboard}}"><slot/></block>
 <view wx:else class="overview {{role}}">
- <view class="summary-card {{businessPeriod&&role==='business'?'business-period-card':''}}">
+ <view class="summary-card {{businessPeriod&&role==='business'?'business-period-card':role==='finance'&&financeSelection?'finance-period-card':''}}">
   <view class="overview-heading">
    <view wx:if="{{role==='owner'}}" class="tabs"><button class="tab-button {{tab==='operating'?'selected':''}} ov-button" data-tab="operating" bindtap="switchTab">经营</button><button class="tab-button {{tab==='ledger'?'selected':''}} ov-button" data-tab="ledger" bindtap="switchTab">账本</button></view>
    <text wx:else class="heading-title">{{role==='business'?'业务概览':role==='engineering'?'工程概览':financeSelection?'收支概览':'月度收支'}}</text>
@@ -24,8 +24,9 @@
    <picker wx:else class="overview-month" mode="date" fields="month" value="{{month}}" bindchange="changeMonth"><view class="month zs-select-trigger zs-select-compact">{{monthLabel||month}}</view></picker>
    <block wx:if="{{role==='finance'}}"><slot/></block>
   </view>
-  <text wx:if="{{financeWindow}}" class="metric-caption">{{financeWindow.label}}</text>
-  <view class="overview-status {{(error||loading)?'active':''}}" aria-live="polite"><text class="status-text">{{error||(loading?'正在更新数据…':'')}}</text><button class="status-button ov-button" wx:if="{{error}}" bindtap="load">重新加载</button></view>
+  <view class="overview-status {{role==='finance'&&financeSelection?'finance-period-status':(error||loading)?'active':''}}" aria-live="polite">
+   <text wx:if="{{financeWindow}}" class="finance-period-date">{{financeWindow.label}}</text>
+   <text class="status-text">{{error||(loading?'正在更新数据…':'')}}</text><button class="status-button ov-button" wx:if="{{error}}" bindtap="load">重新加载</button></view>
   <text wx:if="{{role==='owner'&&lastSuccess}}" class="metric-caption">指标最后成功 {{lastSuccess}}</text>
   <block wx:if="{{role==='business'||role==='engineering'||(role==='owner'&&tab==='operating')}}">
    <view class="metric-grid {{role==='engineering'?'three':'two'}} primary-grid"><template wx:for="{{board.primary}}" wx:key="key" is="metric" data="{{item:item,size:'large',reserveCaption:businessPeriod&&role==='business'}}"/></view>
@@ -90,9 +91,6 @@
    <text class="finance-detail-value">{{board.materialCount}} 笔 · 未付 {{board.metrics.materialPayableReview.value}}{{board.metrics.materialPayableReview.unit}}</text>
    <image wx:if="{{board.metrics.materialPayableReview.known}}" class="metric-chevron" src="/assets/creation-chevron-muted.png"/>
   </button>
-  <view wx:if="{{detailsExpanded}}" class="finance-hint">
-   <image class="finance-info" src="/assets/finance-info.png" aria-hidden="true"/>待付已含报销款和已取消材料的未付款
-  </view>
  </view>
  <block wx:if="{{role==='owner'}}"><view class="summary-card owner-engineering"><view class="overview-heading"><text class="heading-title">所选月工程交付</text></view><template is="metric" data="{{item:board.metrics.delivered}}"/><view class="overview-heading"><text class="heading-title">当前工程状态</text></view><view class="metric-grid two"><template is="metric" data="{{item:board.metrics.building}}"/><template is="metric" data="{{item:board.metrics.attention}}"/></view></view><view class="summary-card"><view class="overview-heading"><text class="heading-title">资金关注</text></view><view class="funds-grid"><template wx:for="{{board.funds}}" wx:key="key" is="metric" data="{{item:item}}"/></view><button class="caption-footer ov-button" data-key="incomplete" bindtap="metric">账务资料待完善 {{board.metrics.incomplete.value}} 笔 ›</button></view></block>
 </view>

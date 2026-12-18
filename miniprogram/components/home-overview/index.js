@@ -132,7 +132,14 @@ Component({
    const allowed=Finance.canRead(post);
    this.__scope=key;
    const current=()=>this.__financeCurrent?.asOf===finance.asOf?this.__financeCurrent.metrics:{};
-   this.publish({board:Home.view('finance',{metrics:allowed?current():{}}),financeWindow:null,
+   const pendingBoard=()=>{
+    const board=Home.view('finance',{metrics:allowed?current():{},oldReceivableView:this.__financeCurrent?.old});
+    // 保留上一屏退款行的布局，不拿旧金额充当新期间数据，也不因未知而多出退款行。
+    const previous=allowed&&this.__financeCurrent?.asOf===finance.asOf&&this.data.board;
+    board.showClientRefund=!!previous?.showClientRefund;board.showExpenseRefund=!!previous?.showExpenseRefund;
+    return board;
+   };
+   this.publish({board:pendingBoard(),financeWindow:null,
     loading:allowed,error:allowed?'':'当前岗位无法查看财务数据',lastSuccess:''});
    if(!allowed){this.__financeCurrent=null;this.__flight=null;return;}
    const flight=this.__flight={key};
@@ -163,7 +170,7 @@ Component({
      }catch(fallback){if(Business.denied(fallback))error=fallback;}
      if(!alive())return;
      if(Business.denied(error))this.__financeCurrent=null;
-     this.publish({board:Home.view('finance',{metrics:current(),oldReceivableView:this.__financeCurrent?.old}),
+     this.publish({board:pendingBoard(),
       loading:false,error:error?.silent?'':Business.denied(error)?'当前岗位无法查看财务数据':
        Business.unavailable(error)?'当前服务暂不支持日周月年统计':'财务概览暂时无法加载',financeWindow:null});
     }finally{if(this.__flight===flight)this.__flight=null;}
