@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import java.time.*;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
+import cn.iocoder.yudao.module.franchise.api.HomeCalendarRange;
 import cn.iocoder.yudao.module.franchise.api.ReceivableReadView;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import java.util.*;
@@ -100,14 +101,14 @@ public class HomeMetricsService {
 
     // A manual publication link is a receipt, not the external platform's first publication date.
     // For video, require the original task result and its matching result snapshot, without fetching either URL.
-    private static final String OWNER_PUBLICATION_FACTS = """
+    static final String OWNER_PUBLICATION_FACTS = """
         SELECT pub.id::text id,pub.title,pub.platform subtitle,(pub.published_at AT TIME ZONE 'Asia/Shanghai')::date date,
                0::bigint amount,'publication' source_type,pub.work_id::text source_id,NULL::text customer_id,NULL::text project_id,
                CASE WHEN pub.published_url ~ '[^[:space:]]' AND w.kind IN ('digital','ai_video') AND t.kind=w.kind
                          AND t.result_url=(t.result_snapshot->>'videoUrl')
                          AND t.result_url ~* '^https?://([a-z0-9]([a-z0-9-]*[a-z0-9])?[.])*[a-z0-9]([a-z0-9-]*[a-z0-9])?[.]?(:[0-9]{1,5})?([/?#]([a-z0-9._~:/?@!$&''()*+,;=#-]|%[a-f0-9]{2})*)?$'
                          AND (t.kind='digital' OR t.result_url ~* '^https://') THEN true
-                    WHEN w.kind='remix' AND t.kind IN ('copy','asr','link_parse') THEN false END video
+                    WHEN w.kind='remix' AND t.kind IN ('copy','asr','link_parse') THEN false END video, pub.author_user_id member
         FROM fr_content_publication pub
         LEFT JOIN fr_content_draft w ON w.company_id=pub.company_id AND w.author_user_id=pub.author_user_id
           AND w.id=pub.work_id AND NOT w.deleted
@@ -607,6 +608,61 @@ public class HomeMetricsService {
             default -> "";
         };
         out.put("rows",jdbc.queryForList(query(scope,metric)+"SELECT id,title,subtitle,date::text,amount,amount::text amount_cents,source_type,source_id,customer_id,project_id"+routing+" FROM rows ORDER BY date DESC NULLS LAST,source_type,id LIMIT 30 OFFSET ?",args.toArray()));
+        return out;
+    }
+
+    private static final Set<String> FINANCE_PERIOD_CASH=Set.of("received","paid","net","clientRefund","expenseRefund");
+
+    private ReadScope financePeriodScope(PostSnapshot post,HomeCalendarRange period,boolean verified) {
+        authorize(post,"finance",YearMonth.from(period.asOf()).toString());
+        if (!Set.of("finance","finance-lead").contains(post.roleCode())) throw exception(PERFORMANCE_FORBIDDEN);
+        return new ReadScope(post,new Object[]{post.orgId(),period.startDate(),period.endDateExclusive(),HomeCalendarRange.today()},verified,false);
+    }
+
+    private static Map<String,Object> financePeriodMetadata(HomeCalendarRange period) {
+        return new LinkedHashMap<>(Map.of("role","finance","range",period.range(),"asOf",period.asOf().toString(),
+                "startDate",period.startDate().toString(),"endDateExclusive",period.endDateExclusive().toString(),
+                "period",YearMonth.from(period.asOf()).toString()));
+    }
+
+    private static Metric financePeriodMetric(Metric metric) {
+        return new Metric(metric.label(),metric.unit(),metric.monthly(),metric.note().replace("本月","所选期间"),metric.sql());
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> financePeriodHome(PostSnapshot post,HomeCalendarRange period,boolean includeCurrent,boolean verified) {
+        var scope=financePeriodScope(post,period,verified);
+        var metrics=new LinkedHashMap<String,Object>();
+        var current=new ReadScope(post,args(post,YearMonth.from(HomeCalendarRange.today()).toString()),verified,false);
+        for (var e:definitions("finance",post).entrySet()) {
+            String key=e.getKey();
+            if (FINANCE_PERIOD_CASH.contains(key)) metrics.put(key,summary(scope,key,financePeriodMetric(e.getValue())));
+            else if (includeCurrent) metrics.put(key,summary(current,key,e.getValue()));
+        }
+        var out=financePeriodMetadata(period);
+        out.put("metrics",metrics);
+        if (verified) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> financePeriodDetail(PostSnapshot post,HomeCalendarRange period,String key,int page) {
+        var scope=financePeriodScope(post,period,false);
+        if (!FINANCE_PERIOD_CASH.contains(key)) throw exception(PERF_INPUT_INVALID,"无效收支指标");
+        var out=financePeriodMetadata(period);
+        out.putAll(detail(scope,financePeriodMetric(definitions("finance",post).get(key)),key,page));
+        return out;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Map<String,Object> financePeriodRecord(PostSnapshot post,HomeCalendarRange period,String key,String type,long id) {
+        var scope=financePeriodScope(post,period,false);
+        if (!FINANCE_PERIOD_CASH.contains(key)||id<=0||!Set.of("receipt","payment","refund").contains(type))
+            throw exception(PERF_INPUT_INVALID,"无效资金原单");
+        var out=financePeriodMetadata(period);
+        out.putAll(financialRecord(scope,financePeriodMetric(definitions("finance",post).get(key)),key,type,id));
+        out.put("key",key);out.put("type",type);
+        out.put("amount_cents",out.get("amount").toString());out.put("original_cents",out.get("original_cents").toString());
         return out;
     }
 

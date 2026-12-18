@@ -295,6 +295,36 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("profitCents",null).containsEntry("incompleteCount",1L);
     }
 
+    @Test void financePeriodCashOverviewEntriesAndOriginalUseTheSameWindow() throws Exception {
+        long org=finance.orgId(),other=fixture.store().orgId();
+        String period="2026-01",range="week",asOf="2026-01-01";
+        long original=IdWorker.getId(),future=IdWorker.getId(),foreign=IdWorker.getId();
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,name,amount_cents,source_type,registrar_user_id,received_date) VALUES
+             (?,?,'跨年前月原单',10000,'manual',?,'2025-12-29'),
+             (?,?,'以后入账',5000,'manual',?,'2026-01-02'),
+             (?,?,'外店同额',10000,'manual',?,'2026-01-01')
+            """,original,org,finance.userId(),future,org,finance.userId(),foreign,other,finance.userId());
+        assertThat(cash.overview(finance,period,range,asOf,"finance"))
+             .containsEntry("role","finance").containsEntry("startDate","2025-12-29")
+             .doesNotContainKeys("managementProfit","throughToday","throughMonthEnd");
+        assertThat(cash.overview(finance,period)).doesNotContainKeys("range","role");
+        assertThatThrownBy(()->cash.overview(finance,period,range,asOf)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->cash.overview(finance,"2025-12",range,asOf,"finance")).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->cash.record(finance,period,"RECEIPT",future,false,range,asOf,"finance")).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->cash.record(finance,period,"RECEIPT",foreign,false,range,asOf,"finance")).isInstanceOf(RuntimeException.class);
+        var http=MockMvcBuilders.standaloneSetup(new FinCashOverviewController(cash,currentPost)).build();
+        String base="/franchise/finance/workbench",suffix="?rangeView=finance&period="+period+"&range="+range+"&asOf="+asOf;
+        var exchange=new ArrayList<Map<String,Object>>();
+        capture(http,exchange,"finance-overview",base+"/cash-overview"+suffix,"$.data.month.netCashCents","10000");
+        capture(http,exchange,"finance-pending",base+"/cash-entries"+suffix+"&groupKey=unassigned&pageSize=1","$.data.list[0].id",Long.toString(original));
+        capture(http,exchange,"finance-original",base+"/cash-record"+suffix+"&type=RECEIPT&id="+original,"$.data.row.id",Long.toString(original));
+        var boss=fixture.post(org,"boss",null);
+        directory(boss);actor(boss);
+        assertThatThrownBy(()->cash.overview(boss,period,range,asOf,"finance")).isInstanceOf(RuntimeException.class);
+        assertThat(cash.overview(boss,period,range,asOf)).containsEntry("role","owner").containsKey("managementProfit");
+    }
+
     @Test void bossPeriodCashAndProfitShareOriginalsAcrossMonthBoundary() throws Exception {
         long org=finance.orgId(),outside=fixture.store().orgId();
         var boss=fixture.post(org,"boss",null);
