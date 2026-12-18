@@ -288,8 +288,9 @@ module.exports = function attachLedgerUi(page, api) {
     this.__splitRequest = null;
     this.__splitSources = null;
     this.setData({ ledgerSplit: splitState({ projects, sources, rows: [], mode: 'amount', reason: '',
-      capable: paged, source: null, sourcePage: 0, hasMoreSources: paged, month: this.data.bookMonth }) });
-    wx.pageScrollTo({ scrollTop: 0, duration: 0 });
+      capable: paged, source: null, sourcePage: 0, hasMoreSources: paged, month: this.data.bookMonth }) }, () => {
+      if (this.data.ledgerSplit) wx.pageScrollTo({ scrollTop: 0, duration: 0 });
+    });
     if (paged) return this.loadSplitSources();
     if (sources.length === 1) return this.chooseSplitSource({ detail: { value: 0 } });
   };

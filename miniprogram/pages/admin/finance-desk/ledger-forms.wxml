@@ -49,9 +49,13 @@
    <text class="ledger-section-title">受益项目</text>
    <picker range="{{ledgerSplit.available}}" range-key="name" value="{{0}}" disabled="{{!ledgerSplit.available.length||ledgerSplit.loading||ledgerSplit.saving||ledgerSplit.locked}}" bindchange="addSplitProject"><view class="fin-text zs-select-trigger">＋ 添加项目</view></picker>
   </view>
-  <view wx:for="{{ledgerSplit.rows}}" wx:key="scope" class="ledger-line">
+  <view wx:for="{{ledgerSplit.rows}}" wx:key="scope" class="ledger-line {{ledgerSplit.mode==='percent'?'ledger-split-ratio':''}}">
    <view class="ledger-split-project"><text>{{item.name}}{{item.archived?'（已归档）':''}}</text><input class="ledger-basis" placeholder="分摊依据（选填）" maxlength="40" disabled="{{item.archived||ledgerSplit.saving||ledgerSplit.locked}}" value="{{item.basis}}" data-index="{{index}}" data-field="basis" bindinput="editSplitValue"/></view>
-   <input class="ledger-inline-input" type="digit" maxlength="13" disabled="{{item.archived||ledgerSplit.saving||ledgerSplit.locked}}" placeholder="{{ledgerSplit.mode==='amount'?'填金额（元）':'填比例（%）'}}" value="{{item.value}}" data-index="{{index}}" bindinput="editSplitValue"/>
+   <view wx:if="{{ledgerSplit.mode==='percent'}}" class="ledger-percent-field">
+    <input class="ledger-percent-input" type="digit" cursor-spacing="16" maxlength="13" disabled="{{item.archived||ledgerSplit.saving||ledgerSplit.locked}}" placeholder="填比例" aria-label="分摊比例（百分比）" value="{{item.value}}" data-index="{{index}}" bindinput="editSplitValue"/>
+    <text class="ledger-percent-unit" aria-hidden="true">%</text>
+   </view>
+   <input wx:else class="ledger-inline-input" type="digit" maxlength="13" disabled="{{item.archived||ledgerSplit.saving||ledgerSplit.locked}}" placeholder="填金额（元）" value="{{item.value}}" data-index="{{index}}" bindinput="editSplitValue"/>
    <button class="fin-text" data-index="{{index}}" disabled="{{item.archived||ledgerSplit.saving||ledgerSplit.locked}}" bindtap="removeSplitProject">移除</button>
   </view>
  </view>
