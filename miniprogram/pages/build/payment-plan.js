@@ -83,7 +83,7 @@ function applyCollectionPending(data, collections, declarations) {
     const projected = amount(original?.pendingCents);
     // The server omits amounts and returns an empty declarations list to restricted readers.
     const readable = amount(original?.expectedCents) != null || projected != null;
-    const pendingCents = !readable ? null : declarations ? pending.get(row.key) || 0 : projected;
+    const pendingCents = !readable ? null : projected ?? (declarations ? pending.get(row.key) || 0 : null);
     return {...row, pendingCents, pendingText:money(pendingCents)};
   });
 }
@@ -158,7 +158,7 @@ function apply(data, bundle, response, options = {}) {
           +'&installmentId='+part.stageId+'&planVersion='+amount(row.replacementPlanVersion)+'&returnDeclarationId='+id(row.id) : ''
     }));
     const term = bundle.collections?.stages?.find(row => row.stage === part?.key);
-    const blockDunning = part?.stageId && term?.afterDelivery === true && term.dunningNotDue === true
+    const blockDunning = part?.stageId && term?.dunningNotDue === true
       && stageBalance(collections.stages, {key:part.key,id:part.stageId}, part.planVersion) === term;
     if (data.own && part?.stageId && Array.isArray(bundle.collections?.declarations) && Number.isSafeInteger(term?.remainingCents)
         && Number.isSafeInteger(term.planVersion) && data.actions.some(a => a.action === 'dunning')) {
@@ -376,6 +376,18 @@ async function retry(page) {
   page.setData({ busy: true, paymentUncertain: false, error: '' });
   try {
     let result;
+    if (!command.sent && page.entry?.metricOriginal==='1' && ['dunning','declare'].includes(command.action)) {
+      const live=await api.collections.page(command.projectId);
+      if(!command.alive()||page.__paymentPending!==command||page.__inactive)return;
+      const row=(live.stages||[]).find(r=>id(r.stageId)===id(command.body.stageId)&&r.stage===command.body.stage
+        && String(r.planVersion)===page.entry.installmentVersion);
+      if(!row || amount(row.remainingCents)==null || amount(row.pendingCents)==null || row.remainingCents<=row.pendingCents
+          || command.action==='declare' && Math.round(Number(command.body.amount)*100)>row.remainingCents-row.pendingCents
+          || command.action==='dunning' && (row.dunningNotDue || row.waitingForWork)){
+        page.__paymentPending=null;page.setData({busy:false});
+        await page.refreshOnline(false);return;
+      }
+    }
     if (command.action === 'declare') {
       if (!command.body.fileAssetId) {
         const assetId = await api.uploadVoucher(command.filePath, 'FIN_VOUCHER');
@@ -384,6 +396,7 @@ async function retry(page) {
         command.body = { ...command.body, fileAssetId: id(assetId) };
       }
       if (page.__inactive) throw Error('请返回工程收款继续提交已上传的凭据');
+      command.sent=true;
       result = command.returnedId
         ? await api.collections.resubmit(command.projectId,command.returnedId,command.body,command.key)
         : await api.collections.register(command.projectId, command.body, command.key);
@@ -393,6 +406,7 @@ async function retry(page) {
     } else if (command.action === 'prepare') {
       result = await api.plan.prepare(command.projectId, command.body, command.key);
     } else {
+      command.sent=true;
       result = await api.collections.dunning(command.projectId, command.body.stage, command.body.promiseDate, command.body.note, command.key);
     }
     if (!command.alive() || page.__paymentPending !== command) return;
