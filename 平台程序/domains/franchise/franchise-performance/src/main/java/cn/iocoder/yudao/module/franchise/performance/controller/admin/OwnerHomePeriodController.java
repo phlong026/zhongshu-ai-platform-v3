@@ -27,8 +27,9 @@ public class OwnerHomePeriodController {
 
     @GetMapping
     public CommonResult<?> home(@RequestParam String range,@RequestParam String asOf,
-                                @RequestParam(defaultValue="false") boolean includeCurrent) {
-        return success(service.ownerHome(current.require(),BusinessHomePeriod.anchored(range,asOf),includeCurrent));
+                                @RequestParam(defaultValue="false") boolean includeCurrent,
+                                @RequestParam(required=false) String department) {
+        return success(service.ownerHome(current.require(),BusinessHomePeriod.anchored(range,asOf),includeCurrent,department));
     }
 
     @GetMapping("/metrics/{key}")
