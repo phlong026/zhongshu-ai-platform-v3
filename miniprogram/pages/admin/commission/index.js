@@ -10,13 +10,17 @@ const clean = () => ({ ready:false, commissionPolicyReady:false, error:'', busy:
 
 Page({
   ...require('./contracts'),
+  ...require('./store-rates'),
   data:clean(),
   onLoad(options = {}) {
     this.options = options;
     this.selectedProjectId = options.id || '';
     const stage = {SIGN_AFTER:'start',BASE_DONE:'base',CAP_DONE:'topping'}[options.reviewStage];
-    if (stage && options.id) this.reviewRequest = {projectId:options.id, stage};
-    this.setData({contractMode:!this.reviewRequest,returnLabel:['finance-profile','owner-profile'].includes(options.from)?'返回我的':options.from==='payroll'?'返回薪酬核算':'返回上一页'});
+    if (stage && options.id) {
+      this.legacyReviewOnly=true;
+      this.reviewRequest={projectId:options.id,stage};
+    }
+    this.setData({ contractMode:!this.reviewRequest, legacyReviewOnly:!!this.legacyReviewOnly, returnLabel:['finance-profile','owner-profile'].includes(options.from)?'返回我的':options.from==='payroll'?'返回薪酬核算':'返回上一页'});
   },
   returnToOrigin() { if(!this.data.busy) return N.back({fallback:['finance','finance-lead'].includes(P.apiPost()?.roleCode)?'/pages/admin/finance-desk/index?view=profile':undefined}); },
   onShow() {
@@ -24,6 +28,9 @@ Page({
     return this.refresh();
   },
   refresh() {
+    if (this.options?.from==='owner-profile' || (P.apiPost()?.roleCode==='boss' && !this.legacyReviewOnly))
+      return this.loadStoreRates();
+    if (this.data.ratesMode) this.setData({ratesMode:false});
     if (this.data.contractMode) return this.loadContracts();
     if (P.online()) return this.refreshOnline();
     this.setData({ ...clean(), error: '请先登录后端账号' });
@@ -50,10 +57,10 @@ Page({
       const staff = members.length ? members : [];
       const staffIndex = Math.max(0, staff.findIndex(x => x.id === selected?.assigneeUserId));
       const finance = ['finance', 'finance-lead'].includes(post.roleCode), actualBoss = post.roleCode === 'boss';
-      this.__policyScope = selected && actualBoss ? { projectId:selected.projectId, session, post:requested } : null;
+      this.__policyScope = selected && actualBoss && !this.legacyReviewOnly ? { projectId:selected.projectId, session, post:requested } : null;
       this.setData({
         ready: true, commissionPolicyReady:!!this.__policyScope, error: '', actor: { role: post.roleCode, companyId: post.orgId, demo: false },
-        canEditPolicy: actualBoss && projects.length>0, commissionRows: view.filter(row=>!row.noPolicy), commissionProjects: projects,
+        canEditPolicy: actualBoss && !this.legacyReviewOnly && projects.length>0, commissionRows: view.filter(row=>!row.noPolicy), commissionProjects: projects,
         commissionProjectIndex: Math.max(0, projects.findIndex(x => x.id === this.selectedProjectId)),
         commissionStaff: staff, commissionStaffIndex: staffIndex,
         commissionForm: { ...blankForm(), amount: selected && selected.totalText !== '—'

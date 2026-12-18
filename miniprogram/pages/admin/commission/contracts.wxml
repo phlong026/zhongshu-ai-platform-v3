@@ -55,9 +55,26 @@
     <view><text class="commission-label">提成总额</text><text class="commission-money">{{item.total}}</text></view>
     <view><text class="commission-label">累计符合发放条件</text><text class="commission-money">{{item.eligible}}</text></view>
     <view><text class="commission-label">已核算</text><text class="commission-money">{{item.released}}</text></view>
-    <view><text class="commission-label">本次可核算</text><text class="commission-money">{{item.next}}</text></view>
+    <view wx:if="{{item.canRelease}}"><text class="commission-label">本次可核算</text><text class="commission-money">{{item.next}}</text></view>
   </view>
-  <button class="owner-link" data-id="{{item.evidenceId}}" bindtap="openCommissionEvidence">查看提成依据</button>
+  <button wx:if="{{item.evidenceId}}" class="owner-link" data-id="{{item.evidenceId}}" bindtap="openCommissionEvidence">查看提成依据</button>
+  <view wx:for="{{item.due}}" wx:for-item="fact" wx:key="key" class="commission-stage">
+    <view class="commission-stage-heading"><text>{{fact.label}}</text><text>{{fact.amount}}</text></view>
+    <button class="owner-primary owner-save" data-action="release-fact" data-rule="{{item.ruleId}}" data-fact="{{fact.key}}" bindtap="submitContract" disabled="{{busy||evidenceUploading}}">确认本笔核算</button>
+  </view>
+  <view wx:for="{{item.differences}}" wx:for-item="difference" wx:key="factKey" class="commission-stage">
+    <view class="commission-stage-heading"><text>{{difference.label}}</text><text>提成差异</text></view>
+    <view class="commission-collection"><text>原核算 {{difference.original}}</text><text>现应核 {{difference.current}}</text><text>已付款 {{difference.paid}}</text></view>
+    <text class="commission-label">原应付 {{difference.payableId}}{{difference.refundRefs?' · 退款 '+difference.refundRefs:''}}</text>
+    <text wx:if="{{!difference.reviewDue}}" class="commission-reason">已留存财务核对。原应付和已付保留，不自动冲账。</text>
+    <button wx:if="{{isFinance&&difference.reviewDue}}" class="owner-outline" data-rule="{{item.ruleId}}" data-fact="{{difference.factKey}}" bindtap="toggleContractReview">核对该笔差异</button>
+    <block wx:if="{{isFinance&&difference.reviewDue&&contractForm.review===item.ruleId&&contractForm.difference===difference.factKey}}">
+      <textarea class="ops-field ops-note" maxlength="500" data-field="note" value="{{contractForm.note}}" bindinput="changeContractField" placeholder="填写原单核对及后续处理意见" disabled="{{busy}}"/>
+      <button class="owner-outline" bindtap="contractVoucher" loading="{{evidenceUploading}}" disabled="{{busy||evidenceUploading}}">{{contractForm.file?'已选：'+contractForm.file.name:'上传核对凭据'}}</button>
+      <button class="ops-check" bindtap="confirmContractFields">{{contractForm.checked?'☑':'☐'}} 已核对原到账、退款及应付</button>
+      <button class="owner-primary owner-save" data-action="review-fact" data-rule="{{item.ruleId}}" data-fact="{{difference.factKey}}" bindtap="submitContract" disabled="{{busy||evidenceUploading}}">记录差异核对</button>
+    </block>
+  </view>
   <button wx:if="{{item.canRelease}}" class="owner-primary owner-save" data-action="release" data-rule="{{item.ruleId}}" bindtap="submitContract" disabled="{{busy||evidenceUploading}}">确认核算并生成应付</button>
   <button wx:if="{{item.canReview}}" class="owner-outline" data-rule="{{item.ruleId}}" bindtap="toggleContractReview">{{contractForm.review===item.ruleId?'取消核对':'核对收付变动'}}</button>
   <block wx:if="{{item.canReview&&contractForm.review===item.ruleId}}">

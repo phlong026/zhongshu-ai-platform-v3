@@ -61,7 +61,10 @@ const cycles = {
   list: (period) => http.get('/franchise/performance/cycles', { period, snapshotCapability: "TASKS_V1" })
 };
 
+const rates = '/franchise/performance/commission/store-rates';
 const commission = {
+  storeRates: () => http.get(rates),
+  saveStoreRates: (data, key) => http.post(rates, data, idem(key, 'store-rates')),
   contracts: () => http.get('/franchise/performance/commission/contracts'),
   confirmContract: (action, data, key) =>
     http.post('/franchise/performance/commission/contracts/' + action, data, idem(key, action)),
