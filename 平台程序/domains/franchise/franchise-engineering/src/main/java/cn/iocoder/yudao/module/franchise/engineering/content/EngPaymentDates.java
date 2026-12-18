@@ -80,11 +80,14 @@ public final class EngPaymentDates {
             case "NODE_COMPLETED" -> nodes.stream().filter(n->Objects.equals(n.getNodeIndex(),nodeIndex) && "DONE".equals(n.getStatus())).map(FrEngPlanNodeDO::getCompletedAt).filter(Objects::nonNull).findFirst().orElse(null);
             case "ON_FINISH" -> !nodes.isEmpty() && nodes.stream().allMatch(n->"DONE".equals(n.getStatus()) && n.getCompletedAt()!=null)
                     ? nodes.stream().map(FrEngPlanNodeDO::getCompletedAt).max(LocalDate::compareTo).orElse(null) : null;
-            // Keep the legacy milestone mapping. Sales today's tasks require a recorded completion date.
-            case "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> nodes.stream()
-                    .filter(n -> "DONE".equals(n.getStatus()) && ("LEGACY_TOPPING".equals(resolvedTrigger)
-                            ? "TOPPING".equals(n.getMilestone())
-                            : !"TOPPING".equals(n.getMilestone()) && !"START".equals(n.getMilestone())))
+            // An old capping term names only a milestone type, not a node id. One
+            // completed original is evidence; picking any of two candidates is not.
+            case "LEGACY_TOPPING" -> {
+                var roofs=nodes.stream().filter(n->"TOPPING".equals(n.getMilestone())).toList();
+                yield roofs.size()==1 && "DONE".equals(roofs.get(0).getStatus()) ? roofs.get(0).getCompletedAt() : null;
+            }
+            case "LEGACY_BASE_DONE" -> nodes.stream()
+                    .filter(n -> "DONE".equals(n.getStatus()) && !"TOPPING".equals(n.getMilestone()) && !"START".equals(n.getMilestone()))
                     .map(actualLegacyCompletion ? FrEngPlanNodeDO::getCompletedAt : FrEngPlanNodeDO::getEndDate)
                     .filter(Objects::nonNull).findFirst().orElse(null);
             default -> null;

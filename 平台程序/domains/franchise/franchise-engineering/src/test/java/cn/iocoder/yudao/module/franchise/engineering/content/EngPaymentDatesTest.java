@@ -51,6 +51,27 @@ class EngPaymentDatesTest {
         assertThat(EngPaymentDates.deliveryTermNotDue(later, due, due)).isFalse();
     }
 
+    @Test void legacyToppingUsesTheOnlyActualCompletionForEngineeringAndSales() {
+        var planned=LocalDate.of(2026,12,24);
+        var balance=balance("LEGACY_TOPPING",null,null);
+        var term=new cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort.Term(
+                71L,"CAP_DONE","LEGACY_TOPPING",null,null,1,false);
+        var roof=new FrEngPlanNodeDO().setMilestone("TOPPING").setStatus("DONE").setEndDate(planned);
+        for(var actual:List.of(planned.minusDays(6),planned.plusDays(4))) {
+            roof.setCompletedAt(actual);
+            assertThat(EngPaymentDates.due(balance,List.of(roof),null)).isEqualTo(actual);
+            assertThat(EngPaymentDates.dueForSales(term,List.of(roof),null)).isEqualTo(actual);
+            assertThat(EngPaymentDates.waitingForWork(balance,List.of(roof))).isFalse();
+        }
+        var unfinished=new FrEngPlanNodeDO().setMilestone("TOPPING").setStatus("PENDING").setEndDate(planned);
+        var missing=new FrEngPlanNodeDO().setMilestone("TOPPING").setStatus("DONE").setEndDate(planned);
+        for(var ambiguous:List.of(List.of(unfinished),List.of(missing),List.of(roof,unfinished),List.of(roof,missing))) {
+            assertThat(EngPaymentDates.due(balance,ambiguous,null)).isNull();
+            assertThat(EngPaymentDates.dueForSales(term,ambiguous,null)).isNull();
+            assertThat(EngPaymentDates.waitingForWork(balance,ambiguous)).isTrue();
+        }
+    }
+
     @Test void collectionDatesUseShanghaiCalendarWhenTheServerIsStillOnThePreviousDay() {
         Clock serverClock = Clock.fixed(Instant.parse("2026-11-26T16:30:00Z"), ZoneOffset.UTC);
         LocalDate shanghaiToday = LocalDate.of(2026, 11, 27);
