@@ -1,4 +1,4 @@
-const R=require('../../../utils/engineering-records'),X=require('../../../utils/access'),O=require('../../../utils/organization'),Files=require('../../../utils/sample-files'),SI=require('../schedule-import');
+const PlanTemplate=require('../../../utils/engineering-plan-template'),X=require('../../../utils/access'),O=require('../../../utils/organization'),Files=require('../../../utils/sample-files'),SI=require('../schedule-import');
 const Hub=require('../project-home');
 const Payments=require('../payment-plan');
 const MaterialFlow=require('../material-flow/entry');
@@ -393,7 +393,7 @@ Page({
    this.setData({['form.lines['+index+']']:{...line,unit,unitIndex,customUnit},materialLineIssue:null,error:''});
   },
  pickTemplate(e){const i=Number(e.detail.value);if(this.data.templates[i])this.setData({templateIndex:i,selectedTemplateId:this.data.templates[i].id});},
- applyTemplate(e){try{const nodes=R.applyTemplate(this.data.p,this.data.templates[this.data.templateIndex]);this.setData({'form.nodes':nodes,error:''});wx.showToast({title:'已恢复标准节点清单，请逐项填写日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},
+ applyTemplate(e){try{const nodes=PlanTemplate.applyTemplate(this.data.p,this.data.templates[this.data.templateIndex]);this.setData({'form.nodes':nodes,error:''});wx.showToast({title:'已恢复标准节点清单，请逐项填写日期',icon:'none',duration:2500});}catch(err){this.fail(err.message);}},
  importPlan(){
   const project=this.data.view==='project',current=this.fileSelectionGuard();
   const canImport=()=>current()&&!this.data.busy&&(!project||this.data.planEditable);
