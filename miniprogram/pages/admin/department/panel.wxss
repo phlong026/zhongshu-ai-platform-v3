@@ -57,3 +57,6 @@
 .owner-department-panel .filters{gap:12rpx;margin:0 0 16rpx}
 .owner-department-panel .filters button{flex:1;padding:0 6rpx;color:#625b54;border-radius:14rpx;background:#f7f5f2}
 .owner-department-panel .filters .active{background:#f6e9da;color:#804015;font-weight:600}
+
+.owner-department-panel .period-row{position:relative;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;min-height:44rpx}
+.owner-department-panel .month-link{color:var(--brown);font-size:23rpx;min-height:44rpx;padding-right:16rpx}

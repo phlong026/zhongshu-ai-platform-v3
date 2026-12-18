@@ -53,3 +53,10 @@ page{background:#f6f5f3;color:#191613;font-family:var(--zs-font-family)}
 .dashboard .tag.red{background:#fff0ee;color:#b12219}
 .dashboard .tag.green{background:#eaf8f1;color:#087e48}
 .dashboard .tag.amber{background:#fff3e4;color:#9b5009}
+
+.dashboard .heading .owner-ranges{display:flex;align-items:center;gap:2rpx;padding:3rpx;background:#f6ede4;border-radius:30rpx;flex-shrink:0}
+.dashboard .owner-range{min-width:57rpx;min-height:44rpx;text-align:center;border-radius:26rpx;color:#694d3e;font-size:24rpx}
+.dashboard .owner-range.is-selected{background:#fff;color:var(--brown);font-weight:660}
+.range-caption,.tile-caption{display:block;color:var(--secondary);font-size:20rpx;font-weight:400;line-height:1.3}
+.range-caption{margin-top:6rpx}
+.range-caption+.hero-row{margin-top:14rpx}
