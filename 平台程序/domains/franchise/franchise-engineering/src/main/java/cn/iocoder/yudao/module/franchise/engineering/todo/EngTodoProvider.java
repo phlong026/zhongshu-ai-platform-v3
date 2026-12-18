@@ -133,7 +133,7 @@ public class EngTodoProvider implements TodoProvider {
                     ? EngPaymentDates.formalDelivery(jdbc, post.orgId(), project.getId(), contractId, today)
                     : null;
             var pending=contractId==null || current.stream().noneMatch(b->b.stageId()!=null)
-                    ? Map.<Long,Long>of() : pendingByStage(post.orgId(),contractId);
+                    ? Map.<Long,Long>of() : EngCollectionService.pendingByStage(jdbc,post.orgId(),contractId);
             for(var balance:current) {
                 long remaining=balance.expectedCents()-balance.collectedCents();
                 if(remaining<=0) continue;
@@ -147,18 +147,18 @@ public class EngTodoProvider implements TodoProvider {
                 boolean formal=contractId!=null && contractId.equals(project.getSaleContractId())
                         && balance.stageId()!=null && balance.planVersion()!=null;
                 long declared=balance.stageId()==null?0:pending.getOrDefault(balance.stageId(),0L);
-                boolean waiting=declared>=remaining;
+                boolean waiting=declared>=remaining, future=EngPaymentDates.futureFixedDate(balance,today);
                 String path=original(post,project.getId(),balance.stage());
                 if(formal) path+="&installmentId="+balance.stageId()+"&contractId="+contractId
-                        +"&installmentVersion="+balance.planVersion()+(waiting||!canHandleCollection?"&todoReadOnly=1":"");
+                        +"&installmentVersion="+balance.planVersion()+(waiting||future||!canHandleCollection?"&todoReadOnly=1":"");
                 else if(legacy!=null) path+="&agreementTermId="+legacy.termId()+"&todoReadOnly=1";
                 else path=null; // A stage label alone cannot identify a live original.
-                boolean actionable=formal&&canHandleCollection&&!waiting;
-                String action=waiting?"到账待财务核实":declared>0?"部分款已申报，差额待催收":
+                boolean actionable=formal&&canHandleCollection&&!waiting&&!future;
+                String action=waiting?"到账待财务核实":future?"尚未到期":declared>0?"部分款已申报，差额待催收":
                         !formal||!canHandleCollection?"待收款项待核对":overdue?"已逾期待催收":"待登记收款";
                 // A declaration does not lower the ledger balance; only omit it from the amount still to chase.
                 todos.add(new TodoItem(domain(),"eng-collect:"+project.getId()+":"+balance.stage(),
-                        label+action+" · "+project.getName(),waiting?"review":overdue?"overdue":"pending",
+                        label+action+" · "+project.getName(),waiting?"review":future?"upcoming":overdue?"overdue":"pending",
                         waiting?remaining:remaining-declared,actionable,null,path,last==null?null:last.getCreateTime()));
             }
         }
@@ -170,18 +170,6 @@ public class EngTodoProvider implements TodoProvider {
                 +"&metricOriginal=1&metricStoreId="+post.orgId()+"&metricPostId="+post.postId();
     }
 
-    private Map<Long,Long> pendingByStage(long org,long contract) {
-        return jdbc.query("""
-                SELECT d.stage_id,SUM(d.amount_cents) amount
-                FROM fr_sale_collection_declaration d JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
-                WHERE d.company_id=? AND s.contract_id=? AND d.status='PENDING' AND d.receipt_id IS NULL
-                GROUP BY d.stage_id
-                """,rs->{
-            Map<Long,Long> amounts=new java.util.HashMap<>();
-            while(rs.next())amounts.put(rs.getLong("stage_id"),rs.getLong("amount"));
-            return amounts;
-        },org,contract);
-    }
     private List<TodoItem> rectifications(PostSnapshot post,LocalDate today) {
         return jdbc.query("""
             SELECT r.id,r.project_id,r.title,p.name,r.state,r.due_date,r.create_time,

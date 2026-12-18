@@ -73,11 +73,15 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
             org.mockito.Mockito.when(port.validateReference(org.mockito.ArgumentMatchers.any(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor.class),
                     org.mockito.ArgumentMatchers.eq(9003L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING", "FIN_VOUCHER")))).thenReturn(true);
             org.mockito.Mockito.when(port.validateReference(org.mockito.ArgumentMatchers.any(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor.class),
+                    org.mockito.ArgumentMatchers.eq(9004L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING", "FIN_VOUCHER")))).thenReturn(true);
+            org.mockito.Mockito.when(port.validateReference(org.mockito.ArgumentMatchers.any(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor.class),
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_SITE_PHOTO", "ENG_DRAWING", "FIN_VOUCHER", "CONTRACT_ATTACHMENT")))).thenReturn(true);
             org.mockito.Mockito.when(port.isOwnAcceptedUpload(org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
             org.mockito.Mockito.when(port.isOwnAcceptedUpload(org.mockito.ArgumentMatchers.any(),
                     org.mockito.ArgumentMatchers.eq(9003L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
+            org.mockito.Mockito.when(port.isOwnAcceptedUpload(org.mockito.ArgumentMatchers.any(),
+                    org.mockito.ArgumentMatchers.eq(9004L), org.mockito.ArgumentMatchers.eq("FIN_VOUCHER"))).thenReturn(true);
             org.mockito.Mockito.when(port.validateReference(org.mockito.ArgumentMatchers.any(cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor.class),
                     org.mockito.ArgumentMatchers.eq(9002L), org.mockito.ArgumentMatchers.eq(java.util.Set.of("ENG_DRAWING", "ENG_SITE_PHOTO", "CONTRACT_ATTACHMENT")))).thenReturn(true);
             return port;
@@ -1500,6 +1504,16 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(partial.title()).contains("部分款已申报");
         var second=new EngCollectionService.CollectCommand(SIGN_AFTER,BigDecimal.valueOf(half,2),null,day,9003L,signStageId,1L,"cash");
         as(engineer,()->collectionService.register(engineer,projectId,second,idem()));
+        var current=as(engineer,()->collectionService.summary(engineer,projectId,true)).stream()
+                .filter(row->SIGN_AFTER.equals(row.get("stage"))).findFirst().orElseThrow();
+        assertThat(current).containsEntry("remainingCents",half*2).containsEntry("pendingCents",half*2).containsEntry("confirmedCents",0L);
+        assertError(()->asRun(engineer,()->followupService.dunning(engineer,projectId,
+                new EngFollowupService.DunningCommand(SIGN_AFTER,null,"旧表单的催收"),idem())),ENGINEERING_INPUT_INVALID);
+        // Same evidence can still recover the old declaration; a genuinely new claim cannot double count it.
+        as(engineer,()->collectionService.register(engineer,projectId,second,idem()));
+        var fresh=new EngCollectionService.CollectCommand(SIGN_AFTER,BigDecimal.ONE,null,day,9004L,signStageId,1L,"cash");
+        assertThatThrownBy(()->as(engineer,()->collectionService.register(engineer,projectId,fresh,idem())))
+                .hasMessageContaining("尚未申报");
         var waiting=engCollectTodo(engineer);
         assertThat(waiting.actionable()).isFalse();
         assertThat(waiting.appPath()).contains("&installmentId="+signStageId+"&").endsWith("&todoReadOnly=1");
@@ -1511,6 +1525,23 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(engCollectTodo(engineer).amountCents()).isEqualTo(half);
         jdbc.update("UPDATE pf_staff_post SET status='REVOKED',revoked_at=now() WHERE id=?",engineer.postId());
         assertThat(engCollectTodo(engineer)).isNull();
+    }
+
+    @Test
+    void futureFixedDateCanRecordAnActualEarlyArrivalButCannotBeChased() {
+        var today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        seedProjectWithSignedPlan(java.util.List.of(installment("签约款",40_000_000L,"ON_SIGN"),
+                new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"指定日期",28_000_000L,null,today.plusDays(14),"DATE",null)),today);
+        var contract=contractsActiveId();
+        var stage=as(engineer,()->unifiedStages.stageBalances(engineer,contract)).stream().filter(b->"DATE".equals(b.trigger())).findFirst().orElseThrow();
+        var item=as(engineer,()->todoProvider.list(engineer)).stream().filter(t->t.key().equals("eng-collect:"+projectId+":"+stage.stage())).findFirst().orElseThrow();
+        assertThat(item.actionable()).isFalse();assertThat(item.title()).contains("尚未到期");
+        assertThat(item.appPath()).endsWith("&todoReadOnly=1");
+        assertError(()->asRun(engineer,()->followupService.dunning(engineer,projectId,
+                new EngFollowupService.DunningCommand(stage.stage(),null,"提前催收"),idem())),ENGINEERING_INPUT_INVALID);
+        var early=new EngCollectionService.CollectCommand(stage.stage(),BigDecimal.ONE,null,today,9002L,stage.stageId(),1L,"cash");
+        assertThat(as(engineer,()->collectionService.register(engineer,projectId,early,idem()))).containsEntry("stageStatus","PENDING_CONFIRMATION");
+        assertThat(unifiedStages.stageCollectedCents(engineer,contract,stage.stage())).isZero();
     }
 
     @Test

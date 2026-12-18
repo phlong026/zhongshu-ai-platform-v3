@@ -57,6 +57,11 @@ public final class EngPaymentDates {
         return null;
     }
 
+    public static boolean futureFixedDate(StageBalance stage,LocalDate today) {
+        return !stage.afterDelivery() && ("DATE".equals(stage.trigger()) || "MANUAL".equals(stage.trigger()))
+                && stage.dueDate()!=null && stage.dueDate().isAfter(today);
+    }
+
     public static boolean deliveryTermNotDue(StageBalance stage, LocalDate due, LocalDate today) {
         return stage.afterDelivery() && (due == null || due.isAfter(today));
     }
