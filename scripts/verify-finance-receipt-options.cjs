@@ -125,7 +125,7 @@ test('真实 WXML 的两个建议及三个账户操作都只在其他收款出�
  const {render}=require('./role-page-runtime.cjs'),file=require('node:path').resolve('miniprogram/pages/admin/finance-desk/journey-forms.wxml');
  const flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children||[])]),nodes=flat(render(file,h.page.data));
  const words=nodes.map(n=>n.text||'').join('');
- for(const word of ['常用事由','常用付款方','新增别名','取消默认','停用所选账户'])assert.ok(words.includes(word),word);
+ for(const word of ['常用事由','常用付款方','新增别名','清除默认','停用所选账户'])assert.ok(words.includes(word),word);
  assert.equal(nodes.filter(n=>n.tag==='picker'&&n.attrs['data-field']==='account').length,1);
  h.page.changeReceiptMode(event(null,{mode:'contract'}));const other=flat(render(file,h.page.data)).map(n=>n.text||'').join('');
  assert.ok(!other.includes('常用事由'));assert.ok(!other.includes('管理收款账户'));
@@ -141,4 +141,20 @@ test('展开时的正式目录账户即使与历史重名，被停用后也不�
  assert.deepEqual(p.data.receiptDirectory.labels,['经营户（手填）','手填历史户（手填）']);
  h.select('account',0);assert.ok(!p.data.wbForm.accountName);assert.match(p.data.wbError,/重新打开/);
  h.choose(0);assert.equal(p.data.wbForm.accountName,'经营户');assert.equal(p.data.wbForm.receiptAccountId,null);
+});
+
+test('停用确认明确门店范围、不可加同名及历史保留，区分只清除个人默认',async()=>{
+ const h=setup(),p=h.page;h.open();await tick();p.manageReceiptAccounts();
+ let modal;wx.showModal=o=>{modal=o;};
+ const disable=()=>p.changeReceiptAccountSetting(event(null,{op:'disable'}));
+ const cancelled=disable();
+ assert.match(modal.content,/停用「经营户」后，本门店所有人都无法再选此目录账户/);
+ assert.match(modal.content,/同名也不能重新添加/);
+ assert.match(modal.content,/历史收款不变/);
+ assert.match(modal.content,/只想取消自己的默认，请选「清除默认」/);
+ assert.equal(h.log.filter(x=>x[0]!=='GET').length,0);
+ modal.success({confirm:false});await cancelled;
+ assert.equal(h.log.filter(x=>x[0]!=='GET').length,0);
+ const confirmed=disable();modal.success({confirm:true});await confirmed;
+ assert.deepEqual(h.log.filter(x=>x[0]!=='GET').map(x=>x.slice(0,2)),[['POST',path+'/23/disable']]);
 });

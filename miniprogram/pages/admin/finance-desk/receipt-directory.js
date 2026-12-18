@@ -126,7 +126,7 @@ function attach(page) {
       if (op==='add' || op==='disable') {
         const answer=await new Promise(resolve=>wx.showModal({
           ...(op==='add'?{title:'新增收款账户别名',editable:true,placeholderText:'如：公司工行（尾号1234）'}:
-            {title:'停用收款账户？',content:row.name+' 将不再可选作默认，历史收款不变。'}),
+            {title:'停用收款账户？',content:'停用「'+row.name+'」后，本门店所有人都无法再选此目录账户，同名也不能重新添加。历史收款不变。只想取消自己的默认，请选「清除默认」。'}),
           success:resolve,fail:()=>resolve({confirm:false})}));
         if (!answer.confirm || !current(s) || busy()) return;
         if (op==='add') {
