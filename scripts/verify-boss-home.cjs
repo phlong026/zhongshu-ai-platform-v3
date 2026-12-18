@@ -10,6 +10,20 @@ const text = node => (node.text || '') + node.children.map(text).join('');
 const hasClass = (node, name) => String(node.attrs?.class || '').split(/\s+/).includes(name);
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 const file = path.resolve(__dirname, '../miniprogram/pages/admin/home/index.wxml');
+
+test('老板资金关注 O03：已核实笔数在共用指标模板无占位参数时仍真实显示',()=>{
+  const component=path.resolve(__dirname,'../miniprogram/components/home-overview/index.wxml');
+  for(const [total,centsExact] of [[0,'0'],[1,'60000']]){
+    const board=Home.view('owner',{metrics:{materialPayableReview:{total,centsExact}}});
+    for(const tab of ['operating','ledger']){
+      const card=flatten(render(component,{role:'owner',tab,board})).find(n=>n.attrs?.['data-key']==='materialPayableReview');
+      assert.ok(card);assert.match(text(card),/材料取消待核实/);
+      assert.ok(text(card).includes(total+' 笔待核实 · 未付余额'));
+      assert.equal(card.attrs.disabled,false);
+    }
+  }
+});
+
 const focusRoute = '/franchise/home/team/focus';
 const focusResponse = rows => ({rows, total: rows.length, more: false});
 const ownerRoute='/franchise/home/owner-period';

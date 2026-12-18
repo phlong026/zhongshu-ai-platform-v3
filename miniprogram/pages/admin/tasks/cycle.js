@@ -86,7 +86,7 @@ Page({
     if (!row) return;
     this.selectedUser = id(row.userId);
     this.versionRows = row.revision ? versions(row, actor.role) : [];
-    this.setData({current:{userId:this.selectedUser, revision:row.revision, status:row.status, statusLabel:statuses[row.status] || '未提交'},
+    this.setData({current:{userId:this.selectedUser, revision:row.revision, status:row.status, canApprove:row.canApprove, statusLabel:statuses[row.status] || '未提交'},
       versionLabels:this.versionRows.map(v=>v.label), note:''});
     this.showVersion(0);
   },
@@ -139,6 +139,7 @@ Page({
     const actor = this.activeActor();
     if (!actor || this.data.saving || this.data.loading || this.data.versionIndex !== 0) return;
     if (action === 'submit' ? !this.data.canSubmit : !this.data.canReview) return;
+    if (action === 'approve' && this.data.current?.canApprove === false) return;
     const row = this.records.find(r => id(r.userId) === this.selectedUser);
     if (!row) return;
     const note = this.data.note.trim();

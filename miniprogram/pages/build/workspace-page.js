@@ -99,6 +99,7 @@ module.exports=initial=>({
    this.__inactive=false;
    this.setData({workspaceView:'projects',view:'projects',projectsMounted:true,destination:'',selectedLabel:'',mode:'',navigationIndex:8});
    if(!this.__projectsVisited){this.__projectsVisited=true;this.showProjectList();}
+   else if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)this.searchFiling();
   }
   this.restoreWorkspaceScroll();return true;
  },

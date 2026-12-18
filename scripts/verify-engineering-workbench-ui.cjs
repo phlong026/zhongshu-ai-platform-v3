@@ -1803,6 +1803,37 @@ test('按合同建档：输入立即使旧候选与在途同词请求失效，�
   assert.equal(h.filingRequests.length,0);
 });
 
+
+test('按合同建档：同页我的中止候选响应，返回原工程按原词恢复查询',async t=>{
+  const h=await setup();
+  const screen=await h.open('/pages/build/projects/index');
+  const page=current(), tap=workspaceBar(t), request=wx.request, pending=[];
+  // Real project pane and control; keep only this endpoint pending to simulate slow responses.
+  wx.request=o=>o.url.endsWith('/contract-filing/candidates')?pending.push(o):request(o);
+  const checkBefore=()=>({type:'confirm',detail:{value:'许宅'}});
+  const initial=page.openCreate();await flush();
+  assert.equal(pending.length,1);assert.equal(page.__projectsVisited,true);
+  const search=page.searchFiling(checkBefore());await flush();
+  assert.deepEqual(pending.map(o=>o.data.keyword),['','许宅']);
+  const listReads=h.projectRequests.length;
+  tap(4);await flush();assert.equal(current(),page);assert.equal(page.data.workspaceView,'profile');
+  const reply=(i,id)=>pending[i].success({statusCode:200,data:{code:0,data:[{contractId:id}]}});
+  reply(0,'old');reply(1,'wrong');await Promise.all([initial,search]);
+  assert.deepEqual(page.data.filingRows,[]);
+  tap(8);await flush();
+  assert.equal(current(),page);assert.equal(page.data.workspaceView,'projects');
+  assert.equal(page.data.filingKeyword,'许宅');assert.equal(page.data.creating,true);
+  assert.deepEqual(pending.map(o=>o.data.keyword),['','许宅','许宅']);
+  reply(2,'verified');await flush();
+  assert.equal(page.data.filingMode,'select');
+  assert.deepEqual(page.data.filingRows,[{contractId:'verified'}]);
+  const form=await h.runtime.currentPage();
+  assert.ok(await form.$('.eng-create-form'));
+  assert.ok(rendered('pages/build/projects/view.wxml',page.data).some(n=>n.attrs?.bindtap==='searchFiling'&&!n.attrs.disabled));
+  assert.equal(h.projectRequests.length,listReads,'已加载的工程列表不应为恢复候选重读');
+  assert.equal(h.writes.length,0);
+});
+
 for(const target of ['projects','materials']){
  test('工程我的→'+target+'：同一工作台保留筛选与锚点，详情正常压栈返回',async t=>{
   const h=await setup(), nav=require('../miniprogram/utils/workspace-navigation');

@@ -109,8 +109,8 @@ test('原生注册、任务页入口与当前版本的按钮，可执行的 API 
   const calls=[]; t.mock.method(http,'post',async(...args)=>{calls.push(args);});
   await api.submit(period,id,'提交','s',0); await api.review(period,other,false,'退回','r',6);
   assert.deepEqual(calls,[
-    ['/franchise/performance/cycles/submit',{period,userId:id,note:'提交',expectedRevision:0},{'Idempotency-Key':'s'}],
-    ['/franchise/performance/cycles/review',{period,userId:other,approve:false,note:'退回',expectedRevision:6},{'Idempotency-Key':'r'}]
+    ['/franchise/performance/cycles/submit',{period,userId:id,note:'提交',expectedRevision:0,snapshotCapability:'TASKS_V1'},{'Idempotency-Key':'s'}],
+    ['/franchise/performance/cycles/review',{period,userId:other,approve:false,note:'退回',expectedRevision:6,snapshotCapability:'TASKS_V1'},{'Idempotency-Key':'r'}]
   ]);
 });
 test('只有退回状态本人能重新提交，同次连点只请求一次，没有父单的历史记录仅显示编号',async t=>{
@@ -204,4 +204,15 @@ test('写入回执到达前已切换岗位时，同屏旧资料和写回结果�
   finish(cycle(other,{revision:2,status:'REVIEWED'}));await pending;
   assert.equal(page.data.current,null);assert.equal(page.data.snapshot,null);assert.equal(page.data.members.length,0);
   assert.equal(page.data.saving,false);assert.equal(page.data.canReview,false);
+});
+
+test('任务冻结保留待核实而不把未知实绩显示成零', () => {
+  const { versions } = require('../miniprogram/pages/admin/tasks/cycle-version');
+  const [snapshot] = versions({ revision: 1, submission: { mode: 'TASKS_V1', tasks: [
+    { id: '9', title: '视频发布', type: 'auto:verifiedVideoPublications', unit: '条', pendingCount: '2', targetCents: '300' }
+  ], sources: [{ key: 'video:7:8', sourceType: 'publication', sourceId: '8', pending: true }] } }, 'sales');
+  assert.equal(snapshot.tasks[0].actual, '');
+  assert.equal(snapshot.tasks[0].state, '待核实 2条');
+  assert.equal(snapshot.sources[0].valueText, '待核实');
+  assert.match(snapshot.sources[0].url, /record=8$/);
 });
