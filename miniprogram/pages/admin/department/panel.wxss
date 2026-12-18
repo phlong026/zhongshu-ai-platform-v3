@@ -60,3 +60,4 @@
 
 .owner-department-panel .period-row{position:relative;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;min-height:44rpx}
 .owner-department-panel .month-link{color:var(--brown);font-size:23rpx;min-height:44rpx;padding-right:16rpx}
+.owner-department-panel .dashboard .owner-range{display:flex;align-items:center;justify-content:center}
