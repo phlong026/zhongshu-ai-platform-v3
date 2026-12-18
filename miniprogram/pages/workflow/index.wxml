@@ -6,13 +6,7 @@
  <view wx:else class="body">
   <view wx:if="{{blocked}}" class="card empty"><text>{{blocked.message}}</text><view class="page-actions"><button class="btn workflow-nav" data-view="{{blocked.target}}" bindtap="go">{{blocked.label}}</button></view></view><block wx:else>
   <block wx:if="{{view==='customers'}}">
-   <view class="search"><image src="/assets/search.png"/><input placeholder="搜索姓名、手机号" value="{{keyword}}" bindinput="searchCustomers"/></view>
-   <view class="list-title"><text>{{selectingCustomer?'选择本次办理的客户':'我的客户'}}</text><button wx:if="{{canRegister}}" class="btn customer-register" data-modal="register" bindtap="modal">登记客户</button></view>
-   <view class="tabs"><button wx:for="{{filters}}" wx:key="*this" class="{{filter===item?'active':''}}" data-value="{{item}}" bindtap="setFilter">{{item}}</button></view>
-   <view wx:for="{{filteredCustomers}}" wx:key="id" class="card customer-list-row" data-id="{{item.id}}" bindtap="chooseCustomer"><view class="initial small">{{item.name[0]}}</view><view class="flex"><view class="name">{{item.name}} <text class="badge">{{item.status}}</text></view><text class="muted">{{item.phoneText || item.phone || item.wechat}} · {{item.city}}</text></view><image class="arrow" src="/assets/creation-chevron-muted.png"/></view>
-   <view wx:if="{{platformMode&&platformStatus==='loading'}}" class="card empty">正在加载客户…</view>
-   <view wx:elif="{{platformMode&&platformStatus==='degraded'}}" class="card empty">加载失败：{{platformError}}<button class="outline btn" bindtap="retryPlatform">重试</button></view>
-   <view wx:elif="{{!filteredCustomers.length}}" class="card empty">暂无符合条件的客户</view>
+   <view wx:if="{{!modal}}" class="card empty"><text wx:if="{{platformStatus==='degraded'}}">{{platformError}}</text><button class="btn workflow-nav" data-view="customers" bindtap="go">返回客户列表</button></view>
   </block>
   <block wx:else>
    <view wx:if="{{role}}" class="operation-identity">办理身份：{{role}}</view>
