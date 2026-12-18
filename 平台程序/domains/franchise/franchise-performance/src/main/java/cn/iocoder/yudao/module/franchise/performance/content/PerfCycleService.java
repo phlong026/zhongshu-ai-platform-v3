@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.franchise.performance.enums.FranchisePerformanceErrorCodes.*;
@@ -54,8 +55,13 @@ public class PerfCycleService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> submit(PostSnapshot post, String period, long requestedUser, String note, Long expectedRevision, String idempotencyKey) {
+        return submit(post, period, requestedUser, note, expectedRevision, idempotencyKey, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submit(PostSnapshot post, String period, long requestedUser, String note,
-                                      Long expectedRevision, String idempotencyKey) {
+                                      Long expectedRevision, String idempotencyKey, boolean modern) {
         validatePeriod(period);
         long user = requestedUser == 0 ? post.userId() : requestedUser;
         boolean behalf = user != post.userId();
@@ -66,6 +72,10 @@ public class PerfCycleService {
         String key = commands.requireIdempotencyKey(idempotencyKey);
         lock(post.orgId(), period, user);
         FrPerfCycleDO cycle = find(post.orgId(), period, user);
+        var departments = access.taskDepartments(post.orgId(), user);
+        var assigned = PerfCycleTasks.assigned(jdbcTemplate, post.orgId(), period, user, departments);
+        if ((!assigned.isEmpty() || (cycle != null && PerfCycleTasks.modern(JsonUtil.parseMap(cycle.getSubmission())))) && !modern)
+            throw upgrade();
         Map<String, Object> input = input(period, user, note, expectedRevision);
         if (replayed(post, cycle, key, "perf-cycle-submit", input)) {
             access.require(post, behalf);
@@ -75,24 +85,34 @@ public class PerfCycleService {
         if (cycle != null && FrPerfCycleDO.STATUS_REVIEWED.equals(cycle.getStatus())) {
             throw exception(CYCLE_ACTION_INVALID, "本周期已复核通过");
         }
-        FrPerfGoalDO goal = goals.selectByPeriod(post.orgId(), period);
-        if (goal == null || goalService.targetForUser(goal, user, "business") == null
-                && goalService.targetForUser(goal, user, "engineering") == null
-                && goalService.targetForUser(goal, user, "finance") == null) {
-            throw exception(PERF_INPUT_INVALID, "请先由老板设置本月目标后再提交复核");
-        }
-        List<PerfMetrics.SourceRow> facts = personalFacts(post, period, user);
-        String signature = PerfMetrics.sourceSignature(facts);
+        if (cycle != null && FrPerfCycleDO.STATUS_PENDING_REVIEW.equals(cycle.getStatus())
+                && !assigned.isEmpty() && !PerfCycleTasks.modern(JsonUtil.parseMap(cycle.getSubmission())))
+            throw exception(CYCLE_ACTION_INVALID).setMessage("旧目标正在复核，请先退回");
         long revision = cycle == null ? 1 : cycle.getRevision() + 1;
         Map<String, Object> submission = new LinkedHashMap<>();
         submission.put("userId", String.valueOf(user));
         submission.put("revision", revision);
         submission.put("note", StrUtil.trim(note));
         submission.put("at", java.time.OffsetDateTime.now().toString());
-        submission.put("actuals", PerfMetrics.departmentMetrics(facts));
+        List<PerfMetrics.SourceRow> facts;
+        if (assigned.isEmpty()) {
+            FrPerfGoalDO goal = goals.selectByPeriod(post.orgId(), period);
+            if (goal == null || goalService.targetForUser(goal, user, "business") == null
+                    && goalService.targetForUser(goal, user, "engineering") == null
+                    && goalService.targetForUser(goal, user, "finance") == null)
+                throw exception(PERF_INPUT_INVALID).setMessage("请先由老板下发绩效任务或设置目标");
+            facts = personalFacts(post, period, user);
+            submission.put("actuals", PerfMetrics.departmentMetrics(facts));
+            submission.put("goalVersion", goal.getVersion());
+            submission.put("goals", personalGoals(goal, user));
+        } else {
+            facts = boundFacts(post, period, user, assigned);
+            submission.put("mode", PerfCycleTasks.MODE);
+            submission.put("tasks", PerfCycleTasks.freeze(assigned, facts));
+            if (!departments.equals(access.taskDepartments(post.orgId(), user))) throw exception(PERFORMANCE_FORBIDDEN);
+        }
+        String signature = PerfMetrics.sourceSignature(facts);
         submission.put("sourceSignature", signature);
-        submission.put("goalVersion", goal.getVersion());
-        submission.put("goals", personalGoals(goal, user));
         submission.put("sources", PerfCycleEvidence.freeze(new NamedParameterJdbcTemplate(jdbcTemplate), post.orgId(), facts));
         submission.put("history", history(cycle));
         long id = cycle == null ? cn.hutool.core.util.IdUtil.getSnowflakeNextId() : cycle.getId();
@@ -112,14 +132,25 @@ public class PerfCycleService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> review(PostSnapshot post, String period, long user, boolean approve, String note, Long expectedRevision, String idempotencyKey) {
+        return review(post, period, user, approve, note, expectedRevision, idempotencyKey, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> review(PostSnapshot post, String period, long user, boolean approve,
-                                      String note, Long expectedRevision, String idempotencyKey) {
+                                      String note, Long expectedRevision, String idempotencyKey, boolean modern) {
         validatePeriod(period);
         access.require(post, true);
         if (user == post.userId()) throw exception(PERFORMANCE_FORBIDDEN);
         String key = commands.requireIdempotencyKey(idempotencyKey);
         lock(post.orgId(), period, user);
         FrPerfCycleDO cycle = requireCycle(post, period, user);
+        var submission = JsonUtil.parseMap(cycle.getSubmission());
+        boolean taskMode = PerfCycleTasks.modern(submission);
+        if (taskMode && !modern) throw upgrade();
+        if (taskMode && expectedRevision == null) throw new ServiceException(409, "请重新读取绩效提交版本");
+        if (approve && PerfCycleTasks.pending(submission))
+            throw exception(CYCLE_ACTION_INVALID).setMessage("绩效原单待核，请退回核实后重提");
         Map<String, Object> input = input(period, user, note, expectedRevision);
         input.put("approve", approve);
         if (replayed(post, cycle, key, "perf-cycle-review", input)) {
@@ -130,17 +161,23 @@ public class PerfCycleService {
         if (!FrPerfCycleDO.STATUS_PENDING_REVIEW.equals(cycle.getStatus())) {
             throw exception(CYCLE_ACTION_INVALID, "周期不在待复核状态");
         }
-        List<PerfMetrics.SourceRow> facts = personalFacts(post, period, user);
-        Map<String, Object> submission = JsonUtil.parseMap(cycle.getSubmission());
+        var departments = access.taskDepartments(post.orgId(), user);
+        var assigned = PerfCycleTasks.assigned(jdbcTemplate, post.orgId(), period, user, departments);
+        if (!taskMode && approve && !assigned.isEmpty())
+            throw exception(CYCLE_ACTION_INVALID).setMessage("有已下发任务未纳入复核，请退回并用新版重提");
+        List<PerfMetrics.SourceRow> facts = taskMode ? boundFacts(post, period, user, assigned) : personalFacts(post, period, user);
         boolean changed = !PerfMetrics.sourceSignature(facts).equals(cycle.getSourceSignature());
         if (submission != null && submission.containsKey("sources")) {
             changed |= !Objects.equals(submission.get("sources"),
                     PerfCycleEvidence.freeze(new NamedParameterJdbcTemplate(jdbcTemplate), post.orgId(), facts));
         }
-        boolean goalsChanged = submission != null && submission.containsKey("goals")
-                && !Objects.equals(submission.get("goals"), personalGoals(goals.selectByPeriod(post.orgId(), period), user));
+        boolean goalsChanged = taskMode
+                ? !Objects.equals(submission.get("tasks"), PerfCycleTasks.freeze(assigned, facts))
+                    || !departments.equals(access.taskDepartments(post.orgId(), user))
+                : submission != null && submission.containsKey("goals")
+                    && !Objects.equals(submission.get("goals"), personalGoals(goals.selectByPeriod(post.orgId(), period), user));
         boolean accepted = approve && !changed && !goalsChanged;
-        String reason = changed ? "提交后来源已变化，请退回重提" : goalsChanged ? "提交后个人目标已变化，请退回重提" : StrUtil.nullToEmpty(note);
+        String reason = changed ? "提交后来源已变化，请退回重提" : goalsChanged ? "提交后任务、证据或岗位已变化，请退回重提" : StrUtil.nullToEmpty(note);
         Map<String, Object> review = new LinkedHashMap<>();
         review.put("result", accepted ? "通过" : "退回");
         review.put("reason", reason);
@@ -165,6 +202,8 @@ public class PerfCycleService {
         if (userId == post.userId()) throw exception(PERFORMANCE_FORBIDDEN);
         lock(post.orgId(), period, userId);
         FrPerfCycleDO cycle = requireCycle(post, period, userId);
+        if (PerfTaskFacts.boundKey(StrUtil.trim(sourceKey)))
+            throw exception(CYCLE_ACTION_INVALID).setMessage("请在业务原单更正此绩效来源");
         Map<String, Object> appealPayload = Map.of("period", period, "userId", userId, "adopt", adopt,
                 "sourceKey", StrUtil.nullToEmpty(sourceKey), "excluded", excluded, "note", StrUtil.nullToEmpty(note));
         var replayed = commands.replayed(post, idempotencyKey, appealPayload);
@@ -194,10 +233,28 @@ public class PerfCycleService {
     }
 
     public List<Map<String, Object>> list(PostSnapshot post, String period) {
+        return list(post, period, false);
+    }
+
+    public List<Map<String, Object>> list(PostSnapshot post, String period, boolean modern) {
         validatePeriod(period);
         boolean manager = access.require(post, false);
-        var result = rows(post.orgId(), period, manager ? null : post.userId()).stream()
-                .map(cycle -> view(cycle, post, manager)).toList();
+        var records = rows(post.orgId(), period, manager ? null : post.userId());
+        if (!modern && !manager && (records.isEmpty() || FrPerfCycleDO.STATUS_RETURNED.equals(records.get(0).getStatus()))
+                && !PerfCycleTasks.assigned(jdbcTemplate, post.orgId(), period, post.userId(),
+                access.taskDepartments(post.orgId(), post.userId())).isEmpty()) {
+            throw upgrade();
+        }
+        var result = records.stream().map(cycle -> {
+                    Map<String, Object> row = view(cycle, post, manager);
+                    if (!modern && PerfCycleTasks.modern(JsonUtil.parseMap(cycle.getSubmission()))) {
+                        row.put("submission", "{\"snapshotUnavailable\":true,\"message\":\"请更新小程序再复核绩效任务\"}");
+                        row.put("adjustments", null);
+                        row.put("canReview", false);
+                        row.put("canApprove", false);
+                    }
+                    return row;
+                }).toList();
         access.require(post, manager);
         return result;
     }
@@ -215,8 +272,21 @@ public class PerfCycleService {
         view.put("revision", row.getRevision());
         view.put("status", row.getStatus());
         view.put("canReview", manager && row.getUserId() != post.userId() && FrPerfCycleDO.STATUS_PENDING_REVIEW.equals(row.getStatus()));
-        view.put("submission", row.getSubmission());
-        view.put("adjustments", row.getAdjustments());
+        var snapshot = JsonUtil.parseMap(row.getSubmission());
+        view.put("canApprove", Boolean.TRUE.equals(view.get("canReview")) && !PerfCycleTasks.pending(snapshot));
+        Set<String> departments = manager ? Set.of() : access.taskDepartments(post.orgId(), row.getUserId());
+        boolean hidden = !manager && !PerfCycleTasks.visible(snapshot, departments);
+        boolean protectedHistory = false;
+        if (!manager && snapshot != null && snapshot.get("history") instanceof List<?> history) {
+            var visibleHistory = history.stream()
+                    .filter(h -> h instanceof Map<?, ?> previous && previous.get("submission") instanceof Map<?, ?> old
+                            && PerfCycleTasks.visible(old, departments)).toList();
+            protectedHistory = visibleHistory.size() != history.size();
+            snapshot.put("history", visibleHistory);
+        }
+        view.put("submission", hidden ? "{\"snapshotUnavailable\":true}" :
+                protectedHistory ? JsonUtils.toJsonString(snapshot) : row.getSubmission());
+        view.put("adjustments", hidden || protectedHistory ? null : row.getAdjustments());
         view.put("review", row.getReview());
         return view;
     }
@@ -288,8 +358,19 @@ public class PerfCycleService {
     }
 
     private void lock(long company, String period, long user) {
-        jdbcTemplate.query("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", rs -> {},
-                "perf-cycle:" + company + ":" + period + ":" + user);
+        PerfCycleTasks.lockAssignees(jdbcTemplate, company, period, user);
+    }
+
+    private static ServiceException upgrade() {
+        return new ServiceException(409, "请更新小程序再办理绩效任务复核");
+    }
+
+    private List<PerfMetrics.SourceRow> boundFacts(PostSnapshot post, String period, long user,
+                                                  List<PerfCycleTasks.Task> tasks) {
+        var types = tasks.stream().map(PerfCycleTasks.Task::type).filter(t -> !"manual".equals(t)).distinct().toList();
+        if (types.isEmpty()) return List.of();
+        return metrics.taskSources(post, period, adjustmentsOf(post, period), types).stream()
+                .filter(fact -> Objects.equals(fact.userId(), user) && types.contains(fact.type())).toList();
     }
 
     /** A legacy review without a version can only refer to the first, never replaced, submission. */

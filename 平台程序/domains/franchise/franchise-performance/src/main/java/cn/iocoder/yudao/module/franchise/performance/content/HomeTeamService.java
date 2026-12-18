@@ -18,16 +18,9 @@ public class HomeTeamService {
     private static final String CFG="WITH cfg AS (SELECT ?::bigint org,?::date begin_date,?::date end_date,(now() AT TIME ZONE 'Asia/Shanghai')::date today), ";
     /** 跟进待办与 CRM 同口径；暂缓客户保留原日期及客户归属，但不进入催办。 */
     private static final String ACTIVE_FOLLOWUP="NOT EXISTS(SELECT 1 FROM fr_customer_workflow w WHERE w.customer_id=c.id AND w.company_id=c.company_id AND w.status IN ('LOST','PAUSED'))";
-    private static final String CUSTOMERS="""
-        customers AS (SELECT * FROM fr_customer WHERE company_id=(SELECT org FROM cfg)),
-        facts AS (
-          SELECT c.owner_user_id member,'customers' kind,c.id::text id,c.name title,c.summary note,c.id::text customer_id,NULL::text project_id,NULL::text node_id FROM customers c
-          UNION ALL SELECT c.owner_user_id,'followups',c.id::text,c.name,c.summary,c.id::text,NULL,NULL FROM customers c,cfg
-            WHERE (c.last_follow_at IS NULL OR c.next_visit_date<=cfg.today) AND %ACTIVE_FOLLOWUP%
-          UNION ALL SELECT DISTINCT x.member,'visitCustomers',c.id::text,c.name,'本月登记接待',c.id::text,NULL,NULL
-          FROM (
+    static final String ACTUAL_VISITS="""
             -- 月份取当前有效接待日期；最初确认接待的员工保留归属，代改人不获业绩。
-            SELECT original.actor_user_id member,w.customer_id,w.company_id
+            SELECT original.actor_user_id member,w.customer_id,w.company_id,s.occurred_on fact_on
             FROM fr_customer_workflow_step s
             JOIN fr_customer_workflow w ON w.id=s.workflow_id AND w.company_id=s.company_id
             JOIN LATERAL (
@@ -40,9 +33,19 @@ public class HomeTeamService {
             WHERE w.company_id=cfg.org AND s.step_code='INTRODUCTION' AND s.status='COMPLETED'
               AND s.occurred_on>=cfg.begin_date AND s.occurred_on<cfg.end_date
             UNION ALL
-            SELECT f.author_user_id,f.customer_id,f.company_id FROM fr_customer_follow f CROSS JOIN cfg
+            SELECT f.author_user_id,f.customer_id,f.company_id,f.occurred_on FROM fr_customer_follow f CROSS JOIN cfg
             WHERE f.company_id=cfg.org AND f.contact_kind='VISIT'
               AND f.occurred_on>=cfg.begin_date AND f.occurred_on<cfg.end_date
+        """;
+    private static final String CUSTOMERS="""
+        customers AS (SELECT * FROM fr_customer WHERE company_id=(SELECT org FROM cfg)),
+        facts AS (
+          SELECT c.owner_user_id member,'customers' kind,c.id::text id,c.name title,c.summary note,c.id::text customer_id,NULL::text project_id,NULL::text node_id FROM customers c
+          UNION ALL SELECT c.owner_user_id,'followups',c.id::text,c.name,c.summary,c.id::text,NULL,NULL FROM customers c,cfg
+            WHERE (c.last_follow_at IS NULL OR c.next_visit_date<=cfg.today) AND %ACTIVE_FOLLOWUP%
+          UNION ALL SELECT DISTINCT x.member,'visitCustomers',c.id::text,c.name,'本月登记接待',c.id::text,NULL,NULL
+          FROM (
+        """+ACTUAL_VISITS+"""
           ) x JOIN customers c ON c.id=x.customer_id AND c.company_id=x.company_id)
         """;
     private static final String PROJECTS="""
