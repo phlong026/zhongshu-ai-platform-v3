@@ -332,3 +332,19 @@ test('真实提成核对阶段可直达原单，关闭或等待补款时不伪�
  assert.equal(H.mergeReviews(initial,[P.commissionRowView(raw,'owner')]).items.length,0);
  assert.deepEqual(H.mergeReviews(initial,null,true).failedDomains,['提成复核']);
 });
+
+for(const [role,label] of [['sales','业务'],['finance','财务']])test(label+'待办保留服务端先后、已核期次与原单，等待事项不能办理',()=>{
+ const todos=require('../miniprogram/utils/platform-todos'),ctx={postKey:role,sessionGen:3,loadGen:1};
+ const sale=role==='sales';
+ const item=sale?{key:'fr-sale:stage-pending:73',appPath:'/pages/workflow/index?view=contract&id=27'}:
+   {key:'fr-fin:bank-confirm:73',appPath:'/pages/admin/finance-desk/index?view=flows'};
+ const first={...item,title:'先办理',actionable:true};
+ const second={key:role+':source:42',title:'再办理',actionable:true,appPath:'/pages/workflow/index?id=42'};
+ const wait={key:role+':waiting:9',title:'等待',actionable:false,appPath:'/pages/home/index'};
+ const {state}=todos.applyResponse(todos.initialState(),{items:[first,first,second,wait],actionableCount:2,failedDomains:[]},ctx,ctx);
+ assert.equal(state.count,2);
+ const {c,events}=component(state.rows,role,'home',false,!sale);c.toggle();
+ assert.deepEqual(Array.from(c.data.visibleRows,r=>r.title),['先办理','再办理','等待']);
+ for(const index of [0,2])c.activate({currentTarget:{dataset:{index}}});
+ assert.equal(events.length,1);assert.equal(events[0].detail.item.path,first.appPath+(sale?'&todoStageId=73':''));
+});
