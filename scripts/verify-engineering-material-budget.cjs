@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { connect, render } = require('./role-page-runtime.cjs');
 const auth = require('../miniprogram/api/auth');
@@ -13,6 +14,11 @@ const source={projectId,name:'云溪自建房',projectStatus:'IN_PROGRESS',state
 const cost={...line,planId:'1000000000000000311',materialId:'1000000000000000322',
   receipts:'1234',grossCents:'3000000',reductionCents:'0',actualCents:'3000000'};
 const e=dataset=>({currentTarget:{dataset}});
+
+test('材料预算表格避免使用微信编译器拒绝的通配子选择器', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../miniprogram/pages/build/material-budget/index.wxss'), 'utf8');
+  assert.equal(css.replaceAll(' ', '').includes('>*'), false);
+});
 
 test('项目累计不代替期间指标：未入库、缺证、未匹配、越权均不报 0% 或节省',()=>{
   const detail=(costs,patch={})=>B.detail({...source,costs,...patch},projectId);
