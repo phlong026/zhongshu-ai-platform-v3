@@ -48,12 +48,15 @@ public class MaterialReturnResolutionService {
     private record Refund(long id, long payment, long amount, LocalDate date, String txnTail, String funding, Long ownerMovement) {}
     private record Adjustment(long version, long after, long reduction) {}
     private record Basis(Source src, long version, List<Payment> payments, List<Term> terms, List<Refund> refunds,
-                         long paid, long unlinked, Adjustment adjustment, String token) {
+                         long paid, long unlinked, Adjustment adjustment, boolean partialOffsetProven, String token) {
         boolean sane() { return src.eligible && paid>=0 && paid<=src.total && unlinked==0
                 && payments.stream().allMatch(p->"COMPANY".equals(p.funding))
                 && refunds.stream().allMatch(f->"COMPANY".equals(f.funding)); }
         boolean none() { return sane() && adjustment==null && refunds.stream().allMatch(f->f.ownerMovement!=null); }
-        boolean unpaid() { return sane() && payments.isEmpty() && adjustment!=null; }
+        boolean adjustmentOnly() {
+            return sane() && adjustment!=null && (payments.isEmpty() || partialOffsetProven
+                    && refunds.stream().allMatch(f->f.ownerMovement!=null && f.ownerMovement!=src.movement));
+        }
         long supplementRemaining() { return sane() && src.pending ? src.total-paid : 0; }
         List<Refund> availableRefunds() {
             if (!sane() || adjustment==null) return List.of();
@@ -109,7 +112,7 @@ public class MaterialReturnResolutionService {
                 :List.<RefundOption>of();
         long supplementRemaining=usable?b.supplementRemaining():0;
         return new Detail(id(o.movement),id(o.project),o.projectName,o.materialName,o.quantity,o.unit,o.supplier,id(o.payable),
-                o.total,b.paid,b.version,b.token,state,usable&&b.none(),usable&&b.unpaid(),
+                o.total,b.paid,b.version,b.token,state,usable&&b.none(),usable&&b.adjustmentOnly(),
                 b.adjustment==null?null:b.adjustment.reduction,write&&o.eligible&&!o.pending,
                 supplementRemaining>0,supplementRemaining>0?supplementRemaining:null,refunds,history);
     }
@@ -186,7 +189,7 @@ public class MaterialReturnResolutionService {
                 if (!b.none()) throw invalid("仍有未核清的退款或余额，不能选择无账务变化");
             }
             case "ADJUSTMENT" -> {
-                if (!b.unpaid()) throw invalid("未找到原应付已核实的调减，或该采购已发生付款");
+                if (!b.adjustmentOnly()) throw invalid("不能证明整笔退料仅冲减同一原应付的未付余额");
                 selected=b.adjustment;
                 cents=selected.reduction;
             }
@@ -257,7 +260,7 @@ public class MaterialReturnResolutionService {
         long version=Objects.requireNonNull(jdbc.queryForObject("""
             SELECT COALESCE(max(version),0) FROM fr_fin_material_return_resolution WHERE company_id=? AND movement_id=?
             """,Long.class,org,movement));
-        if (!src.eligible) return new Basis(src,version,List.of(),List.of(),List.of(),0,0,null,"");
+        if (!src.eligible) return new Basis(src,version,List.of(),List.of(),List.of(),0,0,null,false,"");
         var terms=jdbc.query("""
             SELECT version,total_cents,kind,effective_date FROM fr_fin_payable_terms WHERE company_id=? AND payable_id=?
             ORDER BY effective_date DESC,(kind='ADJUST') DESC,version DESC
@@ -287,16 +290,46 @@ public class MaterialReturnResolutionService {
             unlinked+=Math.max(0,p.unlinked-returned);
         }
         Adjustment a=adjustment(org,src,terms);
-        String token=DigestUtil.sha256Hex(JsonUtils.toJsonString(List.of(src,version,terms,payments,refunds,a==null?"":a)));
-        return new Basis(src,version,payments,terms,refunds,paid,unlinked,a,token);
+        boolean partialOffset=!payments.isEmpty() && a!=null && exactReturnOffset(org,src,a);
+        String token=DigestUtil.sha256Hex(JsonUtils.toJsonString(List.of(src,version,terms,payments,refunds,a==null?"":a,partialOffset)));
+        return new Basis(src,version,payments,terms,refunds,paid,unlinked,a,partialOffset,token);
+    }
+
+    // Without a cash refund, a partially paid purchase needs an identifiable return of this value.
+    private boolean exactReturnOffset(long org, Source src, Adjustment a) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS (SELECT 1 FROM fr_eng_supply s
+              JOIN fr_fin_payable q ON q.company_id=s.company_id AND q.id=s.payable_id
+              JOIN fr_eng_material m ON m.id=s.material_id AND m.project_id=s.project_id AND m.company_id=s.company_id
+              JOIN fr_eng_material_movement r ON r.company_id=s.company_id AND r.project_id=s.project_id AND r.material_id=s.material_id
+              JOIN fr_fin_payable_terms t ON t.company_id=q.company_id AND t.payable_id=q.id AND t.version=?
+              CROSS JOIN LATERAL (
+                SELECT bool_or(k.pending AND round(v.quantity*s.unit_price_cents)=?) competing,
+                       coalesce(sum(last.settled_cents) FILTER (WHERE NOT k.pending AND last.outcome IN ('REFUND','ADJUSTMENT')),0) settled
+                FROM fr_eng_material_movement v
+                CROSS JOIN LATERAL (SELECT
+            """ + PENDING + """
+                    AS pending) k
+                LEFT JOIN LATERAL (SELECT x.settled_cents,x.outcome FROM fr_fin_material_return_resolution x
+                    WHERE x.company_id=v.company_id AND x.movement_id=v.id ORDER BY x.version DESC LIMIT 1) last ON NOT k.pending
+                WHERE v.company_id=r.company_id AND v.project_id=r.project_id AND v.material_id=r.material_id
+                  AND v.id<>r.id AND v.kind='RETURN' AND v.settlement_status='PENDING_SETTLE'
+              ) other
+              WHERE s.company_id=? AND s.id=? AND q.id=? AND r.id=? AND t.created_at>=r.create_time
+                AND nullif(btrim(s.supplier),'')=q.recipient AND s.terms_at IS NOT NULL AND nullif(btrim(s.basis),'') IS NOT NULL
+                AND s.unit_price_cents>0 AND r.quantity>0 AND round(r.quantity*s.unit_price_cents)=?
+                AND NOT coalesce(other.competing,false) AND m.quantity=s.quantity
+                AND round(m.quantity*s.unit_price_cents)+s.freight_cents-other.settled=q.total_cents+?)
+            """,Boolean.class,a.version,a.reduction,org,src.supply,src.payable,src.movement,a.reduction,a.reduction));
     }
 
     private Adjustment adjustment(long org, Source src, List<Term> terms) {
         if (terms.size()<2) return null;
         Term current=terms.get(0);
         if (!"ADJUST".equals(current.kind) || current.amount!=src.total || current.version<=0) return null;
-        Term before=terms.stream().filter(t->t.version<current.version).findFirst().orElse(null);
-        if (before==null || "LEGACY".equals(before.kind) || before.amount<=current.amount) return null;
+        // Terms already follow effective business order: a later CORRECT restates the original basis.
+        Term before=terms.get(1);
+        if ("LEGACY".equals(before.kind) || before.amount<=current.amount) return null;
         List<Long> occupied=jdbc.queryForList("""
             SELECT movement_id FROM fr_fin_material_return_claim
             WHERE company_id=? AND evidence_kind='TERM' AND source_id=? AND source_version=?
