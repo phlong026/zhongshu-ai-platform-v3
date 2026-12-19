@@ -211,7 +211,7 @@ public class EngCollectionService {
                 && terms.stream().anyMatch(t -> alias.equals(t.getStage())) ? alias : stage;
     }
 
-    record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
+    public record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
 
     private static final String PROJECT_CASH_READ_SCOPE = """
                 WITH cfg AS (SELECT ?::bigint org,?::date today),
@@ -244,7 +244,7 @@ public class EngCollectionService {
         }, companyId, LocalDate.now(COLLECTION_BUSINESS_ZONE), projectId);
     }
 
-    static Map<String, LegacyTerm> legacyTerms(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate, long companyId, long projectId) {
+    public static Map<String, LegacyTerm> legacyTerms(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate, long companyId, long projectId) {
         String sql = PROJECT_CASH_READ_SCOPE + ", " + ContractCashSql.ATTRIBUTION
                 + ", " + ContractCashSql.ENGINEERING_AGREEMENTS
                 + ", " + LEGACY_COLLECTION_NET + """

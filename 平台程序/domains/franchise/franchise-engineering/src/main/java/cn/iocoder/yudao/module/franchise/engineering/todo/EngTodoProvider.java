@@ -1,9 +1,8 @@
 package cn.iocoder.yudao.module.franchise.engineering.todo;
 
 import cn.iocoder.yudao.module.franchise.engineering.content.EngPaymentDates;
-import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionDO;
-import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionMapper;
-import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionTermDO;
+import cn.iocoder.yudao.module.franchise.engineering.content.EngCollectionService;
+import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionTermMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngFollowupDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngFollowupMapper;
@@ -32,19 +31,17 @@ public class EngTodoProvider implements TodoProvider {
 
     private final FrEngProjectMapper projects;
     private final FrEngCollectionTermMapper collectionTerms;
-    private final FrEngCollectionMapper collections;
     private final FrEngPlanNodeMapper planNodes;
     private final FrEngFollowupMapper followups;
     private final cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages;
     private final JdbcTemplate jdbc;
 
     public EngTodoProvider(FrEngProjectMapper projects, FrEngCollectionTermMapper collectionTerms,
-                           FrEngCollectionMapper collections, FrEngPlanNodeMapper planNodes,
+                           FrEngPlanNodeMapper planNodes,
                            FrEngFollowupMapper followups,
                            cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages, JdbcTemplate jdbc) {
         this.projects = projects;
         this.collectionTerms = collectionTerms;
-        this.collections = collections;
         this.planNodes = planNodes;
         this.followups = followups;
         this.unifiedStages = unifiedStages;
@@ -88,14 +85,35 @@ public class EngTodoProvider implements TodoProvider {
                 }
             }
             Long contractId=project.getSaleContractId()!=null?project.getSaleContractId():project.getCustomerId()==null?null:unifiedStages.activeContractId(post,project.getCustomerId());
-            var current=contractId==null?java.util.List.<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance>of():unifiedStages.stageBalances(post,contractId);
+            var current=contractId==null?List.<StageBalance>of():unifiedStages.stageBalances(post,contractId);
+            boolean unknownOpening=false;
             if(current==null || current.isEmpty()) {
-                var cash=collections.selectByProject(post.orgId(),project.getId());
-                current=collectionTerms.selectByProject(post.orgId(),project.getId()).stream().map(t->
-                        new cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance(t.getStage(),t.getAmountCents(),
-                                contractId==null?cash.stream().filter(c->t.getStage().equals(c.getStage())).mapToLong(FrEngCollectionDO::getAmountCents).sum():unifiedStages.stageCollectedCents(post,contractId,t.getStage()))).toList();
+                var terms=collectionTerms.selectByProject(post.orgId(),project.getId());
+                if(contractId!=null) {
+                    current=terms.stream().map(t->new StageBalance(t.getStage(),t.getAmountCents(),
+                            unifiedStages.stageCollectedCents(post,contractId,t.getStage()))).toList();
+                } else {
+                    current=new ArrayList<>();
+                    if(terms.stream().anyMatch(t->t.getAmountCents()>0)) {
+                        var agreed=EngCollectionService.legacyTerms(jdbc,post.orgId(),project.getId());
+                        for(var entry:agreed.entrySet()) {
+                            var stage=entry.getKey();
+                            var term=entry.getValue();
+                            if(!term.needsReview()) {
+                                current.add(new StageBalance(stage,term.expected(),term.confirmed()));
+                            } else {
+                                // Missing or multiply linked evidence is not unpaid money.
+                                unknownOpening|=EngPaymentDates.beforeStart(null,stage);
+                                todos.add(new TodoItem(domain(),"eng-collect:"+project.getId()+":"+stage,
+                                        stageTitle(stage)+"原收据待核 · "+project.getName(),"review",null,false,null,
+                                        "/pages/build/record/index?id="+project.getId()+"&view=payments&stage="+
+                                                java.net.URLEncoder.encode(stage,java.nio.charset.StandardCharsets.UTF_8),project.getCreateTime()));
+                            }
+                        }
+                    }
+                }
             }
-            if(project.getActualStartAt()==null) {
+            if(project.getActualStartAt()==null && !unknownOpening) {
                 long shortfall=current.stream().filter(b->EngPaymentDates.beforeStart(b.trigger(),b.stage()))
                         .mapToLong(b->Math.max(0,b.expectedCents()-b.collectedCents())).sum();
                 if(shortfall>0) todos.add(new TodoItem(domain(),"fr-eng:gate-shortfall:"+project.getId(),

@@ -190,6 +190,7 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     private EngCollectionService collectionService;
     @Resource
     private EngTodoProvider todoProvider;
+    @jakarta.annotation.Resource private org.mybatis.spring.SqlSessionTemplate testSqlSession;
     @Resource private SalesTodoProvider salesTodoProvider;
     @Resource
     private SaleContractService contracts;
@@ -1281,6 +1282,19 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(stages).anySatisfy(row -> assertThat(row).containsEntry("stage", "TOPPING")
                 .containsEntry("expectedCents", 50000L).containsEntry("confirmedCents", 1000L)
                 .containsEntry("remainingCents", 49000L));
+        var reminders=as(engineer,()->todoProvider.list(engineer));
+        assertThat(reminders).filteredOn(t->t.key().equals("eng-collect:"+legacyId+":SIGN_AFTER")).singleElement()
+                .satisfies(t->assertThat(t.amountCents()).isEqualTo(72000L));
+        assertThat(reminders).filteredOn(t->t.key().equals("fr-eng:gate-shortfall:"+legacyId)).singleElement()
+                .satisfies(t->assertThat(t.amountCents()).isEqualTo(72000L));
+        assertThat(reminders).noneMatch(t->t.key().equals("eng-collect:"+legacyId+":TOPPING"));
+        // Advance this isolated project to the actual roof milestone before checking the outstanding roof instalment.
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=CURRENT_DATE WHERE company_id=? AND id=?",store.orgId(),legacyId);
+        b02CompletedRoof(legacyId);
+        testSqlSession.clearCache(); // JDBC fixture writes bypass the mapper cache in this test transaction.
+        reminders=as(engineer,()->todoProvider.list(engineer));
+        assertThat(reminders).filteredOn(t->t.key().equals("eng-collect:"+legacyId+":TOPPING")).singleElement()
+                .satisfies(t->assertThat(t.amountCents()).isEqualTo(49000L));
     }
 
 
@@ -1322,6 +1336,14 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(engineer,()->collectionService.summary(engineer,legacy,true)).get(0))
                 .containsEntry("engineeringAgreementNeedsReview",true)
                 .containsEntry("expectedCents",60000L).doesNotContainKeys("stageId","confirmedCents","remainingCents");
+        var reminders=as(engineer,()->todoProvider.list(engineer));
+        assertThat(reminders).filteredOn(t->t.key().equals("eng-collect:"+legacy+":START")).singleElement().satisfies(t->{
+            assertThat(t.amountCents()).isNull();
+            assertThat(t.title()).contains("待核");
+            assertThat(t.appPath()).contains("id="+legacy).contains("view=payments");
+            assertThat(t.actionable()).isFalse();
+        });
+        assertThat(reminders).noneMatch(t->t.key().equals("fr-eng:gate-shortfall:"+legacy));
     }
 
     @Test
