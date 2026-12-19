@@ -1950,6 +1950,35 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 salesBalance.stream().map(row->List.of(row.get("amountCents"),row.get("collectedCents"),row.get("balanceCents"))).toList());
     }
 
+    @Test void monthlyReviewFollowsActualBackdatedCashAndRefundWithoutWritingAnotherLedgerEntry() {
+        LocalDate prior=java.time.YearMonth.from(today()).minusMonths(2).atEndOfMonth();
+        String month=java.time.YearMonth.from(prior).toString();
+        var store=finance.orgId();
+        java.util.function.LongFunction<Long> record=amount->as(finance,()->financeReceipts.register(finance,key(),
+                new cn.iocoder.yudao.module.franchise.finance.FinReceiptService.RegisterCommand(
+                        "manual",null,"隔离测试收款",amount,prior,"cash",null,null,null,null,null,null)));
+        long first=record.apply(50_000L);
+        var initial=(Map<?,?>)as(finance,()->operatingReport.monthReconciliation(finance,month)).get("current");
+        String old=(String)initial.get("sourceSignature"),originalKey=key();
+        as(finance,()->operatingReport.reconcile(finance,month,old,originalKey));
+        assertThat(as(finance,()->operatingReport.list(finance))).isEmpty();
+        record.apply(10_000L);
+        as(finance,()->financeRefunds.register(finance,key(),new FinRefundService.RegisterCommand(
+                first,5_000L,"隔离验证原收款退款",prior,key(),null,null)));
+        assertThat(as(finance,()->operatingReport.list(finance))).singleElement().satisfies(item->
+                assertThat(item.appPath()).endsWith("tab=reconcile&month="+month));
+        assertThat(as(sales,()->operatingReport.list(sales))).isEmpty();
+        as(finance,()->operatingReport.reconcile(finance,month,old,originalKey));
+        var changed=as(finance,()->operatingReport.monthReconciliation(finance,month));
+        var current=(Map<?,?>)changed.get("current");var confirmed=(Map<?,?>)changed.get("confirmed");
+        assertThat(current.get("netCents")).isEqualTo(55_000L);
+        assertThat(confirmed.get("netCents")).isEqualTo(50_000L);
+        as(finance,()->operatingReport.reconcile(finance,month,(String)current.get("sourceSignature"),key()));
+        assertThat(as(finance,()->operatingReport.list(finance))).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,store)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_refund WHERE company_id=?",Long.class,store)).isOne();
+    }
+
     @Test void a03SingleAllocatedReceiptBalancesAgreeAcrossReadSurfacesWithoutOpeningTheWriteLimit() throws Exception {
         LocalDate businessDay=today();
         LocalDate priorEnd=java.time.YearMonth.from(businessDay).minusMonths(1).atEndOfMonth();
