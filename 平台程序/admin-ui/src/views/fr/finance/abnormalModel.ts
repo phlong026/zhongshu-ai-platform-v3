@@ -11,13 +11,11 @@ export const ABNORMAL_DIRECTIONS = ['客户收款', '客户退款', '支出退�
 export const DIRECTION_LINK_TYPE: Record<string, string> = {
   客户收款: 'receipt',
   客户退款: 'refund',
-  支出退回: 'payment'
+  支出退回: 'refund'
 }
 
-export const LINK_TYPE_LABEL: Record<string, string> = {
-  receipt: '收款单',
-  refund: '客户退款',
-  payment: '付款单'
+export function linkLabelFor(direction?: string | null): string {
+  return ({ 客户收款: '收款单', 客户退款: '客户退款单', 支出退回: '支出退款单' } as Record<string,string>)[direction || ''] || '未知单据'
 }
 
 export const ABNORMAL_METHODS = [

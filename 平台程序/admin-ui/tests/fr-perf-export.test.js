@@ -112,6 +112,7 @@ function loadPage(roleCode, perfApi) {
           }
         }
       }
+      if (name === '@/utils/platformIdentity') return { postGeneration: () => 1, isCurrentGeneration: value => value === 1 }
       if (name === '@/store/modules/platformIdentity') {
         return { usePlatformIdentityStore: () => identity }
       }

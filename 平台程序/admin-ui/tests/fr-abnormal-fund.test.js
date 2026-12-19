@@ -41,7 +41,9 @@ test('role gates: register=finance/finance-lead; void=finance-lead/boss/owner', 
 test('direction maps to the only legal linked type', () => {
   assert.equal(model.linkTypeFor('客户收款'), 'receipt')
   assert.equal(model.linkTypeFor('客户退款'), 'refund')
-  assert.equal(model.linkTypeFor('支出退回'), 'payment')
+  assert.equal(model.linkTypeFor('支出退回'), 'refund')
+  assert.equal(model.linkLabelFor('支出退回'), '支出退款单')
+  assert.equal(model.linkLabelFor('客户退款'), '客户退款单')
   assert.equal(model.linkTypeFor('未知'), '')
 })
 
@@ -131,4 +133,30 @@ test('register idempotency key is unique per dialog attempt and prefixed', () =>
   const b = model.newAbnormalRegisterKey()
   assert.match(a, /^abnormal-register:[A-Za-z0-9_-]{1,40}$/)
   assert.notEqual(a, b)
+})
+
+test('real web submitLink recovers only the same refund on the same original, even after losing the response', async () => {
+  const vue = fs.readFileSync(path.join(__dirname, '../src/views/fr/finance/index.vue'), 'utf8')
+  const source = vue.match(/async function submitLink\(\) \{[\s\S]*?\n\}/)[0]
+  const fundId='9100000000000000001', targetId='9100000000000000022'
+  const ref=value=>({value})
+  for (const state of ['accepted', 'pending', 'wrong-original', 'wrong-refund', 'unavailable', 'new-post']) {
+    const writes=[], reads=[]
+    let generation=1
+    const ctx={...model,linkRow:ref({id:fundId,status:'已核待关联',fundDirection:'支出退回'}),linkIdText:ref(targetId),
+      linkBusy:ref(false),linkDialog:ref(true),linkError:ref(''),actionNotice:ref(''),actionError:ref(false),
+      postGeneration:()=>generation,isCurrentGeneration:g=>g===generation,refreshAbnormalAndRecon:async()=>{},
+      linkAbnormalFund:async(id,change)=>{writes.push([id,change.linkedType,change.linkedId]);if(state==='new-post')generation++;throw Error('response lost')},
+      getAbnormalFundOriginal:async id=>{reads.push(id);if(state==='unavailable')throw Error('offline');
+        return {id:state==='wrong-original'?targetId:fundId,status:state==='pending'?'已核待关联':'已关联',
+          linkedType:'refund',linkedId:state==='wrong-refund'?fundId:targetId}}}
+    await vm.runInNewContext('('+source+')()',ctx)
+    assert.deepEqual(writes,[[fundId,'refund',targetId]])
+    assert.deepEqual(reads,state==='new-post'?[]:[fundId])
+    assert.equal(ctx.linkBusy.value,false)
+    assert.equal(ctx.linkDialog.value,state!=='accepted')
+    if(state==='accepted')assert.match(ctx.actionNotice.value,/关联成功/)
+    if(state==='unavailable')assert.match(ctx.actionNotice.value,/暂未核实/)
+    if(state==='new-post')assert.equal(ctx.actionNotice.value,'')
+  }
 })

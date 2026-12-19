@@ -98,10 +98,17 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
     private FranchiseFixture.Store store;
     private PostSnapshot financeA;
 
+    @org.junit.jupiter.api.AfterEach
+    void clearTestTenant() {
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.clear();
+    }
+
     @BeforeEach
     void organization() {
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(1L);
         store = fixture.store();
         financeA = fixture.post(store.orgId(), FINANCE, null);
+        jdbc.update("INSERT INTO system_dept(id,name,tenant_id,status,deleted) VALUES(?,'原单联测门店',1,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id",store.orgId());
         // 独立财务模块不加载销售域迁移。普通收款作废退款时也需确认没有期次归属。
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_sale_stage_receipt(id bigint,company_id bigint,contract_id bigint,receipt_id bigint,stage_id bigint,amount_cents bigint)");
     }
@@ -501,6 +508,73 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     // ========== 项目账已付冲减（R2 复核补充：P1-1 修复锁定） ==========
+
+    @Test
+    void expenseReturnLinksOnlyTheChosenVerifiedSupplierRefundWithoutChangingNetPaid() {
+        long projectId = SEQ.incrementAndGet(), payableId = SEQ.incrementAndGet();
+        jdbc.update("INSERT INTO fr_fin_payable (id,company_id,project_id,total_cents,recipient,status) VALUES(?,?,?,1000000,'供应商','进行中')",
+                payableId, store.orgId(), projectId);
+        long paymentId = SEQ.incrementAndGet();
+        jdbc.update("INSERT INTO fr_fin_payment (id,payable_id,project_id,company_id,amount_cents,status,operator_user_id) VALUES(?,?,?,?,1000000,'已核实',?)",
+                paymentId, payableId, projectId, store.orgId(), financeA.userId());
+        long refundId=as(financeA,()->refundService.registerExpense(financeA,idem(),expense(paymentId,200_000L,"F10-RETURN")));
+        long anomaly=as(financeA,()->abnormalFundService.register(financeA,idem(),new FinAbnormalFundService.RegisterCommand(
+                "支出退回",200_000L,"供应商",projectId,null,null,null,"bank","F10-RETURN","核实退款原单",null)));
+        long clientReceipt=newReceipt(200_000L,FinReceiptService.STATUS_REGISTERED,projectId);
+        long clientRefund=as(financeA,()->refundService.register(financeA,idem(),new FinRefundService.RegisterCommand(
+                clientReceipt,200_000L,"客户退款",LocalDate.of(2026,11,2),null,null,null)));
+        assertThat(as(financeA,()->accountService.projectAccount(store.orgId(),projectId)).paidConfirmed()).isEqualTo(800_000L);
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"payment",paymentId)),ABNORMAL_LINK_TARGET_INVALID);
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",clientRefund)),ABNORMAL_LINK_TARGET_INVALID);
+        asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",refundId));
+        asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",refundId)); // response lost, same claim only
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",clientRefund)),ABNORMAL_FUND_ALREADY_LINKED);
+        var saved=as(financeA,()->abnormalFundService.original(financeA,anomaly));
+        var other=fixture.post(fixture.store().orgId(),FINANCE,null);
+        assertError(()->as(other,()->abnormalFundService.original(other,anomaly)),ABNORMAL_FUND_NOT_FOUND);
+        assertThat(saved.getLinkedType()).isEqualTo("refund");
+        assertThat(saved.getLinkedId()).isEqualTo(refundId);
+        assertThat(as(financeA,()->accountService.projectAccount(store.orgId(),projectId)).paidConfirmed()).isEqualTo(800_000L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_refund WHERE company_id=? AND payment_id=?",Long.class,store.orgId(),paymentId)).isOne();
+    }
+
+    @Test
+    void supplierReturnRequiresALiveScopedRefundAndKeepsLegacyPaymentAnnotationsReadOnly() {
+        // Real historical records for non-default tenants still have SQL default tenant_id=1.
+        jdbc.update("UPDATE system_dept SET tenant_id=72 WHERE id=?",store.orgId());
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(72L);
+        long paymentA=newPayment(200_000L), paymentB=newPayment(200_000L);
+        long project=SEQ.incrementAndGet();
+        jdbc.update("UPDATE fr_fin_payment SET project_id=? WHERE id=?",project,paymentA);
+        long correct=as(financeA,()->refundService.registerExpense(financeA,idem(),expense(paymentA,100_000L,null)));
+        long other=as(financeA,()->refundService.registerExpense(financeA,idem(),expense(paymentB,100_000L,null)));
+        long anomaly=as(financeA,()->abnormalFundService.register(financeA,idem(),new FinAbnormalFundService.RegisterCommand(
+                "支出退回",100_000L,"供应商",project,null,null,null,"bank",null,"选择实际退款原单",null)));
+        assertThat(jdbc.queryForObject("SELECT tenant_id FROM fr_fin_abnormal_fund WHERE id=?",Long.class,anomaly)).isEqualTo(1L);
+        assertThat(as(financeA,()->abnormalFundService.original(financeA,anomaly)).getId()).isEqualTo(anomaly);
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(73L);
+        assertError(()->as(financeA,()->abnormalFundService.original(financeA,anomaly)),ABNORMAL_FUND_NOT_FOUND);
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(72L);
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",other)),ABNORMAL_LINK_TARGET_INVALID);
+        jdbc.update("UPDATE fr_fin_payment SET deleted=TRUE WHERE id=?",paymentA);
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",correct)),ABNORMAL_LINK_TARGET_INVALID);
+        jdbc.update("UPDATE fr_fin_payment SET deleted=FALSE WHERE id=?",paymentA);
+        jdbc.update("UPDATE fr_fin_refund SET deleted=TRUE WHERE id=?",correct);
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",correct)),ABNORMAL_LINK_TARGET_INVALID);
+        jdbc.update("UPDATE fr_fin_refund SET deleted=FALSE WHERE id=?",correct);
+        asRun(financeA,()->refundService.void_(financeA,correct,"退回原单更正"));
+        long replacement=as(financeA,()->refundService.registerExpense(financeA,idem(),
+                new FinRefundService.ExpenseRefundCommand(paymentA,100_000L,"更正退款单",LocalDate.of(2026,11,3),null,null,correct)));
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",correct)),ABNORMAL_LINK_TARGET_INVALID);
+        asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",replacement));
+        assertThat(as(financeA,()->abnormalFundService.original(financeA,anomaly)).getLinkedId()).isEqualTo(replacement);
+        // An annotation made under the previous rule remains visible with its original type and id.
+        jdbc.update("UPDATE fr_fin_abnormal_fund SET status='已关联',linked_type='payment',linked_id=? WHERE id=?",paymentA,anomaly);
+        assertThat(as(financeA,()->abnormalFundService.original(financeA,anomaly)).getLinkedType()).isEqualTo("payment");
+        assertError(()->asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",replacement)),ABNORMAL_FUND_ALREADY_LINKED);
+        jdbc.update("UPDATE fr_fin_abnormal_fund SET deleted=TRUE WHERE id=?",anomaly);
+        assertError(()->as(financeA,()->abnormalFundService.original(financeA,anomaly)),ABNORMAL_FUND_NOT_FOUND);
+    }
 
     @Test
     void projectAccountPaidNetsExpenseRefunds() {

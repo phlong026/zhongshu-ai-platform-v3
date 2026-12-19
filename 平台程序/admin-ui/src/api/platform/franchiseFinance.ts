@@ -261,7 +261,10 @@ export const registerAbnormalFund = (
     headers: { 'Idempotency-Key': idempotencyKey }
   })
 
-/** 转正关联：linkedType 由资金方向唯一决定（receipt/refund/payment）。 */
+/** 新关联：客户收款选收款单；两种退回分别选择实际方向的退款单。 */
+export const getAbnormalFundOriginal = (id: string): Promise<Pick<AbnormalFundRow, 'id' | 'status' | 'linkedType' | 'linkedId'>> =>
+  request.get({ url: `/franchise/finance/abnormal-funds/${id}` })
+
 export const linkAbnormalFund = (
   id: string | number,
   data: { linkedType: string; linkedId: string }

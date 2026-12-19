@@ -156,6 +156,12 @@
             show-overflow-tooltip
           />
           <el-table-column prop="reason" label="原因" min-width="160" show-overflow-tooltip />
+          <el-table-column label="已关联原单" min-width="155">
+            <template #default="{ row }">
+              <span v-if="row.linkedType && row.linkedId">{{ row.linkedType === 'payment' ? '历史付款单' : linkLabelFor(row.fundDirection) }} · {{ row.linkedId }}</span>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
           <el-table-column label="操作" width="130" fixed="right">
             <template #default="{ row }">
               <el-button
@@ -689,7 +695,7 @@
       </p>
       <el-form label-width="96px">
         <el-form-item label="单据类型">
-          <el-tag>{{ LINK_TYPE_LABEL[linkTypeFor(linkRow?.fundDirection)] || '-' }}</el-tag>
+          <el-tag>{{ linkLabelFor(linkRow?.fundDirection) }}</el-tag>
         </el-form-item>
         <el-form-item label="单据编号" required>
           <el-input v-model="linkIdText" placeholder="原单 id（正整数）" />
@@ -726,6 +732,7 @@
 
 <script setup lang="ts">
 import ProjectWorkbench from './ProjectWorkbench.vue'
+import { isCurrentGeneration, postGeneration } from '@/utils/platformIdentity'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { usePlatformIdentityStore } from '@/store/modules/platformIdentity'
@@ -739,6 +746,7 @@ import {
   exportFinanceCsv,
   registerAbnormalFund,
   linkAbnormalFund,
+  getAbnormalFundOriginal,
   voidAbnormalFund,
   getBankFlows,
   getPendingBankReceipts,
@@ -776,7 +784,7 @@ import {
 import {
   ABNORMAL_DIRECTIONS,
   ABNORMAL_METHODS,
-  LINK_TYPE_LABEL,
+  linkLabelFor,
   buildRegisterCommand,
   canRegisterAbnormal,
   canVoidAbnormal,
@@ -1071,7 +1079,7 @@ function openLink(row: AbnormalFundRow) {
 }
 
 async function submitLink() {
-  if (!linkRow.value) return
+  if (linkBusy.value || !linkRow.value) return
   linkError.value = linkTargetError(linkIdText.value)
   if (linkError.value) return
   const linkedType = linkTypeFor(linkRow.value.fundDirection)
@@ -1084,24 +1092,34 @@ async function submitLink() {
     await refreshAbnormalAndRecon().catch(() => undefined)
     return
   }
+  const fundId = linkRow.value.id, linkedId = linkIdText.value.trim(), generation = postGeneration()
+  const sameOriginal = () => isCurrentGeneration(generation) && linkRow.value?.id === fundId
   linkBusy.value = true
   let written = false
   try {
     // 19 位单据 id 必须原样作为字符串传给后端 Long，Number() 会丢精度。
-    await linkAbnormalFund(linkRow.value.id, {
+    await linkAbnormalFund(fundId, {
       linkedType,
-      linkedId: linkIdText.value.trim()
+      linkedId
     })
+    if (!sameOriginal()) { linkBusy.value = false; return }
     written = true
     linkDialog.value = false
   } catch {
-    linkError.value = ''
+    // A missing response is not a failed write. Query this exact original, never another same-amount row.
+    if (!sameOriginal()) { linkBusy.value = false; return }
+    const original = await getAbnormalFundOriginal(fundId).catch(() => null)
+    if (!sameOriginal()) { linkBusy.value = false; return }
+    written = original?.status === '已关联' && original.linkedType === linkedType && String(original.id) === String(fundId) && String(original.linkedId) === linkedId
+    if (written) linkDialog.value = false
+    else linkError.value = original ? '请核对原单状态及编号后再操作' : '关联结果暂未核实，请刷新核对原单，不要重复提交'
   }
   try {
     if (written) {
       const refreshed = await refreshAbnormalAndRecon()
         .then(() => true)
         .catch(() => false)
+      if (!sameOriginal()) return
       actionNotice.value = refreshed
         ? '关联成功（仅标注，不影响有效账）'
         : '关联已成功，列表刷新失败，请手动刷新'
@@ -1110,9 +1128,8 @@ async function submitLink() {
       const refreshed = await refreshAbnormalAndRecon()
         .then(() => true)
         .catch(() => false)
-      actionNotice.value = refreshed
-        ? '关联失败：原单不存在、已被占用或状态不符，列表已刷新'
-        : '关联失败，且列表刷新失败，请手动刷新后重试'
+      if (!sameOriginal()) return
+      actionNotice.value = linkError.value || (refreshed ? '请核对原单后再操作' : '关联结果暂未核实，请手动刷新原单')
       actionError.value = true
     }
   } finally {
