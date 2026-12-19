@@ -115,6 +115,8 @@ function rowOf(item) {
   if (typeof item.title !== 'string') return null;
   if (typeof item.actionable !== 'boolean') return null;
   let path = typeof item.appPath === 'string' ? item.appPath : '';
+  const abnormal=/^fr-fin:abnormal-link:([1-9]\d{0,18})$/.exec(item.key);
+  if(abnormal)path='/pages/admin/finance-anomaly/index?id='+abnormal[1];
   // Reuse the server's stable stage ID even when the contract link is from an older backend.
   const salesStage = /^fr-sale:stage-pending:([1-9][0-9]{0,18})$/.exec(item.key);
   if (salesStage && /^\/pages\/workflow\/index\?view=contract&id=[1-9][0-9]{0,18}$/.test(path)) {
