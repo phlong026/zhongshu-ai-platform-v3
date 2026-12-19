@@ -230,7 +230,9 @@ module.exports={
       this._directCommand=null;this._directRevision=fresh.revision;
       this._directSupersededMaterials=null;
       this.setData({...emptyForm(),ready:true,busy:false,direct:fresh,...viewState(fresh)});
-      wx.showToast({title:{submit:'已移交工程',return:'已退回补充',receive:'工程已接收'}[cmd.action],icon:'none'});
+      if(fresh.status==='RETURNED' && fresh.canPrepare) await this.loadDirect({replace:true});
+      if(this._visible && this.alive(cmd.scope) && this.data.direct)
+        wx.showToast({title:this.data.direct.statusLabel,icon:'none'});
     }catch(error){
       if(!this.alive(cmd.scope)||this._directCommand!==cmd)return;
       if(denied(error))return this.clearDirect(message(error));

@@ -56,24 +56,21 @@ Page({
   this.setData({todoCollectionFocus:!!todoStage,todoCollection:null,todoCollectionReturn:null,todoReturnFocus:returnFocus,todoCollectionError:'',
    platformMode:true,view,title:todoStage?'待办回款':V.titles[view]||'客户工作区',transferMode:0,customer:null,sections:[],form:{},modal:'',error:'',busy:false,blocked:null,customerTabs:['概况','跟进'],activeCustomerTab:view==='customer'&&String(options.tab)==='1'?1:0,todayStr:PF.today(),role:Job.roles[post.roleCode]||post.roleCode,isBossView:['boss','owner'].includes(post.roleCode),saleWrite:PF.can(post,'saleWrite'),canDesign:DESIGN_ROLES.includes(post.roleCode)});
   // 加载统一由 onShow→refresh 触发（onLoad→onShow 连续生命周期，避免重复请求）
-  if(options.modal&&view==='customers')this.openModal(options.modal);
+  if(view==='customers'){
+   if(options.modal==='register'&&PF.can(post,'capture'))return this.openModal('register');
+   return this.returnToCustomers();
+  }
  },
  platformBlocked(v){this.setData({platformMode:true,view:'customers',title:'我的客户',blocked:{message:'「'+(V.titles[v]||v)+'」旧入口已停用，请从客户列表继续办理',target:'customers',label:'返回客户列表'},customer:null,sections:[],form:{},modal:'',error:''});},
  platformCommand(action){this.__cmdKeys=this.__cmdKeys||{};if(!this.__cmdKeys[action])this.__cmdKeys[action]=PF.commandKey(action);return this.__cmdKeys[action];},
  platformDropCommand(action){if(this.__cmdKeys)delete this.__cmdKeys[action];},
- loadPlatformList(){
-  const PFc=this.__pf,post=this.__post;
-  const gen=this.__loadGen=(this.__loadGen||0)+1,sessionGen=this.__http.sessionGeneration(),postKey=this.__postKey;
-  this.setData({platformStatus:'loading',platformError:'',filteredCustomers:[],canRegister:PFc.can(post,'capture'),role:Job.roles[post.roleCode]||''});
-  this.__crmApi.customers.page(1,50).then(res=>{
-   if(this.stale(gen,sessionGen,postKey))return;
-   const rows=((res&&res.list)||[]).map(c=>PFc.customerRow(c,{today:PFc.today(),canWrite:PFc.can(post,'write')}));
-   this.setData({platformStatus:'ready',customers:rows,filteredCustomers:rows});
-  }).catch(err=>{
-   if(this.handle401(err,sessionGen))return;// 401 四组合先判（内部自带迟到判别）
-   if(this.stale(gen,sessionGen,postKey))return;
-   this.setData({platformStatus:'degraded',platformError:PFc.errorMessage(err),customers:[],filteredCustomers:[]});
-  });
+ returnToCustomers(){
+  const navigation=require('../../utils/page-navigation'),open=()=>navigation.open('/pages/customers/index',{replace:true});
+  const stack=typeof getCurrentPages==='function'?getCurrentPages():[],previous=stack[stack.length-2];
+  // Returning to the same mounted list preserves its tab, keyword, visible depth and document intent.
+  if(previous?.route==='pages/management/index'&&previous.__nativeScope&&previous.__nativeScope===navigation.scope())
+   return wx.navigateBack({delta:1,fail:open});
+  return open();
  },
  loadPlatformDetail(view){
   const PFc=this.__pf,post=this.__post;
@@ -736,7 +733,7 @@ Page({
   // Foregrounding the same form must not invalidate the only in-flight claim's callback.
   if(this.data.modal==='collect'&&this.data.busy&&this.__collectKey)return;
   const v=this.data.view;
-  if(v==='customers')this.loadPlatformList();
+  if(v==='customers')return; // This route hosts registration/retirement messages only; the customer Tab owns the list.
   else if(v==='budget')this.loadPlatformBudget();
   else if(v==='contract')this.loadPlatformContract();
   else if(v==='delivery')this.loadPlatformDelivery();
@@ -744,10 +741,6 @@ Page({
   else if(v==='progress')this.loadPlatformProgress();
   else if(this.id)this.loadPlatformDetail(v);
  },
- filterCustomers(){const kw=this.data.keyword,filter=this.data.filter,rows=this.data.customers||[];return this.setData({filteredCustomers:rows.filter(c=>((c.name||'')+String(c.phoneText||'')+c.searchText).includes(kw)&&(filter==='全部'||(filter==='待跟进'?c.status==='已登记':c.status===filter)))});},
- searchCustomers(e){this.setData({keyword:e.detail.value.trim()});this.filterCustomers();},
- setFilter(e){this.setData({filter:e.currentTarget.dataset.value});this.filterCustomers();},
- chooseCustomer(e){this.openView('customer',false,e.currentTarget.dataset.id);},
  deny(){this.setData({platformStatus:'degraded',platformError:'当前岗位暂无「'+(V.titles[this.data.view]||'客户业务')+'」办理权限',customer:null,sections:[],form:{},filteredCustomers:[],modal:''});// API 态权限不足落错误态，不跳 demo 引导
  },
  go(e){const d=e.currentTarget.dataset;if(!d.view)return;if(['receipt-supplement','pay-supplement'].includes(d.view))return require('../../utils/page-navigation').open('/pages/admin/index?view='+d.view+'&id='+encodeURIComponent(d.record));this.openView(d.view,false,null,d.record||'');},
@@ -764,8 +757,9 @@ Page({
   if(routes[tool])require('../../utils/page-navigation').open(routes[tool]+(this.id?(routes[tool].includes('?')?'&':'?')+'customerId='+encodeURIComponent(this.id):''));
  },
  openView(view,replace=false,id,record=''){
+  if(view==='customers')return this.returnToCustomers();
   if(view==='flow')return require('../../utils/page-navigation').open('/pages/customer-flow/index?customerId='+encodeURIComponent(id),{replace});
-  if(view==='commission')return require('../../utils/page-navigation').open('/pages/workflow/commission/index?view=submit&customerId='+encodeURIComponent(id||this.id||''));if(view==='ai-facade')view='facade-config';if(!['customers','customer','arrival','transfer','requirement','budget','contract','delivery','progress'].includes(view)){require('../../utils/page-navigation').open('/pages/workflow/explore/index');return wx.showToast({title:'请在设计页办理',icon:'none'});}if(view==='arrival')view='customer';const target=id||this.id||'';if(view==='customers'&&!target)return this.platformBlocked('customers');return require('../../utils/page-navigation').open('/pages/workflow/index?view='+view+(view!=='customers'?'&id='+encodeURIComponent(target):''),{replace});},
+  if(view==='commission')return require('../../utils/page-navigation').open('/pages/workflow/commission/index?view=submit&customerId='+encodeURIComponent(id||this.id||''));if(view==='ai-facade')view='facade-config';if(!['customers','customer','arrival','transfer','requirement','budget','contract','delivery','progress'].includes(view)){require('../../utils/page-navigation').open('/pages/workflow/explore/index');return wx.showToast({title:'请在设计页办理',icon:'none'});}if(view==='arrival')view='customer';const target=id||this.id||'';return require('../../utils/page-navigation').open('/pages/workflow/index?view='+view+'&id='+encodeURIComponent(target),{replace});},
  openModal(name){if(this.data.busy)return;this.__customerWrite=null;this.setData({customerRetry:''});this.prepareFormSheet();this.__cmdKeys={};if(name==='register')return this.setData({form:{name:'',phone:'',source:'',summary:'',province:'',city:'',district:'',town:'',village:'',regionCode:'',addressDetail:''},modal:'register',error:''});if(name==='edit'){const c=this.data.customer;if(!c)return;return this.setData({form:{name:c.name,phone:c.phone,wechat:c.wechat,source:c.source,...PF.addressPayload(c),summary:c.summary},modal:'edit',error:''});}if(name==='follow')return this.openCustomerFlow();return this.setData({modal:'',error:''});},
  initFormKeyboard(){
   this.__keyboardHandler=event=>this.formKeyboardChanged(event);
@@ -813,7 +807,7 @@ Page({
   this.setData(values);this.saveDraft();
  },
  modal(e){this.openModal(e.currentTarget.dataset.modal);},
- closeModal(){if(this.data.busy)return;this.__customerWrite=null;this.setData({customerRetry:''});if(wx.hideKeyboard)wx.hideKeyboard();this.setData({modal:'',error:'',keyboardInset:0,sheetFocusTarget:''});},
+ closeModal(){if(this.data.busy)return;const registration=this.data.modal==='register'&&this.data.view==='customers';this.__customerWrite=null;this.setData({customerRetry:''});if(wx.hideKeyboard)wx.hideKeyboard();this.setData({modal:'',error:'',keyboardInset:0,sheetFocusTarget:''});if(registration)return this.returnToCustomers();},
  noop(){},
  input(e){if(this.__customerWrite)return;const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:e.detail.value,error:''});this.saveDraft();},
  pickTransferOwner(e){
