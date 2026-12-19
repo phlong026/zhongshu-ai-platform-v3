@@ -1419,6 +1419,20 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       19,1200,date,"old-proof",null,"COMPANY",null,null,"公司银行"))).isEqualTo(id);
  }
 
+ @Test void materialReturnPartiallyPaidOffsetsOnlyTheRemainder(){
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).partiallyPaidReturnOffsetsOnlyTheRemainder();
+   tx.setRollbackOnly();
+  });
+ }
+
+ @Test void materialReturnPartiallyPaidNeedsUnambiguousEvidence(){
+  new TransactionTemplate(transactions).executeWithoutResult(tx->{
+   new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).partiallyPaidReturnNeedsUnambiguousEvidence();
+   tx.setRollbackOnly();
+  });
+ }
+
  @Test void materialReturnProductUsesEvidenceWithoutCreatingCash(){
   new TransactionTemplate(transactions).executeWithoutResult(tx->{
    new MaterialReturnResolutionPgFixture(jdbc,post,commands,payments).paidReturnClosesReopensAndNeverReusesEvidence();
