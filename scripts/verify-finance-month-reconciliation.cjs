@@ -11,7 +11,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 function facts(overrides={}){return{grossReceiptsCents:100000,grossReceiptsCount:1,clientRefundsCents:0,clientRefundsCount:0,netReceivedCents:100000,companyPaidCents:20000,companyPaidCount:1,companyReturnedCents:0,companyReturnedCount:0,netCompanyPaidCents:20000,netCents:80000,employeeAdvanceCents:30000,employeeAdvanceCount:1,employeeReturnedCents:0,employeeReturnedCount:0,sourceSignature:'v1',...overrides};}
 function harness({strictDate=false,orgId='81549321'}={}){
  let page,session=1,post={roleCode:'finance',orgType:'store',orgName:'测试门店',orgId,postId:'post-1'},sequence=0;
- const calls={reads:[],writes:[],toasts:[],files:[],shared:[],saved:[],cleared:[]};
+ const calls={reads:[],writes:[],routes:[],toasts:[],files:[],shared:[],saved:[],cleared:[]};
  const state={read:async period=>({period,current:facts(),confirmed:null,needsReview:false}),write:async(period,key,signature)=>({...facts(),period,sourceSignature:signature,byName:'财务甲',updateTime:'2026-11-23T03:00:00Z'})};
  const http={token:()=>true,currentUserId:()=> 'user-1',tenantId:()=> '68015551',currentPostId:()=>post.postId,sessionGeneration:()=>session,requestGuard:()=>{const old=session;return()=>old===session;}};
  const scopeModule={exports:{}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram/utils/api-scope.js'),'utf8'),{module:scopeModule,require:n=>n.endsWith('/http')?http:{currentApiPost:()=>post}});
@@ -29,6 +29,7 @@ function harness({strictDate=false,orgId='81549321'}={}){
   saveFileToDisk(o){calls.saved.push({filePath:o.filePath,bytes:files.get(o.filePath)});o.success();}
  };
  vm.runInNewContext(source,{Page:definition=>{page=definition;},require(request){
+  if(request.endsWith('/page-navigation'))return {open:url=>calls.routes.push(url)};
   if(request.endsWith('/finance-workbench-view'))return require('../miniprogram/utils/finance-workbench-view');
   if(request.endsWith('/finance-desk'))return {url:()=>''};
   if(request.endsWith('/access'))return {context:()=>({})};
@@ -50,6 +51,25 @@ function harness({strictDate=false,orgId='81549321'}={}){
  page.syncFinanceIdentity(scope());page.setData({journeyEnabled:true});
  return{page,calls,state,files,wx,changePost(patch){post={...post,...patch};},switchIdentity(){session++;post={...post,postId:'post-2'};page.syncFinanceIdentity(scope());}};
 }
+
+test('a monthly task opens just its confirmed month, never the dashboard filter', async()=>{
+ const h=harness(), to=url=>h.page.go({currentTarget:{dataset:{url}}});
+ const base='/pages/admin/finance-desk/index?view=flows&tab=reconcile',target=base+'&month=2025-11';
+ h.page.setData({selectedMonth:'2026-12'});
+ to(target);
+ assert.deepEqual(h.calls.routes,[target]);
+ const options=Object.fromEntries(new URL(h.calls.routes[0],'https://app.test').searchParams);
+ h.page.onLoad(options); await h.page.loadMonthClosing();
+ assert.deepEqual(h.calls.reads,['2025-11']);
+ h.page.setData({selectedMonth:'2026-12'});
+ to(base);
+ assert.equal(h.calls.routes.at(-1),base+'&month=2026-12');
+ to('/pages/admin/finance-desk/index?view=projects');assert.equal(h.calls.routes.at(-1),'/pages/admin/finance-desk/index?view=projects');
+ for(const suffix of ['&month=2025-13','&month=','&month=2025-11&month=2026-12'])to(base+suffix);
+ assert.equal(h.calls.routes.length,3,'malformed or ambiguous month cannot silently open a different reconciliation');
+ h.page.setData({projectLedgerReadOnly:true});to(target);
+ assert.equal(h.calls.routes.length,3);
+});
 
 test('company cash and employee advances are shown with matching counts; confirmation stays readable after reopening',async()=>{
  const h=harness();await h.page.loadMonthClosing();

@@ -35,7 +35,7 @@ Page({
      this.setData({candidates:[],more:false,selection:'',error:'暂不能读取可关联原单，仅显示本笔资料；请刷新后再办理。'});
     }
    }
-  }catch(error){if(current())this.setData({...blank(),uncertain:!!this.pending,error:this.pending?'关联结果暂未核实，请重新核对本笔原单，不要重复提交。':error.message||'无法读取本门店原单，请刷新。'});}
+  }catch(error){if(current())this.setData({...blank(),uncertain:!!this.pending,error:this.pending?'关联结果暂未核实，请重新核对本笔原单，不要重复提交。':[401,403,1103000002].includes(Number(error?.code))||error?.postInvalid?'当前身份无权读取本笔原单，请从原财务岗位重新进入。':Number(error?.code)===404?'无法找到本笔原单。请核对门店、原单以及小程序与服务版本。':error.message||'无法读取本门店原单，请刷新。'});}
   finally{if(current())this.setData({loading:false});}
  },
  async readCandidates(offset,req){

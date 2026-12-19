@@ -87,3 +87,20 @@ test('an older backend without the candidate endpoint exposes only the original,
  await h.open();assert.equal(p.data.record.id,a);assert.equal(p.data.candidates.length,0);assert.match(p.data.error,/仅显示本笔/);
  p.confirm();assert.equal(h.calls.filter(c=>c[0]==='post').length,0);
 });
+
+test('发布门槛：旧后端没有单笔读取、F10只有原单、新版有候选；均不默认或回退提交',async()=>{
+ for(const stage of ['before-f10','f10','b06','forbidden','signed-out']){
+  const h=harness(),p=h.page;
+  if(stage!=='b06')h.ctrl.get=url=>{
+   if(stage==='forbidden'||stage==='signed-out')throw Object.assign(Error('原身份不可用'),{code:stage==='forbidden'?403:401});
+   if(stage==='before-f10'||url.endsWith('/candidates'))throw Object.assign(Error('Not Found'),{code:404});
+   return {id:a,status:'已核待关联',fundDirection:'支出退回',amountCents:200000};
+  };
+  await h.open();assert.equal(p.data.selection,'');p.confirm();
+  if(stage==='before-f10'){assert.equal(p.data.record,null);assert.match(p.data.error,/核对门店、原单以及小程序与服务版本/);}
+  if(['forbidden','signed-out'].includes(stage)){assert.equal(p.data.record,null);assert.match(p.data.error,/身份无权/);assert.doesNotMatch(p.data.error,/版本/);}
+  if(stage==='f10'){assert.equal(p.data.record.id,a);assert.equal(p.data.candidates.length,0);assert.match(p.data.error,/仅显示本笔/);}
+  if(stage==='b06'){assert.equal(p.data.record.id,a);assert.equal(p.data.candidates.length,2);}
+  assert.equal(h.calls.filter(c=>c[0]==='post').length,0);
+ }
+});
