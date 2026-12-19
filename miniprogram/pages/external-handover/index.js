@@ -158,7 +158,12 @@ Page({
       const context = model.detail(result, this.commissionId, model.id(auth.currentApiPost().orgId), auth.currentApiPost());
       if (context.revision <= command.body.revision) throw Error('办理结果尚未确认');
       this._pending = null; this.setData({ busy: false, uncertain: false }); this.apply(context);
-      wx.showToast({ title: { submit: '已提交工程接收', return: '已退回业务补充', receive: '已接收并建立工程档案' }[command.action], icon: 'none' });
+      if (context.canSubmit) {
+        this.setData({ editing: false }); // A replay may already be returned; reload its files and receiver directory.
+        await this.load({ replace: true });
+      }
+      if (this._visible && this.alive(command.scope) && this.data.context)
+        wx.showToast({ title: this.data.context.statusLabel, icon: 'none' });
     } catch (error) {
       if (!this.alive(command.scope) || this._pending !== command) return;
       if (revoked(error)) return this.clear(message(error));
