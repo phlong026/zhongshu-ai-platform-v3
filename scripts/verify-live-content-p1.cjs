@@ -126,7 +126,15 @@ function studioFixture(overrides = {}, wxOverrides = {}) {
       works() { calls.works++; calls.trashFilter = false; return result(worksResult); },
       work(id) { calls.work=id; return result(workResult); }
     },
-    publications: { page() { calls.records++; return result(recordsResult); } },
+    publications: {
+      page() { calls.records++; return result(recordsResult); },
+      async get(id, publishedOnly) {
+        calls.records++; (calls.recordIds ||= []).push(String(id));
+        const rows=await result(recordsResult), row=rows.find(x=>String(x.id)===String(id));
+        if(!row || publishedOnly && row.status!=='published')throw {code:1114000005,message:'发布记录不存在或已清理'};
+        return row;
+      }
+    },
     tasks: { page() { calls.tasks++; return result(tasksResult); }, dismiss() { calls.dismiss++; return result(dismissResult); }, retrySave() { calls.retrySave++; return result(retrySaveResult); } }
   };
   const studio = {
@@ -683,6 +691,7 @@ test('F05 detail identity and authoritative removal prevent stale publication ac
   fixture.setRecords(Promise.resolve([lists.records.row('22')])); page.refreshData(); await flush();
   old.resolve([lists.records.row('11')]); await flush();
   assert.deepEqual(shownIds(page, 'detail'), ['22']);
+  assert.deepEqual(fixture.calls.recordIds, ['11','22']);
   fixture.setRecords(Promise.resolve([])); page.refreshData(); await flush();
   assert.equal(page.data.detail, null);
   assert.deepEqual(plain(page.data.timeline), []);

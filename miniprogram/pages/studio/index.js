@@ -128,7 +128,7 @@ if(http.token()){this.receiptApi=true;this.loadApiReceipt(this.data.recordId);} 
 }
 },
 onPageScroll(e){this.__navigationScrollTop=e.scrollTop;},
-onShow() {this.__worksHidden=false;if(!studio.guard()){this.resetLists();if(this.data.view==='digital')this.resetDigitalResources();return;}if(this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration()||(this.__listIdentity&&this.__listIdentity!==listIdentity())){this.resetLists();if(this.data.view==='digital')this.resetDigitalResources();const keep=this.data.view==='detail'?'&record='+encodeURIComponent(this.data.recordId||''):this.data.view==='publish'&&this.data.workId?'&work='+encodeURIComponent(this.data.workId):'';wx.redirectTo({url:'/pages/studio/index?view='+this.data.view+keep});return;}if(this.data.sheet==='editor')keyboard.open(this);const initial=this.__initialShow;this.__initialShow=false;if (this.options&&!initial) this.refreshData();if(this.data.view==='tasks')this.resumeTaskProgress();if(this.data.view==='digital')this.loadDigitalProfiles(this.data.digitalPersonaId||this.options&&this.options.persona);if(this.data.view==='publish'&&!initial)this.loadPublisherAccounts();
+onShow() {this.__worksHidden=false;if(!studio.guard()){this.resetLists();if(this.data.view==='digital')this.resetDigitalResources();return;}if(this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration()||(this.__listIdentity&&this.__listIdentity!==listIdentity())){this.resetLists();if(this.data.view==='digital')this.resetDigitalResources();const keep=this.data.view==='detail'?'&record='+encodeURIComponent(this.data.recordId||'')+(this.options?.published==='1'?'&published=1':''):this.data.view==='publish'&&this.data.workId?'&work='+encodeURIComponent(this.data.workId):'';wx.redirectTo({url:'/pages/studio/index?view='+this.data.view+keep});return;}if(this.data.sheet==='editor')keyboard.open(this);const initial=this.__initialShow;this.__initialShow=false;if (this.options&&!initial) this.refreshData();if(this.data.view==='tasks')this.resumeTaskProgress();if(this.data.view==='digital')this.loadDigitalProfiles(this.data.digitalPersonaId||this.options&&this.options.persona);if(this.data.view==='publish'&&!initial)this.loadPublisherAccounts();
   },
 onHide() {
 // 返回时保留快照，但不复用隐藏前读取。
@@ -198,7 +198,7 @@ if(afterRender)afterRender();
 const denied=error&&(error.postInvalid||[401,403,1103000002].includes(Number(error.code)));
 // 仅当前请求可清除过期会话页面。
 if(!current()&&!(denied&&!this.__closed&&this.__listFlights[kind]===flight&&view===this.data.view))return;
-const clear=denied||error&&error.notFound,message=kind==='tasks'?'任务列表加载失败，请重试':P.degradeMessage(error);
+const clear=denied||error&&error.notFound||view==='detail'&&[404,1114000005].includes(Number(error?.code)),message=kind==='tasks'?'任务列表加载失败，请重试':P.degradeMessage(error);
 if(clear){delete this.__listSnapshots[kind];delete this.__listRows[kind];if(kind==='tasks'){this.__taskLive=null;this.stopTaskTracking();}}
 this.setData(Object.assign({[kind+'Loading']:false,[kind+'Error']:message},clear?Object.assign(emptyList(kind,view),{[kind+'Loaded']:false},view==='detail'?{invalidMessage:message}:{}):{}));
 }).finally(()=>{if(this.__listFlights[kind]===flight)delete this.__listFlights[kind];});
@@ -314,14 +314,18 @@ async changeWorkTrash(work, trashed, identity) {
 },
 /** Publication list is unfiltered; detail stays bound to its exact publication ID. */
 syncApiRecords(recordId) {
-return this.loadList('records',()=>contentApi.publications.page(),rows=>{
-const source=P.rowsOf(rows);
-if(recordId!=null&&recordId!==''){
-const detail=this.mapApiPublication(source.find(row=>row&&String(row.id)===String(recordId)));
+const detailView=this.data.view==='detail',publishedOnly=this.options?.published==='1';
+return this.loadList('records',()=>{
+if(!detailView)return contentApi.publications.page();
+if(!/^[1-9]\d{0,18}$/.test(String(recordId||'')))return Promise.reject({notFound:true,message:'发布记录编号无效'});
+return contentApi.publications.get(recordId,publishedOnly);
+},result=>{
+if(detailView){
+const detail=this.mapApiPublication(result&&String(result.id)===String(recordId)&&(!publishedOnly||result.status==='published')?result:null);
 if(!detail)throw {notFound:true,message:'发布记录不存在或已清理'};
 return {detail,timeline:this.publicationTimeline(detail),invalidMessage:''};
 }
-this.__listRows.records=source;
+this.__listRows.records=P.rowsOf(result);
 return this.recordListPatch(this.data.recordFilter);
 },()=>this.hydratePublicationCovers());
 },
@@ -1057,8 +1061,8 @@ try{const state=studio.read();if(state.linkFlows&&state.linkFlows[String(this.da
 /** 回读已有发布记录状态，避免刷新后重复 verify/link。 */
 async refreshLinkStatus(recordId,flow) {
 try{
-const rows=await contentApi.publications.page();
-const row=P.rowsOf(rows).find(item=>item&&String(item.id!=null?item.id:item.publicationId)===String(recordId));
+const item=await contentApi.publications.get(recordId);
+const row=item&&String(item.id)===String(recordId)?item:null;
 if(row&&row.status){
 flow.status=String(row.status);
 if(flow.status==='published')flow.publishedUrl=String(row.publishedUrl||'').trim();
@@ -1211,13 +1215,13 @@ if(alive())this.setData({linkSubmitting:false});
 this.__linkSubmitting=false;
 }
 },
-/** 在线回执页：列表回读真实状态；迟到响应不得跨会话、岗位或记录写回。 */
+/** 在线回执页：按原单回读真实状态；迟到响应不得跨会话、岗位或记录写回。 */
 loadApiReceipt(recordId) {
 const alive=http.requestGuard('studio-receipt'),scope=this.actorScope,expected=String(recordId);
 this.setData({receiptLoading:true,receiptError:'',invalidMessage:''});
-contentApi.publications.page().then(rows=>{
+contentApi.publications.get(recordId).then(item=>{
 if(!alive()||this.actorScope!==scope||studio.scope()!==scope||this.data.view!=='receipt'||String(this.data.recordId)!==expected)return;
-const row=P.rowsOf(rows).find(item=>item&&String(item.id!=null?item.id:item.publicationId)===String(recordId));
+const row=item&&String(item.id)===expected?item:null;
 if(!row)throw Error('发布记录加载失败，请返回重试');
 const detail={...this.mapApiPublication({...row,id:expected}),authorName:String(row.authorName||'')};
 this.setData({ detail, publishedUrlInput:detail.publishedUrl||this.data.publishedUrlInput, receiptLoading:false,invalidMessage:'' });

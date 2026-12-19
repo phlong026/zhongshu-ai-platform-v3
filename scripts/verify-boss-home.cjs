@@ -1543,7 +1543,7 @@ test('老板 PostgreSQL+MockMvc实录 → 首页周切换 → 发布/工程/资�
   assert.deepEqual([video.value,video.unit,video.caption],['2','条','仅已核实']);
   await (await ui.$('button[data-key="videoPublications"]')).tap();await flush();
   let active=getCurrentPages().at(-1);
-  assert.match(active.data.rows[0].url,/pages\/studio\/index\?view=detail&record=9223372036854775702$/);
+  assert.match(active.data.rows[0].url,/pages\/studio\/index\?view=detail&record=9223372036854775702&published=1$/);
   assert.equal(active.data.metric.unit,'条');
   await h.runtime.callWxMethod('navigateBack',{delta:1});await flush();
   const op=await h.runtime.currentPage();

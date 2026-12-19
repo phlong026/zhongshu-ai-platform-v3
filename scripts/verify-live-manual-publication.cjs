@@ -40,7 +40,7 @@ function loadPage({ create, list, verify = async () => {}, link = async () => {}
     '../../utils/platform-content': {
       api: {
         assets: { downloadUrl },
-        publications: { create, page: list, verify, link },
+        publications: {create,page:list,get:async id=>(await list()).find(r=>String(r.id??r.publicationId)===String(id)),verify,link},
         publisherAccounts: { list: accounts },
         drafts: { works, work },
         tasks: { page: async () => [] }

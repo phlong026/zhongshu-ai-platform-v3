@@ -11,7 +11,7 @@ function harness({ taskRows=[], records=[], created=task('101'), save }={}) {
   let generation=1,scope='sales',tenantId='1',taskList=()=>Promise.resolve(taskRows),recordList=()=>Promise.resolve(records);
   let definition;
   const past={},store=new Map(),polls=[],saves=[],routes=[],toasts=[],idsRead=[];
-  const counts={tasks:0,records:0,create:0};
+  const counts={tasks:0,records:0,create:0,detail:0,bytes:0};
   const state={title:'冻结标题',script:'试验文案',original:'试验文案',publishDrafts:{},rewriteHistory:[]};
   const studio={
     guard:()=>true,allowed:()=>true,scope:()=>scope,write:s=>Object.assign(state,s),read:()=>({...state}),scopedKey:k=>scope+':'+k,
@@ -25,7 +25,10 @@ function harness({ taskRows=[], records=[], created=task('101'), save }={}) {
     tasks:{ page(){counts.tasks++;return taskList();},create:async()=>{counts.create++;return created;},
       saveWork:async(id,title,key)=>{saves.push({id,title,key});return save?save(id,title,key):{workId:'900'};}
     },
-    publications:{page(){counts.records++;return recordList();}},
+    publications:{page(){counts.records++;return recordList();},async get(id,publishedOnly){
+       counts.detail++;const row=(await recordList()).find(r=>r.id===String(id)&&(!publishedOnly||r.status==='published'));
+       if(!row)throw {code:1114000005,message:'找不到原单'};counts.bytes+=Buffer.byteLength(JSON.stringify(row));return row;
+    }},
     personas:{page:async()=>[]},clones:{list:async()=>[]},
     drafts:{works:async()=>{idsRead.push('works');return [];},work:async id=>{idsRead.push(id);throw Error('single API has no type');}}
   };
@@ -155,4 +158,23 @@ test('the usual entry resumes a same-actor handoff after leaving tasks, but a st
   f.polls[1].tick(task('101','RUNNING'));
   assert.equal(next.data.tasks[0].status,'completed');
   f.polls[1].done(task('101','SUCCEEDED'));await tick();assert.equal(f.saves.length,1);
+});
+
+test('1,000 条发布只取指定原单；旧图文、未发布及未知原单不回退到全店列表',async()=>{
+  const records=Array.from({length:1000},(_,i)=>record(String(i+1),i===999?'published':'publishing'));
+  const f=harness({records});const p=f.open('detail',{record:'1000',published:'1'});await tick();
+  assert.equal(p.data.detail.id,'1000');assert.equal(f.counts.records,0);assert.equal(f.counts.detail,1);
+  assert.equal(f.counts.bytes,Buffer.byteLength(JSON.stringify(records[999])));
+  assert.ok(f.counts.bytes<Buffer.byteLength(JSON.stringify(records))/900);
+  const own=f.open('detail',{record:'999'});await tick();assert.equal(own.data.detail.id,'999');
+  const inactive=f.open('detail',{record:'999',published:'1'});await tick();assert.equal(inactive.data.detail,null);
+  const absent=f.open('detail',{record:'1001'});await tick();assert.equal(absent.data.detail,null);
+  assert.equal(f.counts.records,0);
+});
+
+test('已核原单切岗重进保留 published=1；缺少或无效编号不加载任何发布',async()=>{
+  const f=harness({records:[record('1','published')]}),p=f.open('detail',{record:'1',published:'1'});await tick();
+  f.changeTenant();p.onShow();assert.match(f.routes.at(-1),/view=detail&record=1&published=1$/);
+  for(const recordId of ['', 'invalid']){const invalid=f.open('detail',{record:recordId});await tick();assert.equal(invalid.data.detail,null);assert.ok(invalid.data.invalidMessage);}
+  assert.equal(f.counts.records,0);assert.equal(f.counts.detail,1);
 });
