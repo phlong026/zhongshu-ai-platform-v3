@@ -1451,19 +1451,129 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
         } finally { pool.shutdownNow(); currentPost.clear(); }
     }
 
-    @Test
-    void legacyCollectionTodosKeepTheirOriginalInstallment() {
+    @Resource private SalePaymentProjectDatesAdapter projectDates;
+
+    @Resource private org.mybatis.spring.SqlSessionTemplate roofSession;
+
+    @Test @org.springframework.transaction.annotation.Transactional
+    void pairedSequentialRoofReceiptOriginal() {
+        // This engineering module does not install the optional commissioning module.
+        // No handover is involved: the original below is the existing signed contract.
+        jdbc.execute("""
+                CREATE TEMP TABLE fr_customer_engineering_handover(tenant_id bigint,company_id bigint,customer_id bigint,
+                  frozen jsonb,status text,project_id bigint,created_at timestamptz) ON COMMIT DROP;
+                CREATE TEMP TABLE fr_commission(id bigint,company_id bigint,customer_id bigint,handover_version int,status text) ON COMMIT DROP;
+                CREATE TEMP TABLE fr_commission_handover(company_id bigint,commission_id bigint,version int,status text,
+                  source_mode text,payment_plan_snapshot jsonb,create_time timestamptz) ON COMMIT DROP;
+                """);
+        var today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        long contract=contractsActiveId(),roof=IDS.incrementAndGet(),stage=stageRowOf(contract,"CAP_DONE");
+        var financeTodos=new cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider(jdbc,
+                cn.iocoder.yudao.module.franchise.test.FakeSystemDirectory.INSTANCE);
+        var dates=projectDates;
+        var term=new cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort.Term(stage,"CAP_DONE","LEGACY_TOPPING",null,null,1,false);
+        jdbc.update("UPDATE fr_sale_contract SET signed_date=? WHERE id=?",today.minusDays(12),contract);
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?,payment_plan_version=1 WHERE id=?",today.minusDays(10),projectId);
         jdbc.update("""
                 INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date,completed_at)
-                VALUES (?,?,?,9,'原封顶节点','TOPPING','DONE',CURRENT_DATE,CURRENT_DATE)
-                """, IDS.incrementAndGet(), store.orgId(), projectId);
+                VALUES (?,?,?,9,'原封顶节点','TOPPING','DONE',?,?)
+                """,roof,store.orgId(),projectId,today.plusDays(5),today.minusDays(1));
+        var actual=today.minusDays(1);
+        java.util.function.Supplier<cn.iocoder.yudao.module.platform.workflow.TodoItem> engineering=()->as(engineer,()->todoProvider.list(engineer)).stream()
+                .filter(t->t.key().equals("eng-collect:"+projectId+":CAP_DONE")).findFirst().orElseThrow();
+        java.util.function.Supplier<java.util.Map<String,Object>> original=()->as(engineer,()->collectionService.summary(engineer,projectId,true)).stream()
+                .filter(t->"CAP_DONE".equals(t.get("stage"))).findFirst().orElseThrow();
+        assertThat(dates.dueDates(store.orgId(),contract,java.util.List.of(term),today)).containsEntry(stage,actual);
+        assertThat(original.get()).containsEntry("due",actual);
+        var financeOriginal=as(finance,()->financeTodos.list(finance)).stream().filter(t->t.key().endsWith(":"+stage)).findFirst().orElseThrow();
+        assertThat(financeOriginal.since().toLocalDate()).isEqualTo(actual);
+        assertThat(financeOriginal.appPath()).contains("homeStage="+stage+"&homeStageVersion=1");
+        assertThat(engineering.get().status()).isEqualTo("overdue");
+        assertThat(engineering.get().appPath()).contains("&contractId="+contract+"&","&installmentId="+stage+"&","&installmentVersion=1");
+        var total=engineering.get().amountCents();
+        long half=total/2;
+        long receiptBefore=jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,store.orgId());
+        var first=new EngCollectionService.CollectCommand("CAP_DONE",BigDecimal.valueOf(half,2),null,today,9002L,stage,1L,"cash");
+        var declaration=((Number)as(engineer,()->collectionService.register(engineer,projectId,first,idem())).get("declarationId")).longValue();
+        assertThat(engineering.get().amountCents()).isEqualTo(total-half);
+        assertThat(engineering.get().actionable()).isTrue();
+        assertThat(original.get()).containsEntry("confirmedCents",0L).containsEntry("pendingCents",half);
+        var second=new EngCollectionService.CollectCommand("CAP_DONE",BigDecimal.valueOf(total-half,2),null,today,9003L,stage,1L,"cash");
+        as(engineer,()->collectionService.register(engineer,projectId,second,idem()));
+        assertThat(engineering.get().actionable()).isFalse();
+        assertThat(engineering.get().appPath()).contains("&installmentId="+stage+"&").endsWith("&todoReadOnly=1");
+        assertThat(engineering.get().title()).contains("待财务核实");
+        assertThat(original.get()).containsEntry("confirmedCents",0L).containsEntry("remainingCents",total).containsEntry("pendingCents",total);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,store.orgId())).isEqualTo(receiptBefore);
+        as(finance,()->contracts.confirmDeclaration(finance,declaration,new SaleContractService.DeclarationConfirmation("现金","cash"),idem()));
+        assertThat(unifiedStages.stageCollectedCents(engineer,contract,"CAP_DONE")).isEqualTo(half);
+        assertThat(original.get()).containsEntry("confirmedCents",half).containsEntry("remainingCents",total-half).containsEntry("pendingCents",total-half);
+    }
+
+    @Test @org.springframework.transaction.annotation.Transactional
+    void engineSalesAndFinanceTraceTheSameLegacyRoofOriginalNotItsPlannedEnd() {
+        // This engineering module does not install the optional commissioning module.
+        // No handover is involved: the original below is the existing signed contract.
+        jdbc.execute("""
+                CREATE TEMP TABLE fr_customer_engineering_handover(tenant_id bigint,company_id bigint,customer_id bigint,
+                  frozen jsonb,status text,project_id bigint,created_at timestamptz) ON COMMIT DROP;
+                CREATE TEMP TABLE fr_commission(id bigint,company_id bigint,customer_id bigint,handover_version int,status text) ON COMMIT DROP;
+                CREATE TEMP TABLE fr_commission_handover(company_id bigint,commission_id bigint,version int,status text,
+                  source_mode text,payment_plan_snapshot jsonb,create_time timestamptz) ON COMMIT DROP;
+                """);
+        var today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        long contract=contractsActiveId(),roof=IDS.incrementAndGet(),stage=stageRowOf(contract,"CAP_DONE");
+        var financeTodos=new cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider(jdbc,
+                cn.iocoder.yudao.module.franchise.test.FakeSystemDirectory.INSTANCE);
+        var dates=projectDates;
+        var term=new cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort.Term(stage,"CAP_DONE","LEGACY_TOPPING",null,null,1,false);
+        jdbc.update("UPDATE fr_sale_contract SET signed_date=? WHERE id=?",today.minusDays(12),contract);
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?,payment_plan_version=1 WHERE id=?",today.minusDays(10),projectId);
+        jdbc.update("""
+                INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date,completed_at)
+                VALUES (?,?,?,9,'原封顶节点','TOPPING','DONE',?,?)
+                """,roof,store.orgId(),projectId,today.plusDays(5),today.minusDays(1));
+        assertThat(dates.dueDates(store.orgId(),contract,java.util.List.of(term),today)).containsEntry(stage,today.minusDays(1));
+        assertThat(as(engineer,()->todoProvider.list(engineer))).filteredOn(t->t.key().equals("eng-collect:"+projectId+":CAP_DONE"))
+                .singleElement().satisfies(t->assertThat(t.status()).isEqualTo("overdue"));
+        assertThat(as(finance,()->financeTodos.list(finance))).filteredOn(t->t.key().endsWith(":"+stage))
+                .singleElement().satisfies(t->assertThat(t.appPath()).contains("homeStage="+stage+"&homeStageVersion=1"));
+        Runnable noDue=()->{
+            roofSession.clearCache();
+            assertThat(dates.dueDates(store.orgId(),contract,java.util.List.of(term),today)).doesNotContainKey(stage);
+            assertThat(as(engineer,()->todoProvider.list(engineer))).noneMatch(t->t.key().equals("eng-collect:"+projectId+":CAP_DONE"));
+            assertThat(as(finance,()->financeTodos.list(finance))).noneMatch(t->t.key().endsWith(":"+stage));
+        };
+        jdbc.update("UPDATE fr_eng_plan_node SET completed_at=? WHERE id=?",today.minusDays(11),roof); noDue.run();
+        jdbc.update("UPDATE fr_eng_plan_node SET completed_at=? WHERE id=?",today.minusDays(1),roof);
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=2 WHERE id=?",projectId); noDue.run();
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=1 WHERE id=?",projectId);
+        jdbc.update("""
+                INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date)
+                VALUES (?,?,?,10,'并存封顶节点','TOPPING','PENDING',?)
+                """,IDS.incrementAndGet(),store.orgId(),projectId,today.plusDays(6));
+        roofSession.clearCache();
+        assertThat(dates.dueDates(store.orgId(),contract,java.util.List.of(term),today)).doesNotContainKey(stage);
+        assertThat(as(engineer,()->todoProvider.list(engineer))).noneMatch(t->t.key().equals("eng-collect:"+projectId+":CAP_DONE"));
+        assertThat(as(finance,()->financeTodos.list(finance))).noneMatch(t->t.key().endsWith(":"+stage));
+    }
+
+    @Test
+    void legacyCollectionTodosKeepTheirOriginalInstallment() {
+        assertThat(gateShortfallTodo(engineer).appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=payments");
+        var today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?,payment_plan_version=1 WHERE id=?",today,projectId);
+        jdbc.update("""
+                INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,milestone,status,end_date,completed_at)
+                VALUES (?,?,?,9,'原封顶节点','TOPPING','DONE',?,?)
+                """, IDS.incrementAndGet(), store.orgId(), projectId,today,today);
         var todos = as(engineer, () -> todoProvider.list(engineer));
         for (String stage : java.util.List.of("SIGN_AFTER", "BASE_DONE", "CAP_DONE")) {
             var original = todos.stream().filter(t -> t.key().equals("eng-collect:" + projectId + ":" + stage)).findFirst().orElseThrow();
             assertThat(original.appPath()).startsWith("/pages/build/record/index?id=" + projectId + "&view=collection&stage=" + stage+"&")
-                    .contains("&installmentId="+stageRowOf(contractsActiveId(),stage)+"&","&contractId="+contractsActiveId()+"&");
+                    .contains("&installmentId="+stageRowOf(contractsActiveId(),stage)+"&","&contractId="+contractsActiveId()+"&","&installmentVersion=1");
         }
-        assertThat(gateShortfallTodo(engineer).appPath()).isEqualTo("/pages/build/record/index?id=" + projectId + "&view=payments");
+        assertThat(gateShortfallTodo(engineer)).isNull();
     }
 
     @Resource private org.springframework.context.ApplicationContext context;

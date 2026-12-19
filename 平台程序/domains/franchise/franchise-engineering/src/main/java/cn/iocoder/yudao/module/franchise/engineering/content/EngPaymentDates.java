@@ -40,6 +40,27 @@ public final class EngPaymentDates {
                 rs.getInt("payment_plan_version")) : null, companyId, projectId, contractId, today);
     }
 
+    public static boolean formalRoof(StageBalance stage) {
+        return stage.stageId()!=null && "LEGACY_TOPPING".equals(stage.trigger()) && !stage.afterDelivery();
+    }
+
+    // A historical plan date cannot prove that this contract's current project actually topped out.
+    public static LocalDate formalRoofDate(org.springframework.jdbc.core.JdbcTemplate jdbc,long org,long project,
+            Long contract,Integer version,LocalDate today) {
+        if(contract==null || version==null) return null;
+        return jdbc.query("""
+                SELECT MAX(n.completed_at) FROM fr_eng_project p
+                JOIN fr_sale_contract c ON c.id=p.sale_contract_id AND c.company_id=p.company_id AND c.customer_id=p.customer_id
+                  AND c.status='SIGNED' AND NOT c.deleted AND c.payment_plan_version=p.payment_plan_version
+                JOIN fr_eng_plan_node n ON n.company_id=p.company_id AND n.project_id=p.id AND n.milestone='TOPPING'
+                WHERE p.company_id=? AND p.id=? AND c.id=? AND c.payment_plan_version=?
+                  AND p.parent_project_id IS NULL AND p.source_type IN ('HANDOVER','MANUAL') AND p.actual_start_at>=c.signed_date
+                  AND NOT EXISTS(SELECT 1 FROM fr_eng_project other WHERE other.company_id=p.company_id AND other.sale_contract_id=c.id
+                    AND other.parent_project_id IS NULL AND other.source_type IN ('HANDOVER','MANUAL') AND other.id<>p.id)
+                HAVING COUNT(*)=1 AND COUNT(*) FILTER(WHERE n.status='DONE' AND n.completed_at BETWEEN p.actual_start_at AND ?)=1
+                """,rs->rs.next()?rs.getObject(1,LocalDate.class):null,org,project,contract,version,today);
+    }
+
     public static LocalDate due(StageBalance stage,List<FrEngPlanNodeDO> nodes,FormalDelivery delivery) {
         if (!stage.afterDelivery()) {
             return ordinaryDue(stage.trigger(), stage.stage(), stage.nodeIndex(), stage.dueDate(), nodes, false);
@@ -85,11 +106,14 @@ public final class EngPaymentDates {
             case "NODE_COMPLETED" -> nodes.stream().filter(n->Objects.equals(n.getNodeIndex(),nodeIndex) && "DONE".equals(n.getStatus())).map(FrEngPlanNodeDO::getCompletedAt).filter(Objects::nonNull).findFirst().orElse(null);
             case "ON_FINISH" -> !nodes.isEmpty() && nodes.stream().allMatch(n->"DONE".equals(n.getStatus()) && n.getCompletedAt()!=null)
                     ? nodes.stream().map(FrEngPlanNodeDO::getCompletedAt).max(LocalDate::compareTo).orElse(null) : null;
-            // Keep the legacy milestone mapping. Sales today's tasks require a recorded completion date.
-            case "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> nodes.stream()
-                    .filter(n -> "DONE".equals(n.getStatus()) && ("LEGACY_TOPPING".equals(resolvedTrigger)
-                            ? "TOPPING".equals(n.getMilestone())
-                            : !"TOPPING".equals(n.getMilestone()) && !"START".equals(n.getMilestone())))
+            // An old capping term names only a milestone type, not a node id. One
+            // completed original is evidence; picking any of two candidates is not.
+            case "LEGACY_TOPPING" -> {
+                var roofs=nodes.stream().filter(n->"TOPPING".equals(n.getMilestone())).toList();
+                yield roofs.size()==1 && "DONE".equals(roofs.get(0).getStatus()) ? roofs.get(0).getCompletedAt() : null;
+            }
+            case "LEGACY_BASE_DONE" -> nodes.stream()
+                    .filter(n -> "DONE".equals(n.getStatus()) && !"TOPPING".equals(n.getMilestone()) && !"START".equals(n.getMilestone()))
                     .map(actualLegacyCompletion ? FrEngPlanNodeDO::getCompletedAt : FrEngPlanNodeDO::getEndDate)
                     .filter(Objects::nonNull).findFirst().orElse(null);
             default -> null;

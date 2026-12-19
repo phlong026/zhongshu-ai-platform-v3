@@ -137,7 +137,10 @@ public class EngTodoProvider implements TodoProvider {
             for(var balance:current) {
                 long remaining=balance.expectedCents()-balance.collectedCents();
                 if(remaining<=0) continue;
-                LocalDate due=EngPaymentDates.due(balance,nodes,delivery);
+                boolean roof=EngPaymentDates.formalRoof(balance);
+                LocalDate due=roof?EngPaymentDates.formalRoofDate(jdbc,post.orgId(),project.getId(),contractId,balance.planVersion(),today)
+                        :EngPaymentDates.due(balance,nodes,delivery);
+                if(roof && due==null)continue;
                 if (balance.afterDelivery() ? EngPaymentDates.deliveryTermNotDue(balance,due,today)
                         : EngPaymentDates.waitingForWork(balance,nodes)) continue;
                 boolean overdue=due!=null && due.isBefore(today);
