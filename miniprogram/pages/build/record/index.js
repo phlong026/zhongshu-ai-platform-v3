@@ -1040,6 +1040,8 @@ Page({
    const closeoutScope=view==='closure'&&this.recordScope(),visibility=this.__closeoutVisibilityEpoch;
    const alive=()=>current()&&!this.__disposed&&!this.__inactive&&id===this.id&&view===this.data.view&&String(http.currentPostId())===String(post)&&(this.__accessEpoch||0)===epoch
      &&(!closeoutScope||closeoutScope===this.recordScope()&&visibility===this.__closeoutVisibilityEpoch);
+   // Once saving starts, the previous preview cannot vouch for the saved plan, even if the write fails.
+   if(action==='plan')Reschedule.invalidate(this);
    this.setData({busy:true,error:'',nodeGateBlockers:[]});
    // 幂等键复合（Codex R1 P1-2/R2 P1/R3 P1/R4 P1）：按 action 显式选目标字段——节点系（含 material-plan）
    // 绑表单 nodeId、期次系绑 stage、对象系绑各自 ID；未列动作（交付/结算/归档等）一律项目级，不回落活动节点。
