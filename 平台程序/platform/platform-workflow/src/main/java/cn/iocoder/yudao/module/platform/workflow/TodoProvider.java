@@ -12,5 +12,8 @@ public interface TodoProvider {
     String domain();
 
     List<TodoItem> list(PostSnapshot post);
+    /** Opt-in presentation only. Existing providers retain their original role and data rules. */
+    default List<TodoItem> listWithReadOnlyNotices(PostSnapshot post){return list(post);}
+
 
 }
