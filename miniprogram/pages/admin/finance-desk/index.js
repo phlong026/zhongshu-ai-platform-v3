@@ -339,9 +339,10 @@ Page({
  },
  loadFinanceTasks(force){
   if(this.__disposed||this.__financeHidden||this.data.projectLedgerReadOnly||!httpApi.token())return;
-  const role=auth.currentApiPost()?.roleCode;
-  if(!['finance','finance-lead'].includes(role)||['profile','design-fees'].includes(this.data.view))return;
-  return PTPage.refresh(this,force,()=>httpApi.get('/platform/todos',{accountingNotices:'1'}));
+  const post=auth.currentApiPost();
+  if(!['finance','finance-lead'].includes(post?.roleCode)||['profile','design-fees'].includes(this.data.view))return;
+  // Only the store desk renders project notices; keep the original headquarters reader.
+  return PTPage.refresh(this,force,isStoreFinance(post)?()=>httpApi.get('/platform/todos',{accountingNotices:'1'}):undefined);
  },
  refreshFinanceTasks(){return this.loadFinanceTasks(true);},
  retryPlatformFinance(){if(this.data.workbenchError&&this.loadWorkbench)this.loadWorkbench();return this.loadPlatformFinance(true);},

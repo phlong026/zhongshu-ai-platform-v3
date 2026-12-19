@@ -789,3 +789,11 @@ test('财务真实页面请求独立核算提醒，合同作废原单展示一�
  page.syncPlatformTasks();
  assert.deepEqual(page.data.rows,[]);assert.deepEqual(page.data.accountingNotices.map(x=>x.key),[key]);
 });
+
+test('总部财务不请求门店项目核算提醒，仍使用原待办读取方式',async()=>{
+ const env=await setup('finance','headquarters');
+ env.handler=url=>url==='/platform/todos'?{items:[],actionableCount:0,failedDomains:[]}:undefined;
+ await env.runtime.callWxMethod('navigateTo',{url:'/pages/admin/finance-desk/index?view=tasks'});await flush();
+ const page=getCurrentPages().at(-1);await page.loadFinanceTasks(true);await flush();
+ const reads=env.requests.filter(x=>x.route==='/platform/todos');assert.ok(reads.length);assert.ok(reads.every(x=>!x.request.data?.accountingNotices));
+});
