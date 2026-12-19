@@ -539,6 +539,47 @@ class FinRefundThreeDirectionIntegrationTest extends FranchisePgIntegrationTest 
     }
 
     @Test
+    void preciseOriginalOffersBothSupplierRefundsWithoutGuessingAndFiltersVoidedOrUnrelatedRows() {
+        long project=SEQ.incrementAndGet();
+        long pa=newPayment(200_000L),pb=newPayment(200_000L),foreignProject=newPayment(200_000L);
+        jdbc.update("UPDATE fr_fin_payment SET project_id=? WHERE id IN (?,?)",project,pa,pb);
+        jdbc.update("UPDATE fr_fin_payable SET recipient='乙材料商' WHERE id=(SELECT payable_id FROM fr_fin_payment WHERE id=?)",pb);
+        long ra=as(financeA,()->refundService.registerExpense(financeA,idem(),expense(pa,100_000L,null)));
+        long rb=as(financeA,()->refundService.registerExpense(financeA,idem(),expense(pb,100_000L,null)));
+        as(financeA,()->refundService.registerExpense(financeA,idem(),expense(foreignProject,100_000L,null)));
+        long anomaly=as(financeA,()->abnormalFundService.register(financeA,idem(),new FinAbnormalFundService.RegisterCommand(
+                "支出退回",100_000L,null,project,null,null,null,"bank",null,"人工选退款原单",null)));
+        var page=as(financeA,()->abnormalFundService.candidates(financeA,anomaly,null));
+        assertThat(page.fundId()).isEqualTo(Long.toString(anomaly));
+        assertThat(page.items()).extracting(it->it.id()).containsExactlyInAnyOrder(Long.toString(ra),Long.toString(rb));
+        assertThat(page.items()).filteredOn(it->"乙材料商".equals(it.counterparty())).singleElement()
+                .satisfies(it->{assertThat(it.sourceId()).isEqualTo(Long.toString(pb));assertThat(it.type()).isEqualTo("refund");});
+        assertThat(as(financeA,()->abnormalFundService.original(financeA,anomaly)).getLinkedId()).isNull();
+        jdbc.update("UPDATE fr_fin_refund SET deleted=true WHERE id=?",ra);
+        assertThat(as(financeA,()->abnormalFundService.candidates(financeA,anomaly,null)).items()).singleElement()
+                .satisfies(it->assertThat(it.id()).isEqualTo(Long.toString(rb)));
+        var other=fixture.post(fixture.store().orgId(),FINANCE,null);
+        assertError(()->as(other,()->abnormalFundService.candidates(other,anomaly,null)),ABNORMAL_FUND_NOT_FOUND);
+        asRun(financeA,()->abnormalFundService.link(financeA,anomaly,"refund",rb));
+        assertThat(as(financeA,()->abnormalFundService.candidates(financeA,anomaly,null)).items()).isEmpty();
+    }
+
+    @Test
+    void exactReceiptCandidatesPageByNumericIdWithoutSkippingTheLastMatch() {
+        long project=SEQ.incrementAndGet(), anomaly=as(financeA,()->abnormalFundService.register(financeA,idem(),
+                new FinAbnormalFundService.RegisterCommand("客户收款",7500L,null,project,null,null,null,"cash",null,"选择收款",null)));
+        var ids=new java.util.ArrayList<String>();
+        for(int n=0;n<22;n++)ids.add(0,Long.toString(newReceipt(7500L,FinReceiptService.STATUS_REGISTERED,project)));
+        newReceipt(7501L,FinReceiptService.STATUS_REGISTERED,project);
+        var first=as(financeA,()->abnormalFundService.candidates(financeA,anomaly,null));
+        assertThat(first.items()).extracting(it->it.id()).containsExactlyElementsOf(ids.subList(0,20));
+        assertThat(first.more()).isTrue();
+        var next=as(financeA,()->abnormalFundService.candidates(financeA,anomaly,Long.valueOf(first.items().get(19).id())));
+        assertThat(next.items()).extracting(it->it.id()).containsExactlyElementsOf(ids.subList(20,22));
+        assertThat(next.more()).isFalse();
+    }
+
+    @Test
     void supplierReturnRequiresALiveScopedRefundAndKeepsLegacyPaymentAnnotationsReadOnly() {
         // Real historical records for non-default tenants still have SQL default tenant_id=1.
         jdbc.update("UPDATE system_dept SET tenant_id=72 WHERE id=?",store.orgId());

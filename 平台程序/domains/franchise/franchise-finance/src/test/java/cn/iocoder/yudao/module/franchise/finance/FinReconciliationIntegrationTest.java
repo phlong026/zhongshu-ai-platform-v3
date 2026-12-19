@@ -95,10 +95,15 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
 
     @BeforeEach
     void organization() {
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(1L);
         store = fixture.store();
+        jdbc.update("INSERT INTO system_dept(id,name,tenant_id,status,deleted) VALUES(?,'原单门店',1,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id",store.orgId());
         financeA = fixture.post(store.orgId(), FINANCE, null);
         salesA = fixture.post(store.orgId(), SALES, store.salesTeamA());
     }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenant(){cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.clear();}
 
     @Test
     void fourLedgersSplitGrossRefundNetAbnormal() {
@@ -162,8 +167,11 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(item.title()).contains("异常资金待关联").contains("客户退款").contains("日期待核");
         assertThat(item.amountCents()).isEqualTo(250_000L);
         assertThat(item.actionable()).isTrue();
-        assertThat(item.appPath()).contains("/pages/admin/finance-desk/index").contains("tab=ledger");
+        assertThat(item.appPath()).isEqualTo("/pages/admin/finance-desk/index?view=flows&tab=ledger&abnormalId="+fundId);
 
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(73L);
+        assertThat(as(financeA,()->todoProvider.list(financeA))).extracting(TodoItem::key).doesNotContain(item.key());
+        cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(1L);
         // 非 finance 岗不可见
         var salesTodos = as(salesA, () -> todoProvider.list(salesA));
         assertThat(salesTodos).isEmpty();
@@ -173,6 +181,22 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
         var after = as(financeA, () -> todoProvider.list(financeA));
         assertThat(after.stream().noneMatch(t -> t.key().equals(FinanceTodoProvider.DOMAIN + ":abnormal-link:" + fundId)))
                 .isTrue();
+    }
+
+    @Test
+    void anomalyCannotBeAdvertisedAsActionableWithEitherPermissionRevoked(){
+        var flow=org.mockito.Mockito.mock(cn.iocoder.yudao.module.franchise.finance.dal.FinBankFlowMapper.class);
+        var permissions=org.mockito.Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+        var provider=new FinanceTodoProvider(flow,abnormalFundMapper,permissions);
+        long fund=as(financeA,()->abnormalFundService.register(financeA,idem(),new FinAbnormalFundService.RegisterCommand(
+                "客户收款",3400L,null,null,null,null,null,"cash",null,"核对本笔",null)));
+        for(String grant:java.util.List.of(FinPermissions.QUERY,FinPermissions.REGISTER)){
+            org.mockito.Mockito.reset(permissions);
+            org.mockito.Mockito.when(permissions.roleHasPermission(FINANCE,grant)).thenReturn(true);
+            assertThat(as(financeA,()->provider.list(financeA))).extracting(TodoItem::key).doesNotContain("fr-fin:abnormal-link:"+fund);
+        }
+        org.mockito.Mockito.when(permissions.roleHasPermission(FINANCE,FinPermissions.QUERY)).thenReturn(true);
+        assertThat(as(financeA,()->provider.list(financeA))).extracting(TodoItem::key).contains("fr-fin:abnormal-link:"+fund);
     }
 
     @Test
