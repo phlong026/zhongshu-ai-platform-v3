@@ -210,7 +210,10 @@ test('财务待办失败重试按钮调用真实页面方法并重新请求',asy
  const h=await loadedTodos(5,'finance');h.helper.refresh(h.page,false);h.pending[1].reject({message:'更新失败'});await flushTodos();
  const {render}=require('./role-page-runtime.cjs'),flat=nodes=>nodes.flatMap(n=>[n,...flat(n.children)]);
  let definition;vm.runInNewContext(fs.readFileSync(path.join(root,'miniprogram/pages/admin/finance-desk/index.js'),'utf8'),
-  {Page:value=>definition=value,require:name=>name.endsWith('/platform-todos-page')?h.helper:name.endsWith('/api/auth')?{currentApiPost:()=>h.context.post}:name.endsWith('/api/http')?{token:()=>h.context.token}:{}});
+  {Page:value=>definition=value,require:name=>name.endsWith('/platform-todos-page')?h.helper:name.endsWith('/api/auth')?{currentApiPost:()=>h.context.post}:name.endsWith('/api/http')?{token:()=>h.context.token,get:(url,params)=>{
+   assert.equal(url,'/platform/todos');assert.equal(params.accountingNotices,'1');
+   return new Promise((resolve,reject)=>h.pending.push({resolve,reject}));
+  }}:{}});
  Object.assign(h.page,definition,{data:{...definition.data,...h.page.data,view:'desk',ready:true,platformApiMode:true,platformFinance:null,deskHome:{tasks:h.page.data.platformTodos.rows}}});
  h.page.syncPlatformTasks();
  const nodes=flat(render(path.join(root,'miniprogram/pages/admin/finance-desk/index.wxml'),h.page.data));

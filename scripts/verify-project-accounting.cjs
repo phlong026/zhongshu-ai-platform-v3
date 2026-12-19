@@ -745,3 +745,47 @@ test('C07 待核计数损坏既不能伪装为零，也不能借用整店余额'
   const partial=h.page.data.brief.metrics.find(row=>row.key==='receivable');
   assert.equal(partial.value,'¥0.00');assert.match(partial.sub,/已核小计.*待核 2 期/);
 });
+
+test('已作废的原核算独立只读提醒，不占可办理数量，打开原单/原账不能确认；迟到旧门店行不导航', async()=>{
+ const env=await setup(), deskPath='/pages/admin/finance-desk/index';
+ await env.runtime.callWxMethod('navigateTo',{url:deskPath});await flush();
+ let home=getCurrentPages().at(-1);const convert=require('../miniprogram/utils/platform-todos').rowOf;
+ const valid=convert({key:'fr-project-accounting-review:'+project,actionable:true,title:'复核原账',status:'变动',appPath:pagePath+'?projectId='+project});
+ const warning=convert({key:'fr-project-accounting-review:hold:'+project,actionable:false,title:'合同已作废 · 甲项目',status:'仅查看已确认原单',appPath:pagePath+'?projectId='+project+'&reviewNotice=1'});
+ home.setData({view:'desk',platformApiMode:true,deskHome:{metrics:[{},{},{},{}]},platformTodos:{status:'ready',rows:[valid,warning]}});
+ home.syncPlatformTasks();
+ assert.equal(home.data.deskHome.taskCount,1);assert.deepEqual(home.data.deskHome.tasks.map(r=>r.key),[valid.key]);
+ assert.deepEqual(home.data.deskHome.accountingNotices.map(r=>r.key),[warning.key]);
+ home.setData({view:'tasks'});home.syncPlatformTasks();assert.equal(home.data.rows.length,1);assert.equal(home.data.accountingNotices.length,1);
+ const before=env.requests.filter(x=>x.route===base).length;
+ home.openAccountingNotice({currentTarget:{dataset:{key:'fr-project-accounting-review:hold:99'}}});await flush();
+ assert.equal(env.requests.filter(x=>x.route===base).length,before);
+ const other={...env.post,postId:'43',orgId:'32'};auth.savePosts([env.post,other]);auth.switchPost('43');
+ home.openAccountingNotice({currentTarget:{dataset:{key:warning.key}}});await flush();assert.equal(getCurrentPages().at(-1),home);
+ auth.switchPost('42');home.openAccountingNotice({currentTarget:{dataset:{key:warning.key}}});await flush();assert.equal(getCurrentPages().at(-1),home);
+ // Even after switching back, only a newly loaded page and freshly read task may open the original.
+ await env.runtime.callWxMethod('navigateTo',{url:deskPath});await flush();home=getCurrentPages().at(-1);
+ home.setData({platformApiMode:true,platformTodos:{status:'ready',rows:[warning]}});
+ env.current=fixture({state:'STALE',canConfirm:false,reviewHoldReason:'合同已作废',latestSnapshot:snapshot(fixture()),version:1,ready:false});
+ home.openAccountingNotice({currentTarget:{dataset:{key:warning.key}}});await flush();
+ const target=getCurrentPages().at(-1);assert.equal(target.route,pagePath.slice(1));assert.equal(target.projectId,project);
+ assert.match(env.text(target),/合同已作废.*仅查看/);assert.equal(target.data.row.canConfirm,false);
+ env.current=fixture({state:'STALE',canConfirm:true,ready:true});await target.load();env.fill(target);await target.submit();
+ assert.equal(target.data.row.canConfirm,false);assert.equal(env.posts().length,0);
+ await target.ledger();await flush();const ledger=getCurrentPages().at(-1);
+ assert.equal(ledger.data.projectLedgerReadOnly,true);assert.equal(ledger.id,project);
+});
+
+test('财务真实页面请求独立核算提醒，合同作废原单展示一条提醒、零条待办',async()=>{
+ const env=await setup(),key='fr-project-accounting-review:hold:'+project;
+ const notice={key,actionable:false,title:'合同已作废 · 甲项目',status:'仅查看已确认原单',appPath:pagePath+'?projectId='+project+'&reviewNotice=1'};
+ env.handler=(url,req)=>url==='/platform/todos'?{items:req.data?.accountingNotices==='1'?[notice]:[],actionableCount:0,failedDomains:[]}:undefined;
+ await env.runtime.callWxMethod('navigateTo',{url:'/pages/admin/finance-desk/index?view=tasks'});await flush();
+ const page=getCurrentPages().at(-1);await page.loadFinanceTasks(true);await flush();
+ const calls=env.requests.filter(x=>x.route==='/platform/todos');
+ assert.ok(calls.length>0);assert.ok(calls.every(x=>x.request.data?.accountingNotices==='1'));
+ assert.deepEqual(page.data.platformTodos.rows.map(x=>x.key),[key]);assert.equal(page.data.platformTodos.count,0);
+ // This Page fixture applies setData synchronously without the WeChat completion callback.
+ page.syncPlatformTasks();
+ assert.deepEqual(page.data.rows,[]);assert.deepEqual(page.data.accountingNotices.map(x=>x.key),[key]);
+});

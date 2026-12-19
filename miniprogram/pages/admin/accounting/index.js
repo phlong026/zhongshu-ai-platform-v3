@@ -14,7 +14,7 @@ Page({
   toggleBasis() {
     if (this.data.ready && this.data.ownerView && this.alive()) this.setData({ showBasis: !this.data.showBasis });
   },
-  onLoad(options) { this.projectId = model.id(options.projectId); },
+  onLoad(options) { this.projectId = model.id(options.projectId); this._notice = options.reviewNotice === '1'; },
   onShow() { this._visible = true; return this.load(); },
   onHide() {
     this._visible = false; this._read = null; this._historyRead = null;
@@ -44,8 +44,8 @@ Page({
     try {
       const response = await http.get(base(this.projectId));
       if (this._read !== request || !this.alive(saved)) return;
-      const row = model.view(response, this.projectId); row.canConfirm = row.canConfirm && canWrite(auth.currentApiPost());
-      this.setData({ row, ownerView: !canWrite(post), ready: true, loading: false, conflict: false, checked: false, uncertain: !!this._pending, error: this._pending ? '上一次核算确认结果尚未核实，请使用原请求重试。' : '' });
+      const row = model.view(response, this.projectId); row.canConfirm = row.canConfirm && !this._notice && canWrite(auth.currentApiPost());
+      this.setData({ row, reviewNotice:this._notice?(String(response.reviewHoldReason||'当前原单')+' · 仅查看，不重新确认'):'', ownerView: !canWrite(post), ready: true, loading: false, conflict: false, checked: false, uncertain: !!this._pending, error: this._pending ? '上一次核算确认结果尚未核实，请使用原请求重试。' : '' });
       this._pageNo = 0; this.setData({ history: [], historyMore: true });
       return this.moreHistory();
     } catch (error) {
@@ -114,7 +114,7 @@ Page({
   login() { navigation.open('/pages/account/index'); },
   ledger() {
     if (!this.alive()) return;
-    const route = canWrite(auth.currentApiPost())
+    const route = this._notice ? 'view=project&id=' + encodeURIComponent(this.projectId) + '&readOnly=1' : canWrite(auth.currentApiPost())
       ? 'view=book&bookScope=' + encodeURIComponent('project:' + this.projectId)
       : 'view=project&id=' + encodeURIComponent(this.projectId);
     navigation.open('/pages/admin/finance-desk/index?' + route);
