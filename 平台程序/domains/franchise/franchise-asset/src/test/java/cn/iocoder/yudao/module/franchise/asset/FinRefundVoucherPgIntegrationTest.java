@@ -5,6 +5,8 @@ import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.CommissionQueryPort;
 import cn.iocoder.yudao.module.franchise.finance.FinReceiptService;
 import cn.iocoder.yudao.module.franchise.finance.FinRefundService;
+import cn.iocoder.yudao.module.franchise.finance.FinEvidenceService;
+import cn.iocoder.yudao.module.franchise.finance.FinProjectAccountingAccess;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -35,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 /** Real cash transactions and scanned assets; only object storage is held in memory. */
-@Import({FinReceiptService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
+@Import({FinEvidenceService.class,FinProjectAccountingAccess.class,FinReceiptService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
         SaleContractEvidencePgIntegrationTest.Config.class,FinRefundVoucherPgIntegrationTest.Config.class})
 @TestPropertySource(properties="platform.test.extra-flyway-locations=,classpath:db/migration/franchise,classpath:db/migration/franchise-asset")
 class FinRefundVoucherPgIntegrationTest extends FranchisePgIntegrationTest {
@@ -44,6 +46,7 @@ class FinRefundVoucherPgIntegrationTest extends FranchisePgIntegrationTest {
     }
     private static final byte[] PDF="%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n%%EOF".getBytes(StandardCharsets.US_ASCII);
     @Resource FinRefundService refunds;
+    @org.springframework.beans.factory.annotation.Autowired FinEvidenceService cashProof;
     @Resource LocalAssetService assets;
     @Resource JdbcTemplate jdbc;
     private PostSnapshot finance,sales,other;
@@ -100,6 +103,27 @@ class FinRefundVoucherPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_refund WHERE company_id=?",Long.class,finance.orgId())).isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_receipt WHERE id=?",Long.class,receipt)).isEqualTo(10000);
         assertThat(jdbc.queryForObject("SELECT amount_cents FROM fr_fin_payment WHERE id=?",Long.class,payment)).isEqualTo(10000);
+    }
+
+    @Test void evidenceTaskUsesTheRealAcceptedAssetAndDoesNotBookAnotherReceipt() {
+        long id=receipt(),file=upload(finance,"FIN_VOUCHER"),bad=upload(sales,"CONTRACT_ATTACHMENT");
+        jdbc.update("UPDATE fr_fin_receipt SET method='bank' WHERE company_id=? AND id=?",finance.orgId(),id);
+        jdbc.execute("CREATE TABLE IF NOT EXISTS system_users(id bigint primary key,tenant_id bigint,username varchar(64),nickname varchar(64),password varchar(100),mobile varchar(32),status int default 0,deleted int2 default 0)");
+        jdbc.update("INSERT INTO system_dept(id,name,tenant_id,status,deleted) VALUES(?,'凭据复核门店',?,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=excluded.tenant_id",finance.orgId(),tenant);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,username,nickname,password,mobile,status,deleted) VALUES(?,?,?,'凭据员','test',NULL,0,0) ON CONFLICT(id) DO UPDATE SET tenant_id=excluded.tenant_id",finance.userId(),tenant,"voucher-"+finance.userId());
+        var security=org.springframework.security.core.context.SecurityContextHolder.getContext();
+        var previous=security.getAuthentication();
+        security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+            new cn.iocoder.yudao.framework.security.core.LoginUser().setId(finance.userId()).setTenantId(tenant).setUserType(2),null,List.of()));
+        try{
+            as(finance,()->{assertError(()->cashProof.fill(finance,"receipt",id,key(),new FinEvidenceService.Fill("PAY-"+id,bad)),VOUCHER_INVALID_FIN);return true;});
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_txn_no WHERE owner_id=?",Long.class,id)).isZero();
+            String key=key();var data=new FinEvidenceService.Fill("PAY-"+id,file);
+            as(finance,()->{cashProof.fill(finance,"receipt",id,key,data);cashProof.fill(finance,"receipt",id,key,data);return true;});
+            assertThat(as(finance,()->cashProof.original(finance,"receipt",id))).isEqualTo(new FinEvidenceService.Original("receipt",Long.toString(id),"客户实收",today().toString(),"10000",false,false));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_receipt WHERE company_id=?",Long.class,finance.orgId())).isOne();
+            assertThat(jdbc.queryForObject("SELECT voucher_file_id FROM fr_fin_receipt WHERE id=?",Long.class,id)).isEqualTo(file);
+        }finally{security.setAuthentication(previous);}
     }
 
     @Test void legacyVoucherStillRequiresTheSameOrganizationTenantAndAllowedMime() {

@@ -22,16 +22,75 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import org.mockito.Mockito;
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Import({FinPayrollService.class,FinReconciliationService.class,FinFundMovementService.class,FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
+@Import({FinEvidenceService.class,FinPayrollService.class,FinReconciliationService.class,FinFundMovementService.class,FinCashOverviewService.class,FinProjectLedgerService.class,FinProjectAccountingService.class,FinProjectAccountingAccess.class,FinWorkbenchService.class,FinReceiptService.class,
     FinPaymentService.class,FinRefundService.class,FranchiseCommands.class,CommandLogImpl.class,
     FinRefundThreeDirectionIntegrationTest.Config.class})
 class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
+ @Test void missingCashProofOnlyFillsExplicitEmptyFieldsOnTheSameOrdinaryOriginal() throws Exception {
+  var post=finance;long org=post.orgId();long file=IdWorker.getId(),account=IdWorker.getId();
+  Mockito.when(serviceAccounts.requireServiceAccount(org)).thenReturn(account);
+  var authorizedAsset=new cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor(org,account,post.userId(),post.postId());
+  Mockito.when(assets.validateReference(authorizedAsset,file,Set.of("FIN_VOUCHER"))).thenReturn(true);
+  var day=LocalDate.now().minusDays(49);
+  long in=receiptService.register(post,"proof-in",new FinReceiptService.RegisterCommand("manual",null,"普通收款",40000,day,"bank",null,null,null,null,null,null));
+  long out=workbench.register(post,"proof-out",new FinWorkbenchService.EntryCommand("company","expense","现场运费","物流",40000,day,"运输商","现金",null,null));
+  long refund=refunds.registerExpense(post,"proof-expense-return",new FinRefundService.ExpenseRefundCommand(out,1000,"运输退回",day,null,null,null,"COMPANY"));
+  long q=jdbc.queryForObject("SELECT payable_id FROM fr_fin_payment WHERE id=?",Long.class,out);
+  long over=payments.register(post,"proof-over",new FinPaymentService.PaymentCommand(q,5000,day,null,null,"COMPANY",null,null,"现金"));
+  // The 1,000-cent real supplier refund reopened that part of the payable; only 4,000 of the 5,000 is pending.
+  assertThat(jdbc.queryForMap("SELECT amount_cents,pending_link_cents,link_status FROM fr_fin_payment WHERE id=?",over))
+    .containsEntry("amount_cents",5000L).containsEntry("pending_link_cents",4000L).containsEntry("link_status","PENDING_LINK");
+  assertThatThrownBy(()->evidence.original(post,"payment",over)).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+  var m=Long.toString(in);var provider=new cn.iocoder.yudao.module.franchise.finance.todo.FinEvidenceTodoProvider(evidence,systemDirectory);
+  for(String withdrawn:List.of("franchise:fin:query","franchise:fin:register")){
+   var limited=Mockito.mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+   Mockito.when(limited.roleHasPermission(Mockito.eq(post.roleCode()),Mockito.anyString()))
+    .thenAnswer(i->!withdrawn.equals(i.getArgument(1)));
+   assertThat(new cn.iocoder.yudao.module.franchise.finance.todo.FinEvidenceTodoProvider(evidence,limited).list(post)).isEmpty();
+  }
+  assertThat(provider.list(post)).extracting(cn.iocoder.yudao.module.platform.workflow.TodoItem::key).contains("fr-fin-evidence:receipt:"+in,"fr-fin-evidence:payment:"+out,"fr-fin-evidence:refund:"+refund);
+  assertThat(provider.list(post)).filteredOn(t->t.key().equals("fr-fin-evidence:receipt:"+in)).singleElement()
+    .satisfies(t->assertThat(t.appPath()).endsWith("&evidenceType=receipt&evidenceId="+in).doesNotContain("messageType","messageObject"));
+  assertThat(evidence.original(post,"receipt",in)).isEqualTo(new FinEvidenceService.Original("receipt",m,"普通收款",day.toString(),"40000",true,true));
+  workbench.supplement(post,in,"proof-note",new FinWorkbenchService.Supplement("receipt","稍后补附件",null));
+  assertThat(evidence.original(post,"receipt",in).missingNumber()).isTrue();
+  var one=new FinEvidenceService.Fill("  TEST-"+org+"  ",null);
+  evidence.fill(post,"receipt",in,"proof-one",one);
+  assertThat(evidence.original(post,"receipt",in)).isEqualTo(new FinEvidenceService.Original("receipt",m,"普通收款",day.toString(),"40000",false,true));
+  long otherBank=receiptService.register(post,"proof-other-bank",new FinReceiptService.RegisterCommand("manual",null,"同额银行收款",40000,day,"bank",null,null,null,null,null,null));
+  cn.iocoder.yudao.module.franchise.test.FranchiseAssertions.assertError(()->evidence.fill(post,"receipt",otherBank,"proof-reused",one),cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.TXN_NO_OCCUPIED);
+  assertThatThrownBy(()->evidence.fill(post,"receipt",in,"proof-overwrite",new FinEvidenceService.Fill("OTHER",null))).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+  assertThat(evidence.original(post,"payment",out).missingNumber()).isFalse();
+  evidence.fill(post,"receipt",in,"proof-two",new FinEvidenceService.Fill(null,file));evidence.fill(post,"receipt",in,"proof-one",one);
+  assertThat(evidence.missing(post)).extracting(FinEvidenceService.Original::id).doesNotContain(m);
+  assertThat(evidence.original(post,"refund",refund).missingNumber()).isFalse();
+  evidence.fill(post,"refund",refund,"proof-r",new FinEvidenceService.Fill(null,file));
+  assertThat(jdbc.queryForMap("SELECT amount_cents,payable_id FROM fr_fin_payment WHERE id=?",out).get("amount_cents")).isEqualTo(40000L);
+  long cash=workbench.register(post,"proof-cash",new FinWorkbenchService.EntryCommand("company","receipt","现金收款","服务",40000,day,"客户","现金",null,null));
+  assertThat(evidence.original(post,"receipt",cash).missingNumber()).isFalse();
+  assertThatThrownBy(()->evidence.fill(post,"receipt",cash,"proof-impossible",new FinEvidenceService.Fill("CASHNUMBER",null))).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+  assertThat(evidence.accepted(post,"receipt",in,"proof-one")).isTrue();
+  assertThat(evidence.accepted(post,"receipt",in,"unreturned")).isFalse();
+  assertThatThrownBy(()->evidence.accepted(post,"receipt",otherBank,"proof-one")).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+  var http=MockMvcBuilders.standaloneSetup(new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinEvidenceController(evidence,currentPost)).build();
+  http.perform(get("/franchise/finance/evidence/receipt/{id}/receipt",in).param("key","proof-two")).andExpect(status().isOk()).andExpect(jsonPath("$.data").value(true));
+  long stage=refundStage("FLOW-CASH",10000),allocation=stageReceipt(stage,4000);
+  assertThat(evidence.missing(post)).extracting(FinEvidenceService.Original::id).doesNotContain(Long.toString(allocation),m);
+  jdbc.update("UPDATE fr_fin_payment SET deleted=true WHERE id=?",out);
+  assertThat(evidence.missing(post)).extracting(FinEvidenceService.Original::id).doesNotContain(Long.toString(out),Long.toString(refund));
+  assertThatThrownBy(()->evidence.fill(post,"payment",out,"proof-deleted",one)).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+  var other=fixture.post(fixture.store().orgId(),"finance",null);directory(other);actor(other);
+  assertThatThrownBy(()->evidence.original(other,"receipt",in)).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+  assertThat(evidence.accepted(other,"receipt",in,"proof-one")).isFalse();
+
+ }
     @Test @SuppressWarnings("unchecked")
     void payableSplitRetainsPaidCashAndCountsZeroBalanceCancellations() throws Exception {
         long org=finance.orgId();
@@ -213,6 +272,8 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
     @Resource FinReconciliationService reconciliation;
     @org.springframework.test.context.bean.override.mockito.MockitoBean cn.iocoder.yudao.module.franchise.api.AssetAccessPort assets;
     @org.springframework.test.context.bean.override.mockito.MockitoBean cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort serviceAccounts;
+    @Resource FinEvidenceService evidence;
+    @Resource cn.iocoder.yudao.module.platform.org.SystemDirectory systemDirectory;
     @Resource FinReceiptService receiptService;
     @Resource FinPaymentService payments;
     @Resource FinRefundService refunds;
