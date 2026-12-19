@@ -2,7 +2,7 @@ const Home = require('../../utils/home-metrics');
 const OwnerPeriod = require('../../utils/owner-home-period');
 
 const groups = {
-  business: ['signed', 'customerNet', 'newCustomers', 'visits', 'budgets', 'handover'],
+  business: ['signed', 'customerNet', 'newCustomers', 'visits', 'videoPublications', 'handover'],
   engineering: ['building', 'delivered', 'overdueNodes', 'rectifications', 'materials', 'attention']
 };
 const labels = {
@@ -30,6 +30,7 @@ function amount(value, signed = false) {
 function metrics(result, period) {
   const raw = result?.metrics || {};
   const metric = key => {
+    if(key==='videoPublications')return OwnerPeriod.metric(key,raw[key],true);
     const item = Home.metric(key, raw[key], 'owner', result?.oldReceivableView);
     const label = key === 'delivered' && period !== Home.currentPeriod() ? '当月交付' : labels[key] || item.label;
     if (item.known && key==='materialPayableReview') item.reviewText=item.caption;
@@ -37,13 +38,13 @@ function metrics(result, period) {
       const pending=Home.metric('materialPayableReview',raw.materialPayableReview,'owner');
       if(pending.known) item.reviewText='含取消待核 '+raw.materialPayableReview.total+' 笔 · '+pending.value+pending.unit;
     }
-    return {...item, label, unit:!item.known ? '' : key==='budgets' ? '单' : key === 'materials' ? '项' : item.unit};
+    return {...item, label, unit:item.known?item.unit:''};
   };
   const business = groups.business.map(metric), engineering = groups.engineering.map(metric);
   const due = raw.dueReceipt;
   const overdue = amount(due?.overdueCentsExact ?? due?.overdue_cents);
   return {
-    large:business.slice(0,2), business:business.slice(2), engineering:[{...engineering[0],label:'在建项目'}, ...engineering.slice(2,5)],
+    budget:metric('budgets'), large:business.slice(0,2), business:business.slice(2), engineering:[{...engineering[0],label:'在建项目'}, ...engineering.slice(2,5)],
     engineeringLarge:engineering.slice(0,2), engineeringSmall:engineering.slice(2), attention:engineering[5],
     counts:[{...business[0],label:'签约',value:business[0].known ? String(raw.signed.total) : '—',unit:business[0].known ? '单' : ''},
       metric('commissions'), {...engineering[1],label:'工程交付'}],
