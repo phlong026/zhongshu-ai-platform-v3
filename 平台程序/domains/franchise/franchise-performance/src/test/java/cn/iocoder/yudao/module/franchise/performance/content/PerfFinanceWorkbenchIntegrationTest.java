@@ -28,13 +28,21 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var home=new HomeMetricsService(new JdbcTemplate() {
    @Override public Map<String,Object> queryForMap(String sql,Object... args) {
     calls.add(sql);companyArgs.add(args[0]);
+    if (sql.contains(" unclassified")) return Map.of("cents",0L,"overdue_cents",0L,"total",2L,"unclassified",1L);
     return Map.of("cents",0L,"overdue_cents",0L,"total",0L);
    }
   });
-  var business=home.home(post,"owner","2026-11",true,"business");
+  String lastMonth=java.time.YearMonth.from(cn.iocoder.yudao.module.franchise.api.HomeCalendarRange.today()).minusMonths(1).toString();
+  var business=home.home(post,"owner",lastMonth,true,"business");
   assertThat(((Map<?,?>)business.get("metrics")).keySet().stream().map(Object::toString).toList())
-      .containsExactlyInAnyOrder("signed","customerNet","newCustomers","visits","budgets","handover");
-  assertThat(calls).hasSize(6);assertThat(companyArgs).containsOnly(store.orgId());calls.clear();companyArgs.clear();
+      .containsExactlyInAnyOrder("signed","customerNet","newCustomers","visits","videoPublications","budgets","handover");
+  var video=(Map<?,?>)((Map<?,?>)business.get("metrics")).get("videoPublications");
+  assertThat(video.get("total")).isEqualTo(2L);
+  assertThat(video.get("unclassifiedCount")).isEqualTo(1L);
+  assertThat(video.get("note").toString()).contains("未计入");
+  assertThat(calls.stream().filter(sql->sql.contains("classified_publications AS")).count()).isEqualTo(1);
+  assertThat(calls.stream().filter(sql->sql.contains("b.kind='BUDGET'")).count()).isEqualTo(1);
+  assertThat(calls).hasSize(7);assertThat(companyArgs).containsOnly(store.orgId());calls.clear();companyArgs.clear();
   var engineering=home.home(post,"owner","2026-11",true,"engineering");
   assertThat(((Map<?,?>)engineering.get("metrics")).keySet().stream().map(Object::toString).toList())
       .containsExactlyInAnyOrder("building","delivered","overdueNodes","rectifications","materials","attention");
