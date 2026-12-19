@@ -200,6 +200,7 @@ async function fixture() {
       if(state.noReceipt)return setImmediate(()=>req.fail({errMsg:'request:fail timeout'}));
       return send(0,{id});
     }
+    if(path.endsWith('/plan/reschedule/preview')&&state.previewResult)return state.previewResult(req,send);
     if(path.endsWith('/projects/contract-filing')){
       const allowed=state.serverCanWrite??auth.currentApiPost()?.permissions.includes('franchise:engineering:write');
       return allowed?send(0,true):send(403,null,'无工程写授权');
@@ -1982,4 +1983,41 @@ test('催办重试只发一笔，撤权后不能保留写入口，离页面迟�
     }
     assert.equal(f.writes.length,0);
   }
+});
+
+test('工程原计划已保存节点整体改期只读预览，分清候选、保留承诺和待核原单',async()=>{
+ const f=await fixture();
+ f.detail={...f.detail,constructionPlanToken:'original-plan-v1',nodes:[
+  {id:'801',nodeIndex:1,name:'开工',status:'DONE',startDate:'2026-12-01',endDate:'2026-12-01'},
+  {id:'802',nodeIndex:2,name:'主体',status:'IN_PROGRESS',startDate:'2026-12-03',endDate:'2026-12-10'},
+  {id:'803',nodeIndex:3,name:'屋面',status:'PENDING',startDate:'2026-12-11',endDate:'2026-12-13'}]};
+ const seen=[],material=(id,name,disposition,after,promise)=>({materialId:id,nodeId:'802',name,disposition,
+  previousRequiredDate:'2026-12-04',proposedRequiredDate:after,originalPromiseDate:promise});
+ const response={projectId:id,constructionPlanToken:'original-plan-v1',previewOnly:true,nodes:[{nodeId:'802',nodeIndex:2,name:'主体',previousStart:'2026-12-03',
+  previousEnd:'2026-12-10',proposedStart:'2026-12-05',proposedEnd:'2026-12-12'}],
+  materials:[material('904','扎丝','UNORDERED_CANDIDATE','2026-12-06'),material('905','钢筋','KEEP_ORIGINAL','2026-12-04','2026-12-04'),material('906','砂石','SOURCE_REVIEW','2026-12-04')]};
+ f.previewResult=(r,send)=>{seen.push([r.method,r.data]);return send(0,response)};
+ const screen=await f.open(Hub.url(id,'project')),page=current();await (await screen.$('button[bindtap="openReschedule"]')).tap();
+ assert.deepEqual(page.data.rescheduleNodes.map(n=>n.id),['802','803']);assert.equal(seen.length,0);
+ await (await screen.$('picker[bindchange="pickRescheduleDate"]')).trigger('change',{value:'2026-12-05'});
+ await (await screen.$('button[bindtap="previewReschedule"]')).tap();await flush();
+ assert.deepEqual(seen,[['GET',{nodeIndex:2,newStart:'2026-12-05'}]]);assert.equal(page.data.reschedulePreview.loaded,true);
+ assert.deepEqual(page.data.reschedulePreview.materials.map(m=>[m.label,m.candidate,m.promise]),[['未下单候选','2026-12-06',''],['保留原约定','','2026-12-04'],['需核原单','','']]);
+ assert.equal(page.data.form.nodes.find(n=>n.id==='802').start,'2026-12-03');assert.equal(f.writes.length,0);
+ response.constructionPlanToken='updated';await (await screen.$('button[bindtap="previewReschedule"]')).tap();await flush();
+ assert.match(page.data.reschedulePreview.error,/重新读取/);assert.equal(page.data.reschedulePreview.nodes,undefined);assert.equal(f.writes.length,0);
+ f.previewResult=(r)=>setImmediate(()=>r.success({statusCode:404,data:{message:'not available'}}));
+ await (await screen.$('button[bindtap="previewReschedule"]')).tap();await flush();
+ assert.ok(page.data.reschedulePreview.error);assert.equal(page.data.reschedulePreview.loaded,undefined);
+ assert.equal(page.data.form.nodes.find(n=>n.id==='802').start,'2026-12-03');assert.equal(f.writes.length,0);
+ f.detail={...f.detail,managerUserId:'other',assignedEngineerUserId:'other'};const other=await f.open(Hub.url(id,'project'));
+ assert.equal(await other.$('button[bindtap="openReschedule"]'),null);assert.equal(f.writes.length,0);
+});
+test('读取工程改期预览中离开页面，迟到响应不能留下上个项目或任职的影响清单',async()=>{
+ const f=await fixture();f.detail={...f.detail,constructionPlanToken:'plan',nodes:[{id:'802',nodeIndex:2,name:'主体',status:'IN_PROGRESS',startDate:'2026-12-03',endDate:'2026-12-10'}]};
+ const screen=await f.open(Hub.url(id,'project')),page=current();let answer;
+ f.previewResult=(_req,send)=>{answer=()=>send(0,{projectId:id,previewOnly:true,constructionPlanToken:'plan',nodes:[{nodeId:'802',proposedStart:'2026-12-05'}],materials:[]});};
+ await (await screen.$('button[bindtap="openReschedule"]')).tap();await (await screen.$('picker[bindchange="pickRescheduleDate"]')).trigger('change',{value:'2026-12-05'});
+ const flight=page.previewReschedule();await flush();assert.equal(typeof answer,'function');
+ page.onHide();answer();await flight;assert.equal(page.data.reschedulePreview,null);assert.equal(f.writes.length,0);
 });

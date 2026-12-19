@@ -45,7 +45,14 @@ const pickerTags = scopedWxml.flatMap(filesIn).flatMap(file =>
 
 const fieldPicker=pickerTags.find(({tag})=>tag.includes('bindchange="setField"'));
 assert(fieldPicker?.tag.includes('value="{{teamIndex}}"'),'现场人员选择器使用当前选择索引');
-assert.strictEqual(pickerTags.length, 49, '项目办理范围内的 picker 数量变化后须重新核对');
+const previewPickers=pickerTags.filter(({file,tag})=>file==='miniprogram/pages/build/record/index.wxml' && /bindchange="pickReschedule(Node|Date)"/.test(tag));
+assert.strictEqual(pickerTags.length-previewPickers.length,49,'既有项目办理范围内的 picker 数量变化后须重新核对');
+assert.strictEqual(previewPickers.length,2,'整体改期预览仅选择从哪个已保存节点开始、拟开始日期');
+const previewNode=previewPickers.find(({tag})=>tag.includes('bindchange="pickRescheduleNode"'));
+const previewDate=previewPickers.find(({tag})=>tag.includes('bindchange="pickRescheduleDate"'));
+assert(previewNode?.tag.includes('range="{{rescheduleNodes}}"')&&previewNode.tag.includes('range-key="name"')&&previewNode.tag.includes('value="{{reschedulePreview.index}}"'),'预览节点以已保存的候选节点及其当前索引为准');
+assert(previewDate?.tag.includes('mode="date"')&&previewDate.tag.includes('value="{{reschedulePreview.date}}"'),'拟开始日期只绑定预览状态，不能覆盖施工计划原表单');
+
 for (const { file, tag } of pickerTags) {
   if (!/mode="date"/.test(tag)) {
     assert(/\bvalue=/.test(tag), `${file} 的选项 picker 必须绑定真实当前索引：${tag}`);

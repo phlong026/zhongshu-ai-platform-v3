@@ -8,6 +8,7 @@ const EH=require('../external-handover');
 const Nav=require('../../../utils/page-navigation');
 const ManagerTransfer=require('./manager-transfer');
 const Delay=require('./delay');
+const Reschedule=require('./reschedule-preview');
 const StartRecord=require('./start-record');
 const SiteRecord=require('./site-record');
 const Closeout=require('./closeout');
@@ -90,8 +91,13 @@ Page({
     routeNotice:Hub.notices[notice]||'',projectHomeUrl:Hub.url(this.id,'overview',{tag:o.tag,filter:o.filter})});
  },
  hasWorkspaceSubpage(){return this.data.view==='overview';},
- onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();MaterialFlow.materialTickets(this.recordScope());if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__openingPrepareDraft=null;this.__toggledSiteDraft=null;this.__identity=identity;this.__materialJournals=null;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,closure:null,closureHistory:null,closureOpen:'',engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},siteExpanded:{},sitePhotoIndex:null,sitePhotoZoomed:false,inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,siteSaveState:'',siteCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,materialPlanPending:'',materialPlanPendingNodeId:'',materialPlanPendingNodeName:'',materialPlanReview:[],canStartMaterialPlan:false,materialPlanReceiptUrl:'',paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
+ onShow(){this.__disposed=false;this.__inactive=false;this.__previewClosed=false;const h=require('../../../api/http'),identity=String(h.currentPostId())+':'+h.sessionGeneration();MaterialFlow.materialTickets(this.recordScope());if(this.__identity!==identity||this.__recordScope!==this.recordScope()){this.__recordScope=this.recordScope();this.__accessEpoch=(this.__accessEpoch||0)+1;this.__externalPreview=null;this.__openingPrepareDraft=null;this.__toggledSiteDraft=null;this.__identity=identity;this.__materialJournals=null;this.initialized=false;this.__idemKeys={};ManagerTransfer.clear(this);this.detachExpense();currentExpenseScope(h);this.__paymentPending=null;this.__paymentRead=0;this.setData({hub:null,reschedulePreview:null,rescheduleNodes:[],closure:null,closureHistory:null,closureOpen:'',engineeringTabs:false,playbackUrl:'',playingCameraId:'',cameras:[],cameraFormOpen:false,expanded:{},siteExpanded:{},sitePhotoIndex:null,sitePhotoZoomed:false,inspectionHistoryId:'',planEditorId:'',startSaveState:'',startCanRetry:false,siteSaveState:'',siteCanRetry:false,p:null,form:{},fields:[],actions:[],canTransferManager:false,materialPlanPending:'',materialPlanPendingNodeId:'',materialPlanPendingNodeName:'',materialPlanReview:[],canStartMaterialPlan:false,materialPlanReceiptUrl:'',paymentPlan:null,paymentNotice:'',paymentUncertain:false,paymentConflict:false,expenseSaveState:'',expenseSaveLabel:'',docs:[],fileNames:{},materialsView:null,samplePreview:null,externalHandoverUrl:'',externalHandoverVersion:0,busy:false,error:''});}if(this.id){this.restoreExpense();if(!this.showExpenseResult())this.refresh();}
   },
+ openReschedule(){Reschedule.open(this);},
+ closeReschedule(){Reschedule.clear(this);},
+ pickRescheduleNode(e){Reschedule.change(this,e,'index');},
+ pickRescheduleDate(e){Reschedule.change(this,e,'date');},
+ previewReschedule(){return Reschedule.read(this);},
  recordScope(){
   const h=require('../../../api/http'),post=h.token()?require('../../../api/auth').currentApiPost():null;
   return JSON.stringify([h.sessionGeneration(),h.currentUserId?.(),h.tenantId?.(),post?.postId,post?.userId,post?.orgId,post?.tenantId,post?.roleCode,post?.orgType,post?.permissions]);
@@ -582,11 +588,12 @@ Page({
   }catch(err){if(alive())this.fail((err&&err.msg)||(err&&err.message)||'授权查看失败，请重试');}
  },
  onHide(){
+  if(this.data.reschedulePreview)Reschedule.clear(this);
   this.__sitePhotoQueue=null;
   this.__closeoutVisibilityEpoch=(this.__closeoutVisibilityEpoch||0)+1;
   this.__inactive=true;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.setData({playbackUrl:'',playingCameraId:'',nodeThumbnails:{},sitePhotoIndex:null,sitePhotoZoomed:false});
  },
- onUnload(){this.__disposed=true;this.__toggledSiteDraft=null;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.__managerRead=null;this.__managerChoice=null;this.__managerCommand=null;this.detachExpense();},
+ onUnload(){this.__disposed=true;if(this.data.reschedulePreview)Reschedule.clear(this);this.__toggledSiteDraft=null;const http=require('../../../api/http');if(this.data.view==='start')StartRecord.hide(this,http);if(this.data.view==='node')SiteRecord.hide(this,http);this.__previewClosed=true;this.__externalPreview=null;this.__managerRead=null;this.__managerChoice=null;this.__managerCommand=null;this.detachExpense();},
  previewProjectDocument(e){return require('./documents').preview(this,e);},
  closeSamplePreview(){this.setData({samplePreview:null});},
   reloadConstructionPlan(){
@@ -849,6 +856,7 @@ Page({
       Object.assign(data,planSummary(data.form.nodes));
       data.planEditable=data.actions.some(action=>action.action==='plan');
       data.planDateIssue=null;
+      this.__rescheduleRead=null;data.reschedulePreview=null;data.rescheduleNodes=data.planEditable?Reschedule.options(data.p):[];
     }
     this.__writeTarget={...selected,project:id,scope,view,readOnly:routeReadOnly};
     data.writeObject=String(selected.installmentId||selected.supplyId||selected.materialId||selected.planId||selected.nodeId||'');

@@ -172,6 +172,22 @@
        <button class="eng-outline" bindtap="importPlan" disabled="{{busy}}">导入已填计划</button>
       </view>
      </view>
+     <block wx:if="{{own&&planEditable&&rescheduleNodes.length}}">
+      <button wx:if="{{!reschedulePreview}}" class="eng-outline" bindtap="openReschedule">预览整体改期</button>
+      <view wx:else class="eng-section">
+       <view class="eng-heading"><text>整体改期预览</text><button class="eng-link" bindtap="closeReschedule">收起</button></view>
+       <text class="eng-muted">按已保存的施工计划预览，不改日期或材料约定。</text>
+       <picker class="schedule-date" range="{{rescheduleNodes}}" range-key="name" value="{{reschedulePreview.index}}" bindchange="pickRescheduleNode"><view class="schedule-date-row zs-select-trigger"><text>从哪个节点开始</text><text>{{reschedulePreview.name}}</text></view></picker>
+       <picker class="schedule-date" mode="date" value="{{reschedulePreview.date}}" bindchange="pickRescheduleDate"><view class="schedule-date-row zs-select-trigger"><text>拟开始日期</text><text>{{reschedulePreview.date}}</text></view></picker>
+       <button class="eng-outline" bindtap="previewReschedule" disabled="{{reschedulePreview.loading}}">{{reschedulePreview.loading?'读取中':'查看改期影响'}}</button>
+       <text wx:if="{{reschedulePreview.error}}" class="eng-error">{{reschedulePreview.error}}</text>
+       <view wx:if="{{reschedulePreview.loaded}}"><text class="eng-name">受影响节点</text>
+        <view wx:for="{{reschedulePreview.nodes}}" wx:key="id"><text>{{item.name}}</text><text class="eng-muted">原 {{item.before}} → 拟 {{item.after}}</text></view>
+        <text class="eng-name">关联材料</text><text wx:if="{{!reschedulePreview.materials.length}}" class="eng-muted">没有关联材料需要核对</text>
+        <view wx:for="{{reschedulePreview.materials}}" wx:key="id"><text>{{item.name}} · {{item.label}}</text><text class="eng-muted">原需用 {{item.before}}{{item.candidate?' · 候选 '+item.candidate:''}}{{item.promise?' · 原承诺 '+item.promise:''}}</text></view>
+       </view>
+      </view>
+     </block>
      <view class="eng-heading plan-node-heading"><text>节点排期</text><text class="eng-muted">已排期 {{planScheduled}} / {{planTotal}}</text></view>
      <text wx:if="{{!planTotal}}" class="eng-muted">暂无施工节点</text>
     </block>
