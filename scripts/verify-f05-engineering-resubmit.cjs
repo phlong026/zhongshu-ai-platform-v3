@@ -5,9 +5,9 @@ const api=require('../miniprogram/api/franchise/engineering');
 const http=require('../miniprogram/api/http');
 const project='90071992547409933', stage='90071992547409934', first='90071992547409935', second='90071992547409936';
 const entry={id:project,stage:'SIGN_AFTER',installmentId:stage,planVersion:'2',returnDeclarationId:first};
-function render({route,version=1,eligible=true,rowVersion=2,own=true,remaining=10000,afterDelivery=false,dunningNotDue,finance=false}={}){
+function render({route,version=1,eligible=true,rowVersion=2,own=true,remaining=10000,afterDelivery=false,dunningNotDue,trigger,finance=false}={}){
  const key=afterDelivery?'STAGE_'+stage:'SIGN_AFTER', selected={...entry,stage:key};
- const term={stage:key,stageId:stage,planVersion:2,remainingCents:remaining,expectedCents:20000,afterDelivery,dunningNotDue};
+ const term={stage:key,stageId:stage,planVersion:2,remainingCents:remaining,expectedCents:20000,afterDelivery,dunningNotDue,trigger};
  const data={own,form:{stage:key,stageId:stage},installments:[{name:afterDelivery?'交付尾款':'首期款',key,stageId:stage,planVersion:2,collectible:true,remainingCents:remaining}],dunning:[],fields:finance?[{key:'amount'}]:[{key:'promiseDate'},{key:'note'}],actions:[{action:finance?'collect':'dunning'}]};
  const fixture={detail:{id:project},collections:{declarationResubmitVersion:version,stages:[term],declarations:[first,second].map(id=>({id,stage:key,replacementStageId:stage,replacementPlanVersion:rowVersion,canResubmit:eligible,amountCents:10000,method:'cash',transactionNo:'',receivedDate:'2026-12-15',returnReason:'补充证据',status:'RETURNED'}))}};
  Payments.apply(data,fixture,undefined,{view:'collection',entry:route||selected,reset:true});
@@ -42,6 +42,10 @@ test('a delivery term not yet due hides only dunning; older responses and financ
  for(const extra of [{afterDelivery:true},{afterDelivery:true,dunningNotDue:false},{afterDelivery:false,dunningNotDue:true}]){
   const ordinary=render({route,...extra});
   assert.deepEqual(ordinary.actions.map(row=>row.action),['dunning','declare']);
+ }
+ for(const trigger of ['DATE','MANUAL']){
+  const future=render({route,trigger,dunningNotDue:true});
+  assert.deepEqual(future.actions.map(row=>row.action),['declare'],'explicit future fixed term may register actual early arrival, not chase');
  }
  const financial=render({route,afterDelivery:true,dunningNotDue:true,finance:true,own:false});
  assert.deepEqual(financial.actions.map(row=>row.action),['collect']);

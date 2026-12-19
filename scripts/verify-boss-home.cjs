@@ -47,9 +47,10 @@ const clickRange=(page,range)=>page.changeOwnerRange({currentTarget:{dataset:{ra
 const deferred = () => { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; };
 
 function departmentBoard(request,total,area=request.department){
-  const keys=area==='business'?['signed','customerNet','newCustomers','visits','budgets','handover']:
+  const keys=area==='business'?['signed','customerNet','newCustomers','visits','videoPublications','budgets','handover']:
     ['building','delivered','overdueNodes','rectifications','materials','attention'];
   const metrics=Object.fromEntries(keys.map(key=>[key,evidence(key,total,'120000',{monthly:['signed','customerNet','newCustomers','visits','delivered'].includes(key)})]));
+  if(area==='business')metrics.videoPublications=evidence('videoPublications',total,'0',{unit:'条',unclassifiedCount:0});
   return applyRange({metrics,department:area},request);
 }
 
@@ -65,6 +66,7 @@ function departmentFixture(withPane=false) {
     if(id.endsWith('/http'))return http;
     if(id.endsWith('/auth'))return {currentApiPost:()=>state.post};
     if(id.endsWith('/home-metrics'))return {...Home,details:async()=>null,load:()=>request('home',page.data.area),teamFocus:area=>request('focus',area)};
+    if(id.endsWith('/business-home-period'))return require('../miniprogram/utils/business-home-period');
     if(id.endsWith('/owner-home-period'))return require('../miniprogram/utils/owner-home-period');
     if(id==='../dashboard')return require('../miniprogram/pages/admin/dashboard');
     if(id.endsWith('/api-scope'))return ()=>JSON.stringify(state);
@@ -89,7 +91,9 @@ function departmentFixture(withPane=false) {
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,'../miniprogram/pages/admin/owner-nav/index.js'),'utf8'),{Component:value=>barDefinition=value,require:dependencies,wx,getApp:()=>app,getCurrentPages:()=>[page]});
   const bar={...barDefinition.methods,data:structuredClone(barDefinition.data),properties:{active:'business'},setData(patch){Object.assign(this.data,patch);}};
   const tap=area=>{bar.properties.active=page.data.area;bar.go({currentTarget:{dataset:{page:area}}});};
-  const settle=async()=>{for(const item of pending.filter(x=>!x.done)){item.done=true;item.resolve(item.kind==='home'?{metrics:Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:1,cents:123400}]))}:item.kind==='members'?[{id:'m1',name:item.area+'同事',assigned:1,pending:0}]:{rows:[{id:item.area+'-1',title:item.area+'记录'}],total:1,more:false});}await flush();};
+  const settle=async()=>{for(const item of pending.filter(x=>!x.done)){item.done=true;item.resolve(item.kind==='home'?{videoAsOf:require('../miniprogram/utils/business-home-period').anchorForMonth(page.data.period,CRM.today()),metrics:{
+  ...Object.fromEntries(Object.keys(Home.labels).map(key=>[key,{total:1,cents:123400}])),
+  videoPublications:evidence('videoPublications',2,'0',{unit:'条',unclassifiedCount:1})}}:item.kind==='members'?[{id:'m1',name:item.area+'同事',assigned:1,pending:0}]:{rows:[{id:item.area+'-1',title:item.area+'记录'}],total:1,more:false});}await flush();};
   if(!withPane)page.onLoad({area:'business'});
   return {page,bar,tap,state,pending,navigation,app,settle,active};
 }
@@ -1108,7 +1112,8 @@ test('老板首页同排日周月年，定稿四格数据分清期间与当前�
   assert.equal(h.calls.slice(calls).some(call=>call.url==='/platform/todos'),false);
   assert.doesNotMatch(h.nodes().map(text).join(''),/在建、待交付按当前状态/);
   const oldDepartment=Dashboard.metrics({metrics:today},period);
-  assert.deepEqual(oldDepartment.business.map(item=>item.key),['newCustomers','visits','budgets','handover']);
+  assert.deepEqual(oldDepartment.business.map(item=>item.key),['newCustomers','visits','videoPublications','handover']);
+  assert.equal(oldDepartment.budget.unit,'项');assert.equal(oldDepartment.engineeringSmall.find(x=>x.key==='materials').unit,'单');
 });
 
 test('老板首页和业务部门的待移交同用明细项数，不改变原单范围',async()=>{
@@ -1538,7 +1543,7 @@ test('老板 PostgreSQL+MockMvc实录 → 首页周切换 → 发布/工程/资�
   assert.deepEqual([video.value,video.unit,video.caption],['2','条','仅已核实']);
   await (await ui.$('button[data-key="videoPublications"]')).tap();await flush();
   let active=getCurrentPages().at(-1);
-  assert.match(active.data.rows[0].url,/pages\/studio\/index\?view=detail&record=9223372036854775702$/);
+  assert.match(active.data.rows[0].url,/pages\/studio\/index\?view=detail&record=9223372036854775702&published=1$/);
   assert.equal(active.data.metric.unit,'条');
   await h.runtime.callWxMethod('navigateBack',{delta:1});await flush();
   const op=await h.runtime.currentPage();
@@ -1857,4 +1862,24 @@ test('老板迟到的旧门店拒绝不擦新门店团队，也不擦更新请�
   assert.equal(page.data.viewReady,true);assert.equal(page.data.members.length,1);
   assert.doesNotMatch(page.data.error,/旧请求拒绝/);
  }
+});
+
+
+test('老板业务四周期点已核视频原单，预算与采购保留自己的事实和单位',async()=>{
+ const h=departmentFixture(),p=h.page,tap=key=>p.metric({currentTarget:{dataset:{key}}});
+ p.onShow();await h.settle();
+ for(const range of ['day','week','year','month']){
+   await Promise.all([clickRange(p,range),h.settle()]);await h.settle();
+   const row=p.data.small.find(item=>item.key==='videoPublications');
+   assert.equal(row.label,'视频发布');assert.equal(row.value,'2');assert.equal(row.unit,'条');
+   assert.equal(p.data.budget.unit,'项');
+   tap('videoPublications');assert.ok(h.navigation.at(-1).url.endsWith('&range='+range+'&asOf='+CRM.today()));
+   tap('budgets');assert.match(h.navigation.at(-1).url,/metric=budgets&period=\d{4}-\d{2}$/);
+ }
+ await Promise.all([p.month({detail:{value:'2026-10'}}),h.settle()]);tap('videoPublications');
+ assert.ok(h.navigation.at(-1).url.endsWith('&range=month&asOf=2026-10-31'));
+ const missing=Dashboard.metrics({metrics:{publications:{total:999,centsExact:'0'},budgets:{total:1,centsExact:'0'}}},'2026-10');
+ assert.equal(missing.business.find(x=>x.key==='videoPublications').known,false);
+ const review=Dashboard.metrics({metrics:{videoPublications:evidence('videoPublications',0,'0',{unit:'条',unclassifiedCount:3})}},'2026-10');
+ assert.equal(review.business.find(x=>x.key==='videoPublications').caption,'待核实');
 });

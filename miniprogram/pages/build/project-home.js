@@ -103,7 +103,8 @@ function item(options, target, bundle) {
       ||!options.contractId||String(bundle.detail.saleContractId)!==options.contractId
       ||!options.installmentVersion||String(row.planVersion)!==String(options.installmentVersion)))throw unavailable('installment','payments');
     if(!row.key || rows.some(other=>other!==row && (other.key===row.key || row.stageId && row.stageId===other.stageId)))throw unavailable('installment','payments');
-    return {stage:row.key,installmentId:row.stageId,readOnly:!row.stageId};
+    const covered=row.remainingCents>0&&row.pendingCents>=row.remainingCents;
+    return {stage:row.key,installmentId:row.stageId,...(covered?{covered}:{}),readOnly:!row.stageId||options.todoReadOnly==='1'||covered};
   }
   return nodeId ? {nodeId} : {};
 }
