@@ -11,6 +11,10 @@ import cn.iocoder.yudao.module.franchise.performance.dal.FrPerfReconciliationDO;
 import cn.iocoder.yudao.module.franchise.performance.dal.FrPerfReconciliationMapper;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.franchise.performance.PerformancePermissions;
+import cn.iocoder.yudao.module.platform.workflow.TodoItem;
+import cn.iocoder.yudao.module.platform.workflow.TodoProvider;
+import org.springframework.jdbc.core.ColumnMapRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,7 +35,7 @@ import static cn.iocoder.yudao.module.franchise.performance.enums.FranchisePerfo
  * 实时 analytics（近6月趋势/收支构成/应收应付合计/回款率/资金覆盖——账龄 6 桶并入 report）。
  */
 @Service
-public class PerfOperatingService {
+public class PerfOperatingService implements TodoProvider {
 
     public static final String AGGREGATE = "fr-perf-operating";
 
@@ -167,30 +171,33 @@ public class PerfOperatingService {
     private static final String EXTERNAL_RECEIPT = "NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=r.company_id AND t.kind='TRANSFER' AND t.receipt_id=r.id)";
     private static final String EXTERNAL_PAYMENT = "NOT EXISTS (SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id=m.company_id AND t.kind='TRANSFER' AND t.payment_id=m.id)";
 
-    private Map<String, Object> currentReconciliation(long companyId, String period) {
-        // One statement sees a coherent set of source rows. Counts and amounts use the same facts.
-        List<Map<String, Object>> rows = jdbc.queryForList("""
+    // Both the month detail and the task use exactly these ledger facts, columns and stable source order.
+    private static final String RECONCILIATION_FACTS = """
             SELECT 'receipt' AS kind,r.id::text AS id,r.amount_cents,'COMPANY' AS funding,r.received_date::text AS business_date,
                 EXISTS (SELECT 1 FROM pf_command_event e WHERE e.domain='franchise' AND e.org_id=r.company_id
                     AND e.aggregate_type='fin-employee-recovery' AND e.aggregate_id=r.id
                     AND e.revision=1 AND e.command='fin-employee-recovery') AS employee_recovery
-            FROM fr_fin_receipt r WHERE %s AND r.company_id=? AND NOT r.deleted AND r.status='已登记'
-                AND r.received_date>=?::date AND r.received_date<?::date
+            FROM fr_fin_receipt r WHERE %s AND r.company_id=periods.company_id AND NOT r.deleted AND r.status='已登记'
+                AND r.received_date>=periods.since AND r.received_date<periods.until
             UNION ALL
             SELECT 'payment',id::text,amount_cents,funding_type,pay_date::text,false
-            FROM fr_fin_payment m WHERE %s AND company_id=? AND NOT m.deleted AND status='已核实' AND funding_type IN ('COMPANY','EMPLOYEE')
-                AND pay_date>=?::date AND pay_date<?::date
+            FROM fr_fin_payment m WHERE %s AND company_id=periods.company_id AND NOT m.deleted AND status='已核实' AND funding_type IN ('COMPANY','EMPLOYEE')
+                AND pay_date>=periods.since AND pay_date<periods.until
             UNION ALL
             SELECT refund_direction,id::text,amount_cents,funding_type,date::text,
                 refund_direction='client' AND EXISTS (SELECT 1 FROM pf_command_event e
                     WHERE e.domain='franchise' AND e.org_id=f.company_id AND e.aggregate_id=f.receipt_id
                       AND e.aggregate_type='fin-employee-recovery' AND e.revision=1 AND e.command='fin-employee-recovery')
-            FROM fr_fin_refund f WHERE company_id=? AND status='已核实' AND NOT f.deleted AND replaced_by_id IS NULL
+            FROM fr_fin_refund f WHERE company_id=periods.company_id AND status='已核实' AND NOT f.deleted AND replaced_by_id IS NULL
                 AND (refund_direction='client' OR funding_type IN ('COMPANY','EMPLOYEE'))
-                AND date>=?::date AND date<?::date
-            ORDER BY kind,id
-            """.formatted(EXTERNAL_RECEIPT, EXTERNAL_PAYMENT), companyId, period + "-01", nextMonth(period), companyId, period + "-01", nextMonth(period),
-                companyId, period + "-01", nextMonth(period));
+                AND date>=periods.since AND date<periods.until
+            """.formatted(EXTERNAL_RECEIPT, EXTERNAL_PAYMENT);
+
+    private Map<String, Object> currentReconciliation(long companyId, String period) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            WITH periods AS (SELECT ?::bigint company_id, ?::date since, ?::date until)
+            SELECT f.* FROM periods CROSS JOIN LATERAL (
+            """ + RECONCILIATION_FACTS + ") f ORDER BY f.kind,f.id", companyId,period+"-01",nextMonth(period));
         Map<String, Object> out = new LinkedHashMap<>();
         for (String name : List.of("grossReceipts", "employeeRecovery", "employeeRecoveryRefund", "clientRefunds", "companyPaid", "companyReturned", "employeeAdvance", "employeeReturned")) {
             out.put(name + "Cents", 0L);
@@ -229,8 +236,63 @@ public class PerfOperatingService {
         out.put("netCents", gross - refunds - companyPaid);
         out.put("receiptCount", out.get("grossReceiptsCount"));
         out.put("paymentCount", ((Number)out.get("companyPaidCount")).intValue() + ((Number)out.get("clientRefundsCount")).intValue());
-        out.put("sourceSignature", PerfSupport.signature(rows.stream().map(JsonUtils::toJsonString).toList()));
+        out.put("sourceSignature", PerfSupport.signature(rows.stream().map(PerfOperatingService::sourcePart).toList()));
         return out;
+    }
+
+    // Preserve the exact five-field JSON used by historical confirmations. Extra projection columns are not cash facts.
+    private static String sourcePart(Map<String,Object> source) {
+        Map<String,Object> part=new LinkedHashMap<>();
+        for(String key:List.of("kind","id","amount_cents","funding","business_date")) part.put(key,source.get(key));
+        return JsonUtils.toJsonString(part);
+    }
+
+    @Override public String domain(){return "fr-fin-month-review";}
+
+    @Override @Transactional(readOnly=true)
+    public List<TodoItem> list(PostSnapshot post) {
+        if (!"store".equals(post.orgType()) || !List.of("finance","finance-lead").contains(post.roleCode())
+                || !directory.roleHasPermission(post.roleCode(),PerformancePermissions.OPERATE)) return List.of();
+        // Read the store's cash tables once across the confirmed date range, not once per historic month.
+        // An outer join preserves a confirmation even if its last source row was reversed.
+        String query = """
+            WITH snapshots AS (
+                SELECT company_id,period, CASE WHEN source_snapshot IS JSON OBJECT
+                    THEN source_snapshot::json->>'sourceSignature' END AS signature
+                FROM fr_perf_reconciliation WHERE company_id=? AND source_snapshot IS NOT NULL
+            ), months AS MATERIALIZED (
+                SELECT * FROM snapshots WHERE signature ~ '^[0-9a-f]{64}$'
+            ), periods AS (
+                SELECT company_id,(min(period)||'-01')::date since,
+                        ((max(period)||'-01')::date+INTERVAL '1 month')::date until
+                FROM months GROUP BY company_id
+            ), facts AS MATERIALIZED (
+                SELECT f.kind,f.id,f.amount_cents,f.funding,f.business_date
+                FROM periods CROSS JOIN LATERAL (
+            """ + RECONCILIATION_FACTS + """
+                ) f
+            )
+            SELECT m.period,m.signature,f.kind,f.id,f.amount_cents,f.funding,f.business_date
+            FROM months m LEFT JOIN facts f ON m.period=to_char(f.business_date::date,'YYYY-MM')
+            ORDER BY m.period,f.kind,f.id
+            """;
+        return jdbc.query(query,ps->{ps.setLong(1,post.orgId());ps.setFetchSize(256);},rs->{
+            List<TodoItem> todos=new ArrayList<>();
+            var mapper=new ColumnMapRowMapper();
+            boolean more=rs.next();
+            while(more){
+                String period=rs.getString("period"),saved=rs.getString("signature");
+                List<String> parts=new ArrayList<>(); // At most one month's source rows are retained.
+                do{
+                    if(rs.getString("id")!=null)parts.add(sourcePart(mapper.mapRow(rs,0)));
+                    more=rs.next();
+                }while(more && period.equals(rs.getString("period")));
+                if(!PerfSupport.signature(parts).equals(saved))
+                    todos.add(new TodoItem(domain(),domain()+":"+period,"复核 "+period+" 月度账目",
+                            "对账后有变更",null,true,null,"/pages/admin/finance-desk/index?view=flows&tab=reconcile&month="+period,null));
+            }
+            return todos;
+        });
     }
 
     // ===================== 经营快照（只允许过去月） =====================
