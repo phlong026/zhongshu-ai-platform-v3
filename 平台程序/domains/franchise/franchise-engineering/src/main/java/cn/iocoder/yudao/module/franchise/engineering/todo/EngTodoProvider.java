@@ -136,7 +136,9 @@ public class EngTodoProvider implements TodoProvider {
                     ? Map.<Long,Long>of() : EngCollectionService.pendingByStage(jdbc,post.orgId(),contractId);
             for(var balance:current) {
                 long remaining=balance.expectedCents()-balance.collectedCents();
-                if(remaining<=0) continue;
+                // A future fixed installment belongs to the payment schedule, not today's work.
+                // An actual early arrival has its own finance declaration, independent of this projection.
+                if(remaining<=0 || EngPaymentDates.futureFixedDate(balance,today)) continue;
                 boolean roof=EngPaymentDates.formalRoof(balance);
                 LocalDate due=roof?EngPaymentDates.formalRoofDate(jdbc,post.orgId(),project.getId(),contractId,balance.planVersion(),today)
                         :EngPaymentDates.due(balance,nodes,delivery);
@@ -150,18 +152,18 @@ public class EngTodoProvider implements TodoProvider {
                 boolean formal=contractId!=null && contractId.equals(project.getSaleContractId())
                         && balance.stageId()!=null && balance.planVersion()!=null;
                 long declared=balance.stageId()==null?0:pending.getOrDefault(balance.stageId(),0L);
-                boolean waiting=declared>=remaining, future=EngPaymentDates.futureFixedDate(balance,today);
+                boolean waiting=declared>=remaining;
                 String path=original(post,project.getId(),balance.stage());
                 if(formal) path+="&installmentId="+balance.stageId()+"&contractId="+contractId
-                        +"&installmentVersion="+balance.planVersion()+(waiting||future||!canHandleCollection?"&todoReadOnly=1":"");
+                        +"&installmentVersion="+balance.planVersion()+(waiting||!canHandleCollection?"&todoReadOnly=1":"");
                 else if(legacy!=null) path+="&agreementTermId="+legacy.termId()+"&todoReadOnly=1";
                 else path=null; // A stage label alone cannot identify a live original.
-                boolean actionable=formal&&canHandleCollection&&!waiting&&!future;
-                String action=waiting?"到账待财务核实":future?"尚未到期":declared>0?"部分款已申报，差额待催收":
+                boolean actionable=formal&&canHandleCollection&&!waiting;
+                String action=waiting?"到账待财务核实":declared>0?"部分款已申报，差额待催收":
                         !formal||!canHandleCollection?"待收款项待核对":overdue?"已逾期待催收":"待登记收款";
                 // A declaration does not lower the ledger balance; only omit it from the amount still to chase.
                 todos.add(new TodoItem(domain(),"eng-collect:"+project.getId()+":"+balance.stage(),
-                        label+action+" · "+project.getName(),waiting?"review":future?"upcoming":overdue?"overdue":"pending",
+                        label+action+" · "+project.getName(),waiting?"review":overdue?"overdue":"pending",
                         waiting?remaining:remaining-declared,actionable,null,path,last==null?null:last.getCreateTime()));
             }
         }
