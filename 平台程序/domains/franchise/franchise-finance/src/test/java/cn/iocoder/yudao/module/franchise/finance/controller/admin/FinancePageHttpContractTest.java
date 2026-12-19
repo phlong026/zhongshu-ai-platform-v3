@@ -294,6 +294,30 @@ class FinancePageHttpContractTest {
     }
 
     @Test
+    void anomalyCandidatesUseOriginalAndCursorAsExactLongsAndSerializeIdsAsStrings(){
+        context.run(ctx->{
+            long fund=9223372036854775001L, before=9223372036854775006L;
+            var service=ctx.getBean(FinAbnormalFundService.class);
+            when(service.candidates(FINANCE,fund,before)).thenReturn(new FinAbnormalFundService.Candidates(
+                    Long.toString(fund),List.of(new FinAbnormalFundMapper.Target("9223372036854775003","refund",200000L,
+                    "2026-11-03","供应商乙","9223372036854775002")),false));
+            assertThatThrownBy(()->mvc(ctx).perform(get("/franchise/finance/abnormal-funds/"+fund+"/candidates")))
+                    .hasRootCauseInstanceOf(AccessDeniedException.class);
+            when(directory.roleHasPermission("finance","franchise:fin:register")).thenReturn(true);
+            when(directory.roleHasPermission("finance","franchise:fin:query")).thenReturn(false);
+            assertThatThrownBy(()->mvc(ctx).perform(get("/franchise/finance/abnormal-funds/"+fund+"/candidates")))
+                    .hasRootCauseInstanceOf(AccessDeniedException.class);
+            when(directory.roleHasPermission("finance","franchise:fin:query")).thenReturn(true);
+            mvc(ctx).perform(get("/franchise/finance/abnormal-funds/"+fund+"/candidates").param("beforeId",Long.toString(before)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.fundId").value(Long.toString(fund)))
+                    .andExpect(jsonPath("$.data.items[0].id").value("9223372036854775003"))
+                    .andExpect(jsonPath("$.data.items[0].sourceId").value("9223372036854775002"))
+                    .andExpect(jsonPath("$.data.items[0].transactionNo").doesNotExist());
+            verify(service).candidates(FINANCE,fund,before);
+        });
+    }
+
+    @Test
     void receiptsPageReturnsPagedResult() {
         context.run(ctx -> mvc(ctx).perform(get("/franchise/finance/receipts/page")
                         .param("pageNo", "1").param("pageSize", "10"))

@@ -101,6 +101,18 @@ public class FinAbnormalFundService {
         return scopedFund(post,id,false);
     }
 
+    public record Candidates(String fundId,java.util.List<FinAbnormalFundMapper.Target> items,boolean more) {}
+
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Candidates candidates(PostSnapshot post,long id,Long beforeId) {
+        FinAbnormalFundDO fund = original(post,id);
+        if (beforeId!=null && beforeId<=0) throw exception(ABNORMAL_LINK_TARGET_INVALID);
+        if (!FinAbnormalFundDO.STATUS_PENDING_LINK.equals(fund.getStatus()))
+            return new Candidates(Long.toString(id),java.util.List.of(),false);
+        var rows = fundMapper.targets(fund,TenantContextHolder.getTenantId(),beforeId);
+        return new Candidates(Long.toString(id),rows.subList(0,Math.min(20,rows.size())),rows.size()>20);
+    }
+
     private FinAbnormalFundDO scopedFund(PostSnapshot post, long id, boolean lock) {
         Long tenant = TenantContextHolder.getTenantId();
         if (tenant == null) throw exception(ABNORMAL_FUND_NOT_FOUND);
