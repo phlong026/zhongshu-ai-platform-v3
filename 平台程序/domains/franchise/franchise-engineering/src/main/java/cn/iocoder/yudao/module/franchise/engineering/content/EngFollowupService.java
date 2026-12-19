@@ -114,6 +114,11 @@ public class EngFollowupService {
         if (expected - confirmed <= 0) {
             throw exception(ENGINEERING_INPUT_INVALID, "本期款项已收齐，无需催收登记");
         }
+        if (EngPaymentDates.futureFixedDate(balance,today))
+            throw exception(ENGINEERING_INPUT_INVALID, "本期尚未到约定日期，无需催收");
+        if(contractId!=null && balance.stageId()!=null && EngCollectionService.pendingByStage(jdbc,post.orgId(),contractId)
+                .getOrDefault(balance.stageId(),0L)>=expected-confirmed)
+            throw exception(ENGINEERING_INPUT_INVALID,"本期已申报到账，待财务核实，无需催收");
         if (cmd.promiseDate() != null && cmd.promiseDate().isBefore(today)) {
             throw exception(ENGINEERING_INPUT_INVALID, "承诺付款日须为今天或之后的日期");
         }
