@@ -7,7 +7,8 @@ import cn.iocoder.yudao.module.franchise.org.FranchiseRoles;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.workflow.TodoItem;
 import cn.iocoder.yudao.module.platform.workflow.TodoProvider;
-import jakarta.annotation.Resource;
+import cn.iocoder.yudao.module.franchise.finance.FinPermissions;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -22,13 +23,18 @@ public class FinanceTodoProvider implements TodoProvider {
 
     public static final String DOMAIN = "fr-fin";
     private static final String FLOWS_PAGE = "/pages/admin/finance-desk/index?view=flows";
-    /** 对账视图（平台台账 tab 顶部四口径卡）：异常资金待关联的办理入口 */
-    private static final String RECONCILE_PAGE = FLOWS_PAGE + "&tab=ledger";
+    /** 旧端仍能打开台账；支持精确原单的小程序按同一 key 打开新版页。 */
+    private static final String ABNORMAL_PAGE = "/pages/admin/finance-desk/index?view=flows&tab=ledger&abnormalId=";
 
-    @Resource
-    private FinBankFlowMapper flowMapper;
-    @Resource
-    private FinAbnormalFundMapper abnormalFundMapper;
+    private final FinBankFlowMapper flowMapper;
+    private final FinAbnormalFundMapper abnormalFundMapper;
+    private final SystemDirectory permissions;
+
+    public FinanceTodoProvider(FinBankFlowMapper flowMapper,FinAbnormalFundMapper abnormalFundMapper,SystemDirectory permissions) {
+        this.flowMapper=flowMapper;
+        this.abnormalFundMapper=abnormalFundMapper;
+        this.permissions=permissions;
+    }
 
     @Override
     public String domain() {
@@ -51,14 +57,17 @@ public class FinanceTodoProvider implements TodoProvider {
                     flow.hasCandidate() ? "待匹配" : "待核对来源", flow.amountCents(), true, null,
                     FLOWS_PAGE + "&tab=" + tab + "&bankFlowId=" + flow.id(), flow.createTime()));
         }
+        // Viewing the original and picking its real cash document are both required to process it.
+        if (!permissions.roleHasPermission(post.roleCode(),FinPermissions.QUERY)
+                || !permissions.roleHasPermission(post.roleCode(),FinPermissions.REGISTER)) return todos;
         // M08-T08：已核待关联的异常资金逐条投影（关联/作废后即消失）；待归月日期待核子集包含其中
-        for (FinAbnormalFundDO fund : abnormalFundMapper.selectByCompany(
-                post.orgId(), FinAbnormalFundDO.STATUS_PENDING_LINK, false)) {
+        for (FinAbnormalFundDO fund : abnormalFundMapper.pendingOriginals(
+                post.orgId(), cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.getTenantId())) {
             String title = "异常资金待关联 · " + fund.getFundDirection()
                     + (fund.getCounterparty() == null ? "" : " · " + fund.getCounterparty())
                     + (fund.getBusinessDate() == null ? " · 日期待核" : "");
             todos.add(new TodoItem(DOMAIN, DOMAIN + ":abnormal-link:" + fund.getId(), title, "待关联",
-                    fund.getAmountCents(), true, null, RECONCILE_PAGE, fund.getCreateTime()));
+                    fund.getAmountCents(), true, null, ABNORMAL_PAGE + fund.getId(), fund.getCreateTime()));
         }
         return todos;
     }

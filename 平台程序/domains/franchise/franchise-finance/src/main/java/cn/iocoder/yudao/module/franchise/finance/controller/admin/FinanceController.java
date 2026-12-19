@@ -514,6 +514,14 @@ public class FinanceController {
                 row.getReason(),row.getLinkedType(),java.util.Objects.toString(row.getLinkedId(),null)));
     }
 
+    @GetMapping("/abnormal-funds/{id}/candidates")
+    @PreAuthorize("@post.has('" + FinPermissions.QUERY + "') and @post.has('" + FinPermissions.REGISTER + "')")
+    @Operation(summary = "核对一笔异常资金的有效原单选项（不自动关联）")
+    public CommonResult<FinAbnormalFundService.Candidates> abnormalCandidates(@PathVariable("id") long id,
+            @RequestParam(value="beforeId",required=false) Long beforeId) {
+        return success(abnormalFundService.candidates(currentPost.require(),id,beforeId));
+    }
+
     public record AbnormalFundCommand(@NotBlank String fundDirection, @NotNull Long amountCents, String counterparty,
                                       Long relatedProjectId, Long relatedCommissionId, String stageOrCategory,
                                       LocalDate businessDate, String method, String transactionNo,
