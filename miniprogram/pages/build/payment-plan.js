@@ -159,6 +159,7 @@ function apply(data, bundle, response, options = {}) {
     }));
     const term = bundle.collections?.stages?.find(row => row.stage === part?.key);
     const blockDunning = part?.stageId && term?.dunningNotDue === true
+      && (term.afterDelivery || ['DATE','MANUAL'].includes(term.trigger))
       && stageBalance(collections.stages, {key:part.key,id:part.stageId}, part.planVersion) === term;
     if (data.own && part?.stageId && Array.isArray(bundle.collections?.declarations) && Number.isSafeInteger(term?.remainingCents)
         && Number.isSafeInteger(term.planVersion) && data.actions.some(a => a.action === 'dunning')) {
