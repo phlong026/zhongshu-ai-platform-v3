@@ -1,3 +1,4 @@
+const pendingCollectionNotice='本期余款已申报，待财务核实。';
 const R=require('../../../utils/engineering-records'),X=require('../../../utils/access'),O=require('../../../utils/organization'),Files=require('../../../utils/sample-files'),SI=require('../schedule-import');
 const Hub=require('../project-home');
 const Payments=require('../payment-plan');
@@ -667,7 +668,8 @@ Page({
     if(selected.nodeId)this.nodeId=selected.nodeId;
     this.planId=selected.planId||this.planId;this.stage=selected.stage||this.stage;
     if(selected.installmentId)this.installmentId=selected.installmentId;
-    const routeReadOnly=!!(this.data.routeNotice||selected.readOnly||expenseId||receiptId);
+    const previousNotice=this.data.routeNotice===pendingCollectionNotice?'':this.data.routeNotice;
+    const routeReadOnly=!!(previousNotice||selected.readOnly||expenseId||receiptId);
     const {status,closure,companyId,managerUserId,assignedEngineerUserId}=bundle.detail;
     const archived=status==='ARCHIVED'||!!closure?.archivedAt;
     const engineering=['engineer','project-manager'].includes(apiRole);
@@ -835,9 +837,10 @@ Page({
       data.form.stageId=selected.installmentId;
       data.form.planVersion=data.installments.find(row=>row.stageId===selected.installmentId).planVersion;
     }
+    if(this.data.routeNotice===pendingCollectionNotice)data.routeNotice='';
     if(routeReadOnly){
       if(selected.readOnly)data.routeNotice=view==='material'?'材料计划历史，仅供查阅。'
-        :selected.originalAgreement?'工程原约定，仅供查阅。':'该历史期次没有可核对的具体编号，仅供查阅。';
+        :selected.covered?pendingCollectionNotice:selected.originalAgreement?'工程原约定，仅供查阅。':route.todoReadOnly==='1'?'本期原单仅供查阅。':'该历史期次没有可核对的具体编号，仅供查阅。';
       data.canMaterialFollowup=false;
       data.fields=[];data.actions=[];
       if(this.data.routeNotice&&!selected.nodeId){data.node=null;data.form.nodeId='';}

@@ -9,7 +9,7 @@ const {selectVoucher}=require('../../../../utils/finance-voucher');
 
 const url='/franchise/finance/material-returns';
 const route='/pages/admin/purchases/return-settlement/index';
-const labels={NONE:'无账务变化',ADJUSTMENT:'未付款，应付已调减',REFUND:'退款与调减均已核对',REOPEN:'重新核实'};
+const labels={NONE:'无账务变化',ADJUSTMENT:'退料已冲减原应付',REFUND:'退款与调减均已核对',REOPEN:'重新核实'};
 const states={PENDING_SETTLE:'待结算',SETTLED:'已结算',SOURCE_UNVERIFIED:'原采购单待核对'};
 const identifier=value=>typeof value==='string'&&/^[1-9]\d{0,18}$/.test(value)?value:'';
 const allow=['finance','finance-lead','boss','owner'];

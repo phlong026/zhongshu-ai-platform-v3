@@ -4,10 +4,10 @@ const { createInterface } = require('node:readline');
 const fixture = JSON.parse(process.argv[2]);
 const input = createInterface({input:process.stdin});
 const replies = input[Symbol.asyncIterator]();
-let actor = 'sales', lastWrite;
+let actor = 'sales', lastWrite, loseSubmitReceipt=false, toast;
 let nextPage;
 global.getCurrentPages = () => [];
-global.wx = {getStorageSync:()=>'', getSystemInfoSync:()=>({}), showToast(){}, redirectTo:({url})=>{nextPage=url;}};
+global.wx = {getStorageSync:()=>'', getSystemInfoSync:()=>({}), showToast(value){toast=value.title;}, redirectTo:({url})=>{nextPage=url;}};
 const http = require('../miniprogram/api/http');
 const auth = require('../miniprogram/api/auth');
 auth.currentApiPost = () => fixture[actor];
@@ -27,6 +27,10 @@ async function request(method,path,body,key) {
   const result=JSON.parse(response.value);
   assert.equal(typeof result.code,'number');
   if (result.code!==0) throw Object.assign(new Error(result.msg),{code:result.code});
+  if(loseSubmitReceipt && method==='POST' && path.endsWith('/engineering-handover/submit')){
+    loseSubmitReceipt=false;
+    throw Error('模拟服务已提交、客户端未收到回执');
+  }
   return result.data;
 }
 const api=require('../miniprogram/pages/external-handover/api');
@@ -144,12 +148,20 @@ async function verify() {
   const idx=page.data.directReceivers.findIndex(person=>person.userId===engineer.userId);
   assert.ok(idx>=0,'真实接收人目录须返回指定工程师');
   page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:idx+1}});
-  state=await submit(page,'submit');
+  const salesPage=page;
+  loseSubmitReceipt=true;
+  await page.directSubmit({currentTarget:{dataset:{action:'submit'}}});
+  assert.equal(page.data.uncertain,true); const lostCommand=lastWrite;
+  state=model.detail(await api.directGet(customerId),customerId,auth.currentApiPost());
   assert.equal(state.status,'PENDING');assert.equal(state.projectId,'');
   page=await open('engineer');
   page.directInput({detail:{value:'请补充交底说明'}});
   state=await submit(page,'return');assert.equal(state.status,'RETURNED');assert.equal(state.current.version,1);
-  page=await open('sales');
+  actor='sales';page=salesPage;
+  await page.directRetry();
+  assert.deepEqual(lastWrite,lostCommand);assert.equal(page.data.uncertain,false);
+  assert.equal(toast,page.data.direct.statusLabel);assert.match(toast,/退回/);
+  assert.equal(page.data.directReceiverId,engineer.userId);assert.equal(page.data.direct.projectId,'');
   assert.equal(page.data.direct.current.decisionNote,'请补充交底说明');
   page.directInput({detail:{value:'已核对图纸与报价，按原件交底'}});
   state=await submit(page,'submit');assert.equal(state.current.version,2);checkOriginals(state.current);

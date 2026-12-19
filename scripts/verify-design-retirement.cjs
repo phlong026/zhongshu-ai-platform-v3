@@ -9,15 +9,15 @@ test('old workflow AI links show a safe customer destination without running a r
  load(file,id=>id==='../../api/http'?http:id==='../../api/auth'?{currentApiPost:()=>post}:id==='../../utils/page-navigation'?{open:url=>routes.push(url)}:real(id),{Page:p=>definition=p,wx:{}});
  const {render}=require('./role-page-runtime.cjs');
  const text=nodes=>nodes.map(n=>(n.text||'')+text(n.children||[])).join('');
- for(const view of ['ai-config','ai-results','result','facade-config','facade-candidates','facade-result','inspiration','case-plan']){
+ for(const id of [undefined,'90071992547409973'])for(const view of ['ai-config','ai-results','result','facade-config','facade-candidates','facade-result','inspiration','case-plan']){
   const page={...definition,data:structuredClone(definition.data),setData:patch=>Object.assign(page.data,patch)};
-  page.onLoad({view,id:'90071992547409973'});
+  page.onLoad({view,id});
   assert.equal(page.data.view,'customers');assert.equal(page.data.customer,null);
   const copy=text(render(file.replace(/\.js$/,'.wxml'),page.data));
   assert.match(copy,/旧入口已停用/);assert.match(copy,/返回客户列表/);
   assert.doesNotMatch(copy,/生成方案|生成立面|完成配置/);
   page.go({currentTarget:{dataset:{view:page.data.blocked.target}}});
-  assert.equal(routes.pop(),'/pages/workflow/index?view=customers');
+  assert.equal(routes.pop(),'/pages/customers/index');
  }
  assert.deepEqual(calls,[]);
 });

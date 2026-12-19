@@ -8,7 +8,7 @@ const apiScope=require('../../../utils/api-scope');
 const kinds={business:[['customers','名下客户'],['followups','待跟进'],['visitCustomers','接待客户']],engineering:[['projects','主责在建'],['pending','待处理']]};
 const pendingLabels={overdue:'节点逾期',issue:'整改复验',quality:'材料质检'};
 const stateNames={PENDING_START:'待开工',IN_PROGRESS:'在建',READY_DELIVER:'待交付'};
-const emptyView=()=>({ownerWindow:null,summaryReady:false,viewReady:false,periodFrame:null,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
+const emptyView=()=>({ownerWindow:null,budget:null,summaryReady:false,viewReady:false,periodFrame:null,lastSuccess:'',members:[],focus:[],large:[],small:[],focusTotal:0,focusMore:false,teamOpen:false,focusOpen:false,selected:null,records:[],more:false,focusBusy:false,focusError:'',memberBusy:false,memberError:''});
 const scopeOf=page=>JSON.stringify([apiScope(),page.data.period,page.data.ownerRange,page.data.asOf]);
 const canUseView=page=>page.data.viewReady&&!!http.token()&&page.__scope===scopeOf(page)&&page.__readyArea===page.data.area;
 const readAuthority=(identity,area,asOf)=>JSON.stringify([identity,area,asOf]);
@@ -46,7 +46,7 @@ module.exports={
   onHide(){this.__resumeMember=!!this.data.selected;this.version=(this.version||0)+1;this.__flight=null;this.setData({focusBusy:false,memberBusy:false});},onUnload(){this.onHide();},
   clearView(error){clearView(this,error);},
   currentView(version,scope){if(version!==this.version)return false;if(scope===scopeOf(this)&&http.token())return true;this.clearView('身份已变化，请重新加载');return false;},
-  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','summaryReady','ownerWindow','lastSuccess','large','small','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];if(this.data.area==='business')saved.large=Dashboard.metrics(null,this.data.period).large;this.__views[this.data.area]=saved;},
+  rememberView(){if(this.__readyArea!==this.data.area)return;const saved={focusPage:this.focusPage};for(const key of ['viewReady','summaryReady','ownerWindow','lastSuccess','large','small','budget','members','focus','focusTotal','focusMore'])saved[key]=this.data[key];if(this.data.area==='business')saved.large=Dashboard.metrics(null,this.data.period).large;this.__views[this.data.area]=saved;},
   switchWorkspaceTab(tab){
     const area=tab.key==='owner-business'?'business':tab.key==='owner-engineering'?'engineering':'';
     const post=auth.currentApiPost();
@@ -95,17 +95,21 @@ module.exports={
       if(!current())return;
       if(!home?.metrics || home.department!=null&&home.department!==area || home.period!=null&&home.period!==period)throw Error('部门或月份与所选范围不匹配');
       const ownerWindow=rangeRequest?OwnerPeriod.windowOf(home,rangeRequest):null;
+      // Only the video KPI uses the verified period endpoint for its monthly original records.
+      const videoAnchor=require('../../../utils/business-home-period').anchorForMonth(period,asOf);
+      if(!rangeRequest && home.videoAsOf!==videoAnchor && home.metrics.videoPublications)
+        throw Error('视频回执不属于所选月份');
       const board=Dashboard.metrics(home,period), engineering=area==='engineering';
       const large=engineering?board.engineeringLarge:board.large,small=engineering?board.engineeringSmall:board.business;
       if(rangeRequest){
         if(!ownerWindow||home.department!==area||[...large,...small].some(({key})=>
-          home.metrics[key]?.key!==key||home.metrics[key].monthly!==OwnerPeriod.periodicKey(key)))
+          (key!=='videoPublications'||home.metrics[key]!=null)&&(home.metrics[key]?.key!==key||home.metrics[key].monthly!==OwnerPeriod.periodicKey(key))))
           throw Error('统计数据与所选部门或期间不匹配');
         if(engineering)large[1].label={day:'今日交付',week:'本周交付',year:'本年交付'}[rangeRequest.range];
       }
       const lastSuccess=new Date(Date.now()+8*3600000).toISOString().slice(0,16).replace('T',' ');
       verified('summary');
-      this.setData({summaryReady:true,lastSuccess,large,small,ownerWindow,busy:false,refreshing:false});
+      this.setData({summaryReady:true,lastSuccess,large,small,budget:engineering?null:board.budget,ownerWindow,busy:false,refreshing:false});
      }catch(e){
       if(!deny(e,'summary','当前身份无法查看期间指标')&&current())
        this.setData({busy:false,refreshing:false,error:e.msg||e.message||'期间指标暂时无法读取',
@@ -170,7 +174,14 @@ module.exports={
   metric(e){
     if(!this.data.summaryReady||!http.token()||this.__scope!==scopeOf(this)||this.__viewArea!==this.data.area)return;
     const {key}=e.currentTarget.dataset,{ownerWindow,period,ownerRange,large,small}=this.data;
+    if(key==='budgets'&&this.data.area==='business'&&this.data.budget?.known){
+      nav.open(Home.detailUrl('owner',key,period));return;
+    }
     if(![...large,...small].some(item=>item.key===key&&item.known))return;
+    if(key==='videoPublications'&&ownerRange==='month'){
+      const anchor=require('../../../utils/business-home-period').anchorForMonth(period,this.data.asOf);
+      if(anchor)nav.open(OwnerPeriod.detailUrl(key,{range:'month',asOf:anchor}));return;
+    }
     if(ownerRange!=='month'&&OwnerPeriod.periodicKey(key)){
       if(ownerWindow)nav.open(OwnerPeriod.detailUrl(key,ownerWindow));
     }else nav.open(Home.detailUrl('owner',key,period));

@@ -21,9 +21,10 @@
   <view class="columns tiles">
    <button wx:for="{{small}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
     <view class="tile-label">{{item.label}}</view>
-    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}"><view wx:if="{{busy&&!item.known}}" class="period-placeholder" aria-label="正在读取"/><block wx:else>{{item.value}}<text wx:if="{{item.known}}" class="unit">{{item.unit}}</text></block></view>
+    <view class="figure {{item.key==='overdueNodes'&&item.value>0?'red':''}}"><view wx:if="{{busy&&!item.known}}" class="period-placeholder" aria-label="正在读取"/><block wx:else>{{item.value}}<text wx:if="{{item.known}}" class="unit">{{item.unit}}</text><text wx:if="{{item.caption&&item.key==='videoPublications'}}" class="unit">{{item.caption}}</text></block></view>
    </button>
   </view>
+  <button wx:if="{{area==='business'}}" id="k-budgets" class="line channel" bindtap="metric" data-key="budgets" disabled="{{!summaryReady||!budget.known}}">待确认预算<text class="end">{{budget.known?budget.value+budget.unit:'—'}}</text><view class="chev"/></button>
   <button wx:if="{{area==='business'}}" class="line channel" bindtap="openChannels" disabled="{{!summaryReady}}"><view class="channel-icon"><view/><view/><view/></view>{{ownerRange==='month'?'':'本月'}}渠道线索与原单<view class="chev end"/></button>
  </view>
  <button class="message department-status" bindtap="reload" disabled="{{!error&&!rowsError}}" aria-live="polite">{{error||rowsError?(error||rowsError)+' · 重试':busy||refreshing?'更新中…':''}}{{error&&lastSuccess?' · 上次更新 '+lastSuccess:''}}</button>

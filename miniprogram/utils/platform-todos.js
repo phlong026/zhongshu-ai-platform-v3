@@ -21,7 +21,6 @@ const LABELS = {
   'abnormal-link': '异常资金待关联',
   'bank-confirm': '到账待确认'
 };
-const MAX_SAFE_CENTS = 9007199254740991; // Number.MAX_SAFE_INTEGER
 
 function initialState() {
   return { status: 'idle', rows: [], count: 0, anomaly: 0, warning: '', message: '', postKey: '', refreshing: false, refreshError: '' };
@@ -75,7 +74,7 @@ function applyResponse(state, res, ctx, now) {
     if (seen.has(row.key)) continue; // 去重保留首条
     seen.add(row.key);
     rows.push(row);
-    if (row.clickable) count += 1;
+    if (item.actionable) count += 1;
   }
   const partial = failedDomains.length > 0;
   const status = partial ? (rows.length ? 'partial' : 'partial-empty') : 'ready';
@@ -121,17 +120,17 @@ function rowOf(item) {
   if (salesStage && /^\/pages\/workflow\/index\?view=contract&id=[1-9][0-9]{0,18}$/.test(path)) {
     path += '&todoStageId=' + salesStage[1];
   }
-  const typeLabel = typeLabelOf(item.key, item.actionable);
+  const clickable=item.actionable||item.key.startsWith('eng-collect:')&&path.endsWith('&todoReadOnly=1');
   return {
     key: item.key,
     title: item.title,
     status: typeof item.status === 'string' ? item.status : '',
     amountCents: Number.isSafeInteger(item.amountCents) ? item.amountCents : null,
-    typeLabel,
+    typeLabel:typeLabelOf(item.key,item.actionable),
     actionHint: item.actionable ? '可办理' : '等待他人办理',
     amount: formatAmount(item.amountCents),
-    clickable: item.actionable,
-    path: item.actionable ? path : '',
+    clickable,
+    path: clickable ? path : '',
     hint: item.actionable && !path ? '暂不支持小程序内办理，请到工作台查看' : ''
   };
 }
@@ -143,7 +142,7 @@ function typeLabelOf(key, actionable) {
 }
 
 function formatAmount(cents) {
-  if (typeof cents !== 'number' || !Number.isSafeInteger(cents) || cents < 0 || cents > MAX_SAFE_CENTS) return '';
+  if (!Number.isSafeInteger(cents) || cents < 0) return '';
   return '¥' + (cents / 100).toFixed(2);
 }
 
