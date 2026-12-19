@@ -43,7 +43,7 @@ final class MaterialReturnResolutionPgFixture {
         todos=new MaterialReturnTodoProvider(jdbc,permissions);
         purchases=new PurchaseCheckService(jdbc,access,commands,payments);
 
-        jdbc.execute("CREATE TEMP TABLE fr_eng_project(id bigint PRIMARY KEY,company_id bigint,name text)");
+        jdbc.execute("CREATE TEMP TABLE fr_eng_project(id bigint PRIMARY KEY,company_id bigint,name text,manager_user_id bigint,ledger_viewer_user_id bigint,ledger_visibility bigint DEFAULT 0)");
         jdbc.execute("""
             CREATE TEMP TABLE fr_eng_material(id bigint PRIMARY KEY,company_id bigint,project_id bigint,material_plan_id bigint,
                 name text,spec text,unit text,quantity numeric,status text)
@@ -51,7 +51,7 @@ final class MaterialReturnResolutionPgFixture {
         jdbc.execute("""
             CREATE TEMP TABLE fr_eng_supply(id bigint PRIMARY KEY,company_id bigint,project_id bigint,material_id bigint,
                 payable_id bigint,supplier text,status text,payer text,quantity numeric,basis text,terms_user_id bigint,
-                unit_price_cents bigint,freight_cents bigint)
+                unit_price_cents bigint,freight_cents bigint,terms_at timestamptz DEFAULT now())
             """);
         jdbc.execute("""
             CREATE TEMP TABLE fr_eng_material_movement(id bigint PRIMARY KEY,company_id bigint,project_id bigint,material_id bigint,
@@ -59,7 +59,7 @@ final class MaterialReturnResolutionPgFixture {
             """);
         jdbc.execute("""
             CREATE TEMP TABLE fr_eng_supply_receipt(id bigint PRIMARY KEY,company_id bigint,project_id bigint,supply_id bigint,
-                actual_quantity numeric, quality text, quality_resolution text)
+                actual_quantity numeric, quality text, quality_resolution jsonb)
             """);
         jdbc.update("INSERT INTO fr_eng_project VALUES (?,?,'南山项目')",project,org);
         jdbc.update("INSERT INTO fr_eng_material VALUES (?,?,?,99,'水泥','','袋',100,'SUBMITTED')",material,org,project);
@@ -67,14 +67,17 @@ final class MaterialReturnResolutionPgFixture {
             INSERT INTO fr_eng_supply VALUES (?,?,?,?,?,'供应商','READY_FINANCE','STORE',100,'原单',2,10000,0)
             """,supply,org,project,material,payable);
         jdbc.update("INSERT INTO fr_eng_supply_receipt VALUES (77,?,?,?,100,'OK',null)",org,project,supply);
+        // Midnight in Shanghai is still yesterday in UTC. Use the original's business
+        // date for its terms, just as the financial posting does, regardless of DB timezone.
+        var originalDay=LocalDate.now(BusinessDateGuard.BUSINESS_ZONE);
         jdbc.update("""
-            INSERT INTO fr_fin_payable(id,company_id,project_id,stage,total_cents,recipient)
-            VALUES (?,?,?,'engineering',800000,'供应商')
-            """,payable,org,project);
+            INSERT INTO fr_fin_payable(id,company_id,project_id,stage,total_cents,recipient,create_time)
+            VALUES (?,?,?,'engineering',800000,'供应商',?)
+            """,payable,org,project,originalDay.atStartOfDay(BusinessDateGuard.BUSINESS_ZONE).toOffsetDateTime());
         jdbc.update("""
             INSERT INTO fr_fin_payable_terms(company_id,payable_id,version,effective_date,total_cents,kind)
-            VALUES(?,?,0,CURRENT_DATE,1000000,'ORIGINAL'),(?,?,1,CURRENT_DATE,800000,'ADJUST')
-            """,org,payable,org,payable);
+            VALUES(?,?,0,?,1000000,'ORIGINAL'),(?,?,1,?,800000,'ADJUST')
+            """,org,payable,originalDay,org,payable,originalDay);
     }
 
     void paidReturnClosesReopensAndNeverReusesEvidence() {
@@ -137,6 +140,97 @@ final class MaterialReturnResolutionPgFixture {
         assertThat(cashCount()).containsExactly(1L,2L);
         assertThat(reader.effectiveSettlements(finance,project)).containsExactly(movement);
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable WHERE id=?",Long.class,payable)).isEqualTo(800000L);
+    }
+
+    void partiallyPaidReturnOffsetsOnlyTheRemainder() {
+        addReturn(movement);
+        jdbc.update("INSERT INTO fr_fin_payment(id,payable_id,project_id,company_id,amount_cents,operator_user_id) VALUES (?,?,?,?,600000,?)",
+                payment,payable,project,org,finance.userId());
+        var open=service.detail(finance,movement);
+        assertThat(open.payableCents()).isEqualTo(800000L);
+        assertThat(open.paidCents()).isEqualTo(600000L);
+        assertThat(open.reductionCents()).isEqualTo(200000L);
+        assertThat(open.canConfirmAdjustment()).isTrue();
+        assertThat(open.canConfirmNone()).isFalse();
+        assertThat(open.refundOptions()).isEmpty();
+        assertThat(todoKeys()).containsExactly("fr-fin-material-return:"+movement);
+        assertThat(ordinary()).noneMatch(t->t.key().equals(ordinaryKey(payable)));
+        var cmd=new MaterialReturnResolutionService.Confirmation(open.snapshot(),0L,"ADJUSTMENT",null,true,"退料20袋已冲抵未付余款");
+        var ack=service.confirm(finance,movement,"partial-return",cmd);
+        assertThat(service.confirm(finance,movement,"partial-return",cmd)).isEqualTo(ack);
+        assertThat(cashCount()).containsExactly(1L,0L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payable_terms WHERE payable_id=?",Long.class,payable)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_material_return_resolution WHERE movement_id=?",Long.class,movement)).isEqualTo(1);
+        assertThat(todoKeys()).isEmpty();
+        assertThat(ordinary()).singleElement().satisfies(t->{
+            assertThat(t.key()).isEqualTo(ordinaryKey(payable));
+            assertThat(t.amountCents()).isEqualTo(200000L);
+        });
+        var reader=new MaterialReturnSettlementStatusReader(jdbc);
+        assertThat(reader.effectiveSettlements(finance,project)).containsExactly(movement);
+        var cost=new MaterialBudgetCostReader(jdbc).read(finance,project).get(0);
+        assertThat(cost.grossCents()).isEqualTo("1000000");
+        assertThat(cost.reductionCents()).isEqualTo("200000");
+        assertThat(cost.actualCents()).isEqualTo("800000");
+        long second=IdWorker.getId();
+        addReturn(second);
+        assertThat(service.detail(finance,second).canConfirmAdjustment()).isFalse();
+        jdbc.update("UPDATE fr_fin_payable_terms SET total_cents=810000 WHERE company_id=? AND payable_id=? AND version=1",org,payable);
+        assertThat(service.detail(finance,movement).state()).isEqualTo("PENDING_SETTLE");
+        assertThat(reader.effectiveSettlements(finance,project)).isEmpty();
+        assertThat(ordinary()).noneMatch(t->t.key().equals(ordinaryKey(payable)));
+        assertThat(cashCount()).containsExactly(1L,0L);
+    }
+
+    void postedOriginalCorrectionReopensTheReturn(FinWorkbenchService workbench,PostSnapshot lead,long voucher) {
+        addReturn(movement);
+        jdbc.update("INSERT INTO fr_fin_payment(id,payable_id,project_id,company_id,amount_cents,operator_user_id) VALUES (?,?,?,?,600000,?)",
+                payment,payable,project,org,finance.userId());
+        var open=service.detail(finance,movement);
+        service.confirm(finance,movement,"offset-then-correct",new MaterialReturnResolutionService.Confirmation(
+                open.snapshot(),0L,"ADJUSTMENT",null,true,"原采购退料冲未付余额"));
+        workbench.adjustPayable(lead,payable,"later-purchase",new FinWorkbenchService.PayableAdjustment(
+                820000L,"后续独立采购调整",null,FinWorkbenchService.PayableChange.ADJUST,
+                LocalDate.now(BusinessDateGuard.BUSINESS_ZONE),null,1L));
+        assertThat(service.detail(finance,movement).state()).isEqualTo("SETTLED");
+        workbench.adjustPayable(lead,payable,"restate-original",new FinWorkbenchService.PayableAdjustment(
+                950000L,"原账核实金额有误",null,FinWorkbenchService.PayableChange.CORRECT,null,voucher,2L));
+        var reopened=service.detail(finance,movement);
+        assertThat(reopened.state()).isEqualTo("PENDING_SETTLE");
+        assertThat(reopened.canConfirmAdjustment()).isFalse();
+        assertThat(todoKeys()).containsExactly("fr-fin-material-return:"+movement);
+        assertThat(new MaterialReturnSettlementStatusReader(jdbc).effectiveSettlements(finance,project)).isEmpty();
+        assertThat(ordinary()).noneMatch(t->t.key().equals(ordinaryKey(payable)));
+        assertThat(cashCount()).containsExactly(1L,0L);
+    }
+
+    void partiallyPaidReturnNeedsUnambiguousEvidence() {
+        addReturn(movement);
+        jdbc.update("INSERT INTO fr_fin_payment(id,payable_id,project_id,company_id,amount_cents,operator_user_id) VALUES (?,?,?,?,900000,?)",
+                payment,payable,project,org,finance.userId());
+        assertThat(service.detail(finance,movement).canConfirmAdjustment()).isFalse();
+        jdbc.update("UPDATE fr_fin_payment SET amount_cents=600000 WHERE id=?",payment);
+        jdbc.update("UPDATE fr_eng_material_movement SET quantity=19 WHERE id=?",movement);
+        assertThat(service.detail(finance,movement).canConfirmAdjustment()).isFalse();
+        jdbc.update("UPDATE fr_eng_material_movement SET quantity=20 WHERE id=?",movement);
+        verifiedRefund(refund,null);
+        var mixed=service.detail(finance,movement);
+        assertThat(mixed.canConfirmAdjustment()).isFalse();
+        assertThatThrownBy(()->service.confirm(finance,movement,"mixed",new MaterialReturnResolutionService.Confirmation(
+                mixed.snapshot(),0L,"ADJUSTMENT",null,true,"不能拿未分配退款抵余额")))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        jdbc.update("UPDATE fr_fin_refund SET status='已作废',void_reason='核错',voided_at=now() WHERE id=?",refund);
+        jdbc.update("UPDATE fr_eng_material SET quantity=80 WHERE id=?",material);
+        jdbc.update("UPDATE fr_eng_supply SET quantity=80 WHERE id=?",supply);
+        assertThat(service.detail(finance,movement).canConfirmAdjustment()).as("earlier reduction priced only the 80-bag purchase").isFalse();
+        jdbc.update("UPDATE fr_eng_material SET quantity=100 WHERE id=?",material);
+        jdbc.update("UPDATE fr_eng_supply SET quantity=100 WHERE id=?",supply);
+        jdbc.update("UPDATE fr_eng_material_movement SET create_time=now()+interval '1 minute' WHERE id=?",movement);
+        assertThat(service.detail(finance,movement).canConfirmAdjustment()).as("term recorded before return").isFalse();
+        jdbc.update("UPDATE fr_eng_material_movement SET create_time=now() WHERE id=?",movement);
+        addReturn(IdWorker.getId());
+        assertThat(service.detail(finance,movement).canConfirmAdjustment()).isFalse();
+        assertThat(todoKeys()).hasSize(2);
     }
 
     void noEffectNeedsTheCurrentExactBalanceAndAnExplicitReason() {
@@ -208,7 +302,8 @@ final class MaterialReturnResolutionPgFixture {
         jdbc.update("UPDATE fr_fin_payable SET total_cents=800000 WHERE id=?",payable);
         jdbc.update("""
             INSERT INTO fr_fin_payable_terms(company_id,payable_id,version,effective_date,total_cents,kind)
-            VALUES (?,?,1,CURRENT_DATE,800000,'ADJUST')
+            SELECT company_id,payable_id,1,effective_date,800000,'ADJUST'
+            FROM fr_fin_payable_terms WHERE company_id=? AND payable_id=? AND version=0
             """,org,payable);
         var row=service.detail(finance,movement);
         service.confirm(finance,movement,"refund-paid-not-due",new MaterialReturnResolutionService.Confirmation(

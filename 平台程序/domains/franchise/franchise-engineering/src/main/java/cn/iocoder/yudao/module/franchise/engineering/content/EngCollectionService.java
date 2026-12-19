@@ -116,6 +116,8 @@ public class EngCollectionService {
         }
         var balances = unifiedContractId == null ? List.<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance>of()
                 : unifiedStages.stageBalances(post, unifiedContractId);
+        var pending = full && unifiedContractId!=null && balances!=null && balances.stream().anyMatch(b->b.stageId()!=null)
+                ? pendingByStage(jdbcTemplate,post.orgId(),unifiedContractId) : Map.<Long,Long>of();
         var currentStages = balances == null || balances.isEmpty() ? List.of(FrEngCollectionTermDO.STAGE_SIGN_AFTER,
                 FrEngCollectionTermDO.STAGE_BASE_DONE, FrEngCollectionTermDO.STAGE_CAP_DONE)
                 : balances.stream().map(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance::stage).toList();
@@ -165,17 +167,27 @@ public class EngCollectionService {
                 row.put("stageId",current.stageId());row.put("label",current.label());
                 row.put("trigger",current.trigger());row.put("nodeIndex",current.nodeIndex());row.put("planVersion",current.planVersion());
                 row.put("afterDelivery", current.afterDelivery());
+                if(full && current.stageId()!=null) row.put("pendingCents",pending.getOrDefault(current.stageId(),0L));
             } else row.put("label",stageLabel(stage) + (review ? " · 原收据待核" : ""));
             boolean roof=EngPaymentDates.formalRoof(balance);
             var due = roof?EngPaymentDates.formalRoofDate(jdbcTemplate,post.orgId(),projectId,unifiedContractId,balance.planVersion(),today)
                     :EngPaymentDates.due(balance,nodes,delivery);
             row.put("due",due);
             row.put("waitingForWork",roof?due==null:EngPaymentDates.waitingForWork(balance,nodes));
-            if (balance.afterDelivery()) row.put("dunningNotDue",EngPaymentDates.deliveryTermNotDue(balance,due,today));
+            if (balance.afterDelivery() || EngPaymentDates.futureFixedDate(balance,today))
+                row.put("dunningNotDue",balance.afterDelivery()?EngPaymentDates.deliveryTermNotDue(balance,due,today):true);
             row.put("purpose",purposeOf(stage));
             stages.add(row);
         }
         return stages;
+    }
+
+    public static Map<Long,Long> pendingByStage(org.springframework.jdbc.core.JdbcTemplate jdbc,long org,long contract) {
+        return jdbc.query(ContractCashSql.PENDING_BY_STAGE,rs->{
+            Map<Long,Long> amounts=new java.util.HashMap<>();
+            while(rs.next()) amounts.put(rs.getLong("stage_id"),rs.getLong("amount"));
+            return amounts;
+        },org,contract);
     }
 
     private boolean hasVoidedSignedAgreement(long companyId, Long linkedContractId, Long customerId) {
@@ -213,7 +225,7 @@ public class EngCollectionService {
                 && terms.stream().anyMatch(t -> alias.equals(t.getStage())) ? alias : stage;
     }
 
-    record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
+    public record LegacyTerm(String termId, long expected, long confirmed, boolean needsReview, boolean deliveryPending) {}
 
     private static final String PROJECT_CASH_READ_SCOPE = """
                 WITH cfg AS (SELECT ?::bigint org,?::date today),
@@ -246,7 +258,7 @@ public class EngCollectionService {
         }, companyId, LocalDate.now(COLLECTION_BUSINESS_ZONE), projectId);
     }
 
-    static Map<String, LegacyTerm> legacyTerms(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate, long companyId, long projectId) {
+    public static Map<String, LegacyTerm> legacyTerms(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate, long companyId, long projectId) {
         String sql = PROJECT_CASH_READ_SCOPE + ", " + ContractCashSql.ATTRIBUTION
                 + ", " + ContractCashSql.ENGINEERING_AGREEMENTS
                 + ", " + LEGACY_COLLECTION_NET + """

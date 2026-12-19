@@ -4,6 +4,14 @@ package cn.iocoder.yudao.module.franchise.api;
 public final class ContractCashSql {
     private ContractCashSql() { }
 
+    // Awaiting finance is not cash: use only to avoid chasing or declaring the same balance twice.
+    public static final String PENDING_BY_STAGE = """
+            SELECT d.stage_id,SUM(d.amount_cents) amount
+            FROM fr_sale_collection_declaration d JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
+            WHERE d.company_id=? AND s.contract_id=? AND d.status='PENDING' AND d.receipt_id IS NULL
+            GROUP BY d.stage_id
+            """;
+
     // Only trusted, constant sources are substituted. A historical brief must not see
     // engineering claims or sales links that first become effective after its cutoff.
     private static String attribution(String stageLinks, String collections) {

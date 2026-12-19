@@ -804,6 +804,13 @@ public class SaleContractService {
                     return Map.of("receiptId",0,"declarationId",existing.get("id"),"stageStatus","PENDING_CONFIRMATION","replayed",true);
                 }
             }
+            if (engineer) {
+                // The contract is locked; preserve same-key / same-evidence replay above before checking new claims.
+                long pending=jdbcTemplate.queryForObject("SELECT COALESCE(MAX(amount),0) FROM ("+
+                        ContractCashSql.PENDING_BY_STAGE+") p WHERE stage_id=?",Long.class,post.orgId(),contract.getId(),stageId);
+                if(cmd.amountCents()>row.getAmountCents()-stageCollectedInTx(stageId,post.orgId())-pending)
+                    throw PaymentPlanRules.invalid("本次金额超过该期尚未申报的余款，请核对待财务核实原单");
+            }
             if (replacementDeclarationId!=null) {
                 // No evidence/amount/date matching. A new or old client without an original ID never changes any returned row.
                 // Engineering originals use a different project-scoped command and cannot be replaced from the sales form.
