@@ -2,6 +2,7 @@
   <business-header title="当前项目核算"/>
   <view wx:if="{{!ready}}" class="accounting-empty"><text>{{loading?'正在读取项目原账…':error||'项目核算暂不可用'}}</text><button wx:if="{{!loading}}" class="accounting-secondary" bindtap="load">重新加载</button><button wx:if="{{!loading}}" class="accounting-link" bindtap="login">登录／切换身份</button></view>
   <view wx:else class="accounting-body {{ownerView?'owner-accounts':''}}">
+    <text wx:if="{{reviewNotice}}" class="accounting-notice accounting-warning">{{reviewNotice}}</text>
     <view class="accounting-heading"><view><text class="accounting-name">{{row.projectName}}</text><text class="accounting-state {{row.state==='STALE'?'accounting-warning':''}}">{{row.stateText}}</text></view><button class="accounting-link" bindtap="ledger">查看原账 ›</button></view>
     <block wx:if="{{ownerView}}">
       <view class="accounting-card">
