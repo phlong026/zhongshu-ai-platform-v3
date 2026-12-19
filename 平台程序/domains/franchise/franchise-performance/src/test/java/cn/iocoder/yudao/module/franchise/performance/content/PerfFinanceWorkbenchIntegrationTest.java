@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.franchise.performance.content;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import jakarta.annotation.Resource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import java.util.*;
@@ -304,6 +305,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       ORDER BY kind,id
       """,org,org);
   String oldSignature=PerfSupport.signature(oldFacts.stream().map(JsonUtils::toJsonString).toList());
+  assertThat(oldSignature).isEqualTo("49735ab3be1a13368a62b23ed01a3a1682673e6b548950461cfb3fa2c52923c8");
   jdbc.update("""
       INSERT INTO fr_perf_reconciliation(id,company_id,period,income_cents,paid_cents,net_cents,receipt_count,payment_count,by_user_id,source_snapshot)
       VALUES(?,?, '2026-11',1020000,0,1020000,2,0,?,?)
@@ -313,6 +315,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var current=(Map<String,Object>)preview.get("current");
   var oldConfirmed=(Map<String,Object>)preview.get("confirmed");
   assertThat(preview.get("needsReview")).isEqualTo(false);
+  assertThat(operating.list(actor)).isEmpty(); // An unchanged pre-upgrade confirmation must not raise a task.
   assertThat(oldConfirmed).containsEntry("incomeCents",1020000L).doesNotContainKeys("employeeRecoveryCents","employeeRecoveryCount");
   assertThat(current).containsEntry("employeeRecoveryCents",20000L).containsEntry("employeeRecoveryCount",1)
       .containsEntry("employeeReturnedCents",3000L).containsEntry("grossReceiptsCents",1020000L)
@@ -360,6 +363,85 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(saved.get("paymentCount")).isEqualTo(2);
   assertThat(saved).doesNotContainKey("sourceSignature");
   assertThat(jdbc.queryForObject("SELECT count(*) FROM pf_command_event WHERE org_id=? AND command='perf-month-reconcile'",Long.class,org)).isEqualTo(1);
+ }
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void onlyChangedConfirmedMonthsCreateAnOriginalFinanceTodoAndReplayCannotClearIt() {
+  createCashTables();
+  var store=fixture.store();var fin=fixture.post(store.orgId(),"finance",null);long org=fin.orgId();
+  var other=fixture.post(fixture.store().orgId(),"finance",null);
+  var sales=fixture.post(org,"sales",null);
+  var scope=new cn.iocoder.yudao.module.platform.workflow.TodoServiceImpl(providers);
+  String period="2025-11",url="/pages/admin/finance-desk/index?view=flows&tab=reconcile&month="+period;
+  java.util.function.Supplier<java.util.List<cn.iocoder.yudao.module.platform.workflow.TodoItem>> reminders=()->
+    scope.list(fin).items().stream().filter(t->t.domain().equals("fr-fin-month-review")).toList();
+  jdbc.update("INSERT INTO fr_fin_payment VALUES(3101,?,20000,'已核实','2025-11-03','COMPANY')",org);
+  String old=(String)((Map<?,?>)operating.monthReconciliation(fin,period).get("current")).get("sourceSignature");
+  operating.reconcile(fin,period,old,"monthly-original-confirm");
+  assertThat(reminders.get()).isEmpty();
+  jdbc.update("INSERT INTO fr_fin_payment VALUES(3102,?,17500,'已核实','2026-01-03','COMPANY')",org); // Never confirmed.
+  jdbc.update("UPDATE fr_fin_payment SET id=3103 WHERE company_id=? AND id=3101",org); // Same total, different original.
+  assertThat(reminders.get()).singleElement().satisfies(t->{
+   assertThat(t.key()).isEqualTo("fr-fin-month-review:"+period);
+   assertThat(t.actionable()).isTrue();assertThat(t.appPath()).isEqualTo(url);assertThat(t.amountCents()).isNull();
+  });
+  assertThat(scope.list(other).items()).noneMatch(t->t.domain().equals("fr-fin-month-review"));
+  assertThat(scope.list(sales).items()).noneMatch(t->t.domain().equals("fr-fin-month-review"));
+  operating.reconcile(fin,period,old,"monthly-original-confirm"); // Recover only the old receipt.
+  assertThat(reminders.get()).hasSize(1);
+  jdbc.update("DELETE FROM fr_fin_payment WHERE id=3103 AND company_id=?",org); // Last source gone, still needs review.
+  assertThat(reminders.get()).hasSize(1);
+  var changed=operating.monthReconciliation(fin,period);
+  assertThat(changed.get("needsReview")).isEqualTo(true);
+  String latest=(String)((Map<?,?>)changed.get("current")).get("sourceSignature");
+  operating.reconcile(fin,period,latest,"monthly-second-confirm");
+  assertThat(reminders.get()).isEmpty();
+ }
+ @org.springframework.beans.factory.annotation.Autowired private org.springframework.beans.factory.ObjectProvider<cn.iocoder.yudao.module.platform.workflow.TodoProvider> providers;
+
+ @Test @org.springframework.transaction.annotation.Transactional
+ void manyConfirmedMonthsUseOneScopedReadAndLegacyAmountsAloneCannotProveAChange() {
+  createCashTables();
+  var fin=fixture.post(fixture.store().orgId(),"finance-lead",null);long org=fin.orgId();
+  jdbc.update("""
+      INSERT INTO fr_fin_payment(id,company_id,amount_cents,status,pay_date,funding_type)
+      SELECT n,?::bigint,100,'已核实',(date '2023-01-01'+((n-1)/100)*interval '1 month')::date,'COMPANY'
+      FROM generate_series(1,2500) n
+      """,org);
+  for(int month=0;month<24;month++){
+   String period=java.time.YearMonth.of(2023,1).plusMonths(month).toString();
+   var preview=(Map<?,?>)operating.monthReconciliation(fin,period).get("current");
+   operating.reconcile(fin,period,String.valueOf(preview.get("sourceSignature")),"monthly-fixture-"+period);
+  }
+  jdbc.update("UPDATE fr_fin_payment SET amount_cents=110 WHERE company_id=? AND id IN (1,2400,2500)",org);
+  jdbc.update("""
+      INSERT INTO fr_perf_reconciliation(id,company_id,period,income_cents,paid_cents,net_cents,receipt_count,payment_count,by_user_id)
+      VALUES (?,?,'2022-12',100,200,-100,1,2,?)
+      """,com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),org,fin.userId());
+  jdbc.execute("ANALYZE fr_fin_payment");
+  var projectedSql=new java.util.concurrent.atomic.AtomicReference<String>();
+  var calls=new java.util.concurrent.atomic.AtomicInteger();
+  var counted=new JdbcTemplate(jdbc.getDataSource()){
+   @Override public <T> T query(String sql,org.springframework.jdbc.core.PreparedStatementSetter setter,
+                                 org.springframework.jdbc.core.ResultSetExtractor<T> handler){
+    calls.incrementAndGet();projectedSql.set(sql);return super.query(sql,setter,handler);
+   }
+  };
+  var service=new PerfOperatingService(null,null,null,counted);
+  var permissions=mock(cn.iocoder.yudao.module.platform.org.SystemDirectory.class);
+  ReflectionTestUtils.setField(service,"directory",permissions);
+  assertThat(service.list(fin)).isEmpty();assertThat(calls).hasValue(0);
+  when(permissions.roleHasPermission("finance-lead",cn.iocoder.yudao.module.franchise.performance.PerformancePermissions.OPERATE)).thenReturn(true);
+  long start=System.nanoTime();
+  assertThat(service.list(fin)).extracting(cn.iocoder.yudao.module.platform.workflow.TodoItem::key)
+      .containsExactly("fr-fin-month-review:2023-01","fr-fin-month-review:2024-12");
+  assertThat(calls).hasValue(1);
+  System.out.printf("MONTH_TODO confirmed=24 cashRows=2500 sqlCalls=%d elapsedMs=%d%n",calls.get(),(System.nanoTime()-start)/1_000_000);
+  // Guard against a single network request hiding one full ledger scan per historical month.
+  var plan=jdbc.queryForList("EXPLAIN (ANALYZE,COSTS OFF,TIMING OFF) "+projectedSql.get(),String.class,org);
+  var cashScans=plan.stream().filter(line->line.contains("Seq Scan on fr_fin_payment ")).toList();
+  System.out.printf("MONTH_TODO payment scans=%s%n",cashScans);
+  assertThat(cashScans).allMatch(line->line.contains("loops=1)"));
  }
 
  private void createCashTables(){
