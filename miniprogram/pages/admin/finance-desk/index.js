@@ -426,7 +426,16 @@ Page({
   return this.setData({...clean(),error:auth.currentApiPost()?'当前岗位无财务权限，请从财务岗进入':'请先登录后端账号'});
  },
  openProjectAccounting(){if(!this.data.projectLedgerManager&&this.canLoadProjectLedger&&this.canLoadProjectLedger())N.open('/pages/admin/accounting/index?projectId='+encodeURIComponent(String(this.id)));},
- go(e){if(this.data.projectLedgerReadOnly)return;const destination=e.currentTarget.dataset.url;if(destination)N.open(destination+(destination.includes('view=flows')&&this.data.selectedMonth?'&month='+this.data.selectedMonth:''));},
+ go(e){
+  if(this.data.projectLedgerReadOnly)return;
+  let url=e.currentTarget.dataset.url;if(!url)return;
+  if(/[?&]view=flows(?:&|$)/.test(url)){
+   const months=url.match(/[?&]month=[^&]*/g);
+   if(months&&(months.length!==1||!/^[?&]month=\d{4}-(0[1-9]|1[0-2])$/.test(months[0])))return wx.showToast({title:'账期无效，请刷新',icon:'none'});
+   if(!months&&this.data.selectedMonth)url+='&month='+this.data.selectedMonth;
+  }
+  N.open(url);
+ },
  search(e){const keyword=e.detail.value;if(this.data.journeyEnabled&&this.data.view==='projects')return this.filterFinanceBooks({keyword});this.setData({keyword});if(this.data.journeyEnabled&&this.data.view==='flows')return this.refreshJourney();this.refresh();},
  clear(){if(this.data.journeyEnabled&&this.data.view==='projects')return this.filterFinanceBooks({keyword:''});this.setData({keyword:'',filter:'all',statusFilter:'全部状态',category:['all','current'].includes(this.data.flowScope)?'实收':'全部类别',due:''});this.refresh();},
  segment(e){const tab=e.currentTarget.dataset.tab;
