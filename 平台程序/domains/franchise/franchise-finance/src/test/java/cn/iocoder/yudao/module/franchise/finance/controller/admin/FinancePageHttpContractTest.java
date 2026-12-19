@@ -278,6 +278,22 @@ class FinancePageHttpContractTest {
     // ===== 红：5 个新 page 端点尚未注册（404）；绿：200 + CommonResult<PageResult> 形态 =====
 
     @Test
+    void anomalyReceiptReadsOneExactOriginalWithLosslessIdentifiersAndNoBankDetails(){
+        context.run(ctx -> {
+            long fundId=9223372036854775001L,refundId=9223372036854775002L;
+            var service=ctx.getBean(FinAbnormalFundService.class);
+            when(service.original(FINANCE,fundId)).thenReturn(new cn.iocoder.yudao.module.franchise.finance.dal.FinAbnormalFundDO()
+                    .setId(fundId).setFundDirection("支出退回").setStatus("已关联").setAmountCents(200000L)
+                    .setLinkedType("refund").setLinkedId(refundId).setTransactionNo("not-an-api-field"));
+            mvc(ctx).perform(get("/franchise/finance/abnormal-funds/"+fundId)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.id").value("9223372036854775001"))
+                    .andExpect(jsonPath("$.data.linkedId").value("9223372036854775002"))
+                    .andExpect(jsonPath("$.data.linkedType").value("refund"))
+                    .andExpect(jsonPath("$.data.transactionNo").doesNotExist());
+        });
+    }
+
+    @Test
     void receiptsPageReturnsPagedResult() {
         context.run(ctx -> mvc(ctx).perform(get("/franchise/finance/receipts/page")
                         .param("pageNo", "1").param("pageSize", "10"))

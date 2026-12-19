@@ -57,6 +57,7 @@ function loadPage(roleCode, apiStub) {
           }
         }
       }
+      if (name === '@/utils/platformIdentity') return { postGeneration: () => 1, isCurrentGeneration: value => value === 1 }
       if (name === '@/store/modules/platformIdentity') {
         return { usePlatformIdentityStore: () => identity }
       }
@@ -99,6 +100,7 @@ function makeApi(overrides = {}) {
       calls.push(['register', payload, key])
       return { fundId: '1' }
     },
+    getAbnormalFundOriginal: async id => ({id,status:'已核待关联',linkedType:null,linkedId:null}),
     linkAbnormalFund: async (id, data) => {
       calls.push(['link', id, data])
       return true
@@ -179,7 +181,7 @@ test('finance page: link derives linkedType from direction and rejects bad id', 
   assert.deepEqual(JSON.parse(JSON.stringify(call)), [
     'link',
     '9',
-    { linkedType: 'payment', linkedId: '88' }
+    { linkedType: 'refund', linkedId: '88' }
   ])
   assert.match(page.actionNotice.value, /关联成功/)
 })
@@ -199,7 +201,7 @@ test('finance page: link failure refreshes and reports conflict', async () => {
   }
   page.linkIdText.value = '88'
   await page.submitLink()
-  assert.match(page.actionNotice.value, /关联失败/)
+  assert.match(page.actionNotice.value, /核对原单/)
   assert.equal(page.actionError.value, true)
 })
 

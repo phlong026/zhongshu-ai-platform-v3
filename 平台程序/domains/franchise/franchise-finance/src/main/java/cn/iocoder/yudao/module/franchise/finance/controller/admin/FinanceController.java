@@ -501,6 +501,19 @@ public class FinanceController {
         return success(abnormalFundMapper.selectByCompany(currentPost.require().orgId(), status, datePendingOnly));
     }
 
+    public record AbnormalOriginal(String id,String fundDirection,Long amountCents,String status,String counterparty,
+                                  LocalDate businessDate,String relatedProjectId,String reason,String linkedType,String linkedId) {}
+
+    @GetMapping("/abnormal-funds/{id}")
+    @Operation(summary = "本店异常资金原单与关联结果（只读）")
+    @PreAuthorize("@post.has('" + FinPermissions.QUERY + "')")
+    public CommonResult<AbnormalOriginal> abnormalFundOriginal(@PathVariable("id") long id) {
+        var row = abnormalFundService.original(currentPost.require(), id);
+        return success(new AbnormalOriginal(row.getId().toString(),row.getFundDirection(),row.getAmountCents(),
+                row.getStatus(),row.getCounterparty(),row.getBusinessDate(),java.util.Objects.toString(row.getRelatedProjectId(),null),
+                row.getReason(),row.getLinkedType(),java.util.Objects.toString(row.getLinkedId(),null)));
+    }
+
     public record AbnormalFundCommand(@NotBlank String fundDirection, @NotNull Long amountCents, String counterparty,
                                       Long relatedProjectId, Long relatedCommissionId, String stageOrCategory,
                                       LocalDate businessDate, String method, String transactionNo,

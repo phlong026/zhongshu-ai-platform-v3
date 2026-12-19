@@ -19,6 +19,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Set;
+import java.util.Objects;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.*;
@@ -36,10 +38,10 @@ public class FinAbnormalFundService {
     /** R05：资金方向三分类（收进/退给客户/供应商退回） */
     public static final Set<String> DIRECTIONS = Set.of("客户收款", "客户退款", "支出退回");
     /** 转正关联目标类型 */
-    public static final Set<String> LINK_TYPES = Set.of("receipt", "refund", "payment");
-    /** R05-B4/R2 P1-4：同一资金事实转正——方向与目标单据类型强映射（客户收款↔收款单/客户退款↔客户退款/支出退回↔付款单） */
+    public static final Set<String> LINK_TYPES = Set.of("receipt", "refund");
+    /** R05-B4/R2 P1-4：同一资金事实转正——方向与目标单据类型强映射（客户收款↔收款单/客户退款↔客户退款/支出退回↔支出退款） */
     private static final java.util.Map<String, String> DIRECTION_LINK_TYPE =
-            java.util.Map.of("客户收款", "receipt", "客户退款", "refund", "支出退回", "payment");
+            java.util.Map.of("客户收款", "receipt", "客户退款", "refund", "支出退回", "refund");
 
     @Resource
     private FinAbnormalFundMapper fundMapper;
@@ -94,22 +96,45 @@ public class FinAbnormalFundService {
         return fund.getId();
     }
 
+    /** Same scoped original for opening the task and recovering the result of a lost response. */
+    public FinAbnormalFundDO original(PostSnapshot post, long id) {
+        return scopedFund(post,id,false);
+    }
+
+    private FinAbnormalFundDO scopedFund(PostSnapshot post, long id, boolean lock) {
+        Long tenant = TenantContextHolder.getTenantId();
+        if (tenant == null) throw exception(ABNORMAL_FUND_NOT_FOUND);
+        // company_id is globally unique. Legacy cash records in any tenant can carry the SQL default 1;
+        // the active organisation, not that default, establishes ownership by the authenticated tenant.
+        var query = new LambdaQueryWrapperX<FinAbnormalFundDO>().eq(FinAbnormalFundDO::getId,id)
+                .eq(FinAbnormalFundDO::getCompanyId,post.orgId()).in(FinAbnormalFundDO::getTenantId,1L,tenant)
+                .apply("EXISTS (SELECT 1 FROM system_dept d WHERE d.id={0} AND d.tenant_id={1} AND d.status=0 AND d.deleted=0)",post.orgId(),tenant)
+                .apply("NOT deleted");
+        FinAbnormalFundDO fund = fundMapper.selectOne(lock ? query.last("FOR UPDATE") : query);
+        if (fund == null) throw exception(ABNORMAL_FUND_NOT_FOUND);
+        return fund;
+    }
+
     /** 转正关联：异常资金被后续正常单据解释（CAS 防并发双关联）。
-     * R2 P1-4：目标类型须与资金方向同身份（客户收款→receipt/客户退款→client 退款/支出退回→payment），
+     * R2 P1-4：目标类型须与资金方向同身份（客户收款→receipt/客户退款→client 退款/支出退回→expense 退款），
      * 且须构成同一资金事实——金额相等、已知流水号一致、已知项目归属一致；目标单据不得被其他异常资金占用。
      * 不支持部分关联（拆分解释留待 #34 对账视图）；无关单据不得关闭待关联状态（不虚构关联）。 */
     @Transactional
     public void link(PostSnapshot post, long fundId, String linkedType, long linkedId) {
-        FinAbnormalFundDO fund = fundMapper.selectById(fundId);
-        if (fund == null) {
-            throw exception(ABNORMAL_FUND_NOT_FOUND);
+        FinAbnormalFundDO fund = scopedFund(post,fundId,true);
+        if (FinAbnormalFundDO.STATUS_LINKED.equals(fund.getStatus())) {
+            // A lost response is not a second claim. Never replace the annotation with a different original.
+            if ("支出退回".equals(fund.getFundDirection()) && "refund".equals(linkedType)
+                    && linkedType.equals(fund.getLinkedType()) && Objects.equals(linkedId,fund.getLinkedId())) return;
+            throw exception(ABNORMAL_FUND_ALREADY_LINKED);
         }
-        if (fund.getCompanyId() != post.orgId()) {
-            throw exception(ORG_MISMATCH);
-        }
+        if (!FinAbnormalFundDO.STATUS_PENDING_LINK.equals(fund.getStatus())) throw exception(ABNORMAL_FUND_ALREADY_LINKED);
+        if ("支出退回".equals(fund.getFundDirection()) && "payment".equals(linkedType))
+            throw new cn.iocoder.yudao.framework.common.exception.ServiceException(ABNORMAL_LINK_TARGET_INVALID.getCode(),
+                    "支出退回须选择实际退款单，不能使用原付款单。请更新页面后重新选择。");
         if (linkedType == null || !LINK_TYPES.contains(linkedType)
                 || !linkedType.equals(DIRECTION_LINK_TYPE.get(fund.getFundDirection()))) {
-            throw exception(ABNORMAL_LINK_TARGET_INVALID); // 方向与目标类型不同一资金身份
+            throw exception(ABNORMAL_LINK_TARGET_INVALID);
         }
         requireLinkableTarget(post, linkedType, linkedId, fund);
         requireNotOccupied(post, linkedType, linkedId, fundId);
@@ -140,7 +165,9 @@ public class FinAbnormalFundService {
     private void requireLinkableTarget(PostSnapshot post, String linkedType, long linkedId, FinAbnormalFundDO fund) {
         switch (linkedType) {
             case "receipt" -> {
-                FinReceiptDO row = receiptMapper.selectById(linkedId);
+                FinReceiptDO row = receiptMapper.selectOne(new LambdaQueryWrapperX<FinReceiptDO>()
+                        .eq(FinReceiptDO::getId,linkedId).eq(FinReceiptDO::getCompanyId,post.orgId())
+                        .in(FinReceiptDO::getTenantId,1L,TenantContextHolder.getTenantId()).apply("NOT deleted").last("FOR UPDATE"));
                 if (row == null || row.getCompanyId() != post.orgId()
                         || !FinReceiptService.STATUS_REGISTERED.equals(row.getStatus())) {
                     throw exception(ABNORMAL_LINK_TARGET_INVALID); // 待登记/已撤销不能关闭异常（已登记=已核实事实）
@@ -148,27 +175,35 @@ public class FinAbnormalFundService {
                 requireSameFundFact(fund, row.getAmountCents(), row.getTransactionNo(), row.getProjectId());
             }
             case "refund" -> {
-                FinRefundDO row = refundMapper.selectById(linkedId);
-                if (row == null || row.getCompanyId() != post.orgId() || "已作废".equals(row.getStatus())
-                        || !"client".equals(row.getRefundDirection())) {
-                    throw exception(ABNORMAL_LINK_TARGET_INVALID); // 客户退款异常只能被 client 退款解释
-                }
-                // R3 P1：客户退款本身不带项目——经原收款（同组织）取真实项目归属参与同一性比对
-                Long projectId = null;
-                if (row.getReceiptId() != null) {
-                    FinReceiptDO origin = receiptMapper.selectById(row.getReceiptId());
-                    if (origin != null && origin.getCompanyId() == post.orgId()) {
-                        projectId = origin.getProjectId();
-                    }
-                }
-                requireSameFundFact(fund, row.getAmountCents(), row.getTransactionNo(), projectId);
-            }
-            case "payment" -> {
-                FinPaymentDO row = paymentMapper.selectById(linkedId);
-                if (row == null || row.getCompanyId() != post.orgId() || !"已核实".equals(row.getStatus())) {
+                // The refund itself is the cash fact. Lock it against concurrent void/correction.
+                FinRefundDO row = refundMapper.selectOne(new LambdaQueryWrapperX<FinRefundDO>()
+                        .eq(FinRefundDO::getId,linkedId).eq(FinRefundDO::getCompanyId,post.orgId())
+                        .in(FinRefundDO::getTenantId,1L,TenantContextHolder.getTenantId()).apply("NOT deleted").last("FOR UPDATE"));
+                boolean expense = "支出退回".equals(fund.getFundDirection());
+                if (row == null || row.getCompanyId() != post.orgId() || !"已核实".equals(row.getStatus())
+                        || row.getReplacedById() != null || !(expense ? "expense" : "client").equals(row.getRefundDirection())) {
                     throw exception(ABNORMAL_LINK_TARGET_INVALID);
                 }
-                requireSameFundFact(fund, row.getAmountCents(), row.getTransactionNo(), row.getProjectId());
+                // A refund inherits project ownership from its real original, never from an amount match.
+                Long projectId;
+                if (expense) {
+                    FinPaymentDO origin = row.getPaymentId() == null ? null : paymentMapper.selectOne(new LambdaQueryWrapperX<FinPaymentDO>()
+                            .eq(FinPaymentDO::getId,row.getPaymentId()).eq(FinPaymentDO::getCompanyId,post.orgId())
+                            .in(FinPaymentDO::getTenantId,1L,TenantContextHolder.getTenantId()).apply("NOT deleted"));
+                    if (origin == null || origin.getCompanyId() != post.orgId() || !"已核实".equals(origin.getStatus())) {
+                        throw exception(ABNORMAL_LINK_TARGET_INVALID);
+                    }
+                    projectId = origin.getProjectId();
+                } else {
+                    FinReceiptDO origin = row.getReceiptId() == null ? null : receiptMapper.selectOne(new LambdaQueryWrapperX<FinReceiptDO>()
+                            .eq(FinReceiptDO::getId,row.getReceiptId()).eq(FinReceiptDO::getCompanyId,post.orgId())
+                            .in(FinReceiptDO::getTenantId,1L,TenantContextHolder.getTenantId()).apply("NOT deleted"));
+                    if (origin == null || origin.getCompanyId() != post.orgId() || !FinReceiptService.STATUS_REGISTERED.equals(origin.getStatus())) {
+                        throw exception(ABNORMAL_LINK_TARGET_INVALID);
+                    }
+                    projectId = origin.getProjectId();
+                }
+                requireSameFundFact(fund, row.getAmountCents(), row.getTransactionNo(), projectId);
             }
             default -> throw exception(ABNORMAL_LINK_TARGET_INVALID);
         }
