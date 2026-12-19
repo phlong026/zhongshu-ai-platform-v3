@@ -2416,3 +2416,33 @@ test('断网后同事先补或原回执延迟，不拿原单齐全冒充成功�
  assert.equal(p.data.wbForm.proofWaiting,true);assert.equal(queries,1);assert.equal(issued,1);assert.equal(sent.length,1);
  await p.submitWorkbench();assert.equal(uploaded,1);assert.equal(issued,1);assert.deepEqual(sent,[['warm-1','1'],['warm-1','1']]);assert.equal(p.data.wbForm,null);
 });
+
+test('凭据补齐后只按本次原键回执刷新待办一次，包括当页断线及重开；尚缺另一项保留同单',async()=>{
+ for(const reopen of [false,true]){
+  const cache=new Map(),id='9223372036854775805',original='/franchise/finance/evidence/receipt/'+id;
+  let number=true,voucher=true,accepted=null,acceptNumber=true,posts=0,uploads=0,seq=0;
+  const reviews=[],receipts=[],bodies=[];
+  function session(){
+   const h=harness(),p=h.page;h.http.routeScope='A';p.__ledgerRouteIdentity='A';
+   h.auth.currentApiPost=()=>({postId:123,userId:42,tenantId:1,orgId:37,roleCode:'finance',orgType:'store'});
+   p.options={evidence:'1',evidenceType:'receipt',evidenceId:id};
+   h.wx.getStorageSync=k=>cache.get(k);h.wx.setStorageSync=(k,v)=>cache.set(k,structuredClone(v));h.wx.removeStorageSync=k=>cache.delete(k);
+   h.api.idemKey=()=>'K-'+ ++seq;h.api.uploadVoucher=async()=>String(++uploads);
+   p.refreshFinanceTasks=()=>reviews.push(number||voucher?[id]:[]);
+   h.http.get=async(path,params)=>{if(path===original+'/receipt'){receipts.push(params.key);return accepted===params.key;}
+    assert.equal(path,original);return {type:'receipt',id,date:'2026-12-17',amountCents:'2500',missingNumber:number,missingVoucher:voucher};};
+   h.http.post=async(path,body,headers)=>{assert.equal(path,original);posts++;bodies.push({...body});
+    if(acceptNumber){number=false;accepted=headers['Idempotency-Key'];return true;}
+    voucher=false;accepted=reopen?null:headers['Idempotency-Key'];throw Error('写入回包断开');};
+   return p;
+  }
+  let page=session();await page.openMessageSource();
+  page.setData({'wbForm.transactionNo':'bank-2500'});await page.submitWorkbench();
+  assert.deepEqual(reviews,[[id]]);assert.equal(page.data.wbForm.missingVoucher,true);
+  acceptNumber=false;page.setData({'wbForm.voucherPath':'/original.pdf'});await page.submitWorkbench();
+  if(reopen){assert.equal(page.data.wbForm.proofWaiting,true);assert.deepEqual(reviews,[[id]]);accepted='K-2';page=session();await page.openMessageSource();}
+  assert.deepEqual(reviews,[[id],[]]);assert.equal(page.data.wbForm,null);assert.equal(cache.size,0);
+  assert.equal(posts,2);assert.equal(uploads,1);assert.deepEqual(bodies,[{transactionNo:'bank-2500'},{voucherFileId:'1'}]);assert.ok(receipts.every(key=>key==='K-2'));
+  await page.openMessageSource();assert.equal(reviews.length,2);
+ }
+});

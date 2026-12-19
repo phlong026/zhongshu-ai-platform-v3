@@ -1,0 +1,2 @@
+@import "../purchases/return-settlement/index.wxss";
+.choice{display:block;margin:12rpx 0;text-align:left;line-height:1.5;padding:18rpx 20rpx;font-size:27rpx;background:#f7f5f1}.choice.active{color:#704a19;background:#f6ecdb}.id{overflow-wrap:anywhere}

@@ -18,6 +18,7 @@ function slot(t){
 }
 function frozen(page,k){return page.__proofCommand?.slot===k?page.__proofCommand:wx.getStorageSync?.(k);}
 function forget(page,k){wx.removeStorageSync?.(k);page.__proofCommand=null;}
+function accepted(page,k){forget(page,k);page.refreshFinanceTasks?.();}
 function waitForm(page,t){
  page.setData({wbForm:{type:'supplement',proofOnly:true,proofWaiting:true,sourceType:t.type,sourceId:t.id,name:'核对上次补资料',proofLabel:'只按原请求核验，重试不会重新上传凭据'},wbBusy:false,wbError:'未确认原请求成功。不要另开原单重复提交。'});
 }
@@ -30,9 +31,9 @@ async function read(page,force=false){
  const k=slot(t),sent=frozen(page,k);
  try {
   if(sent){
-   const accepted=await http.get(url(t)+'/receipt',{key:sent.key});if(!alive())return;
-   if(accepted!==true){waitForm(page,t);return;}
-   forget(page,k);
+   const received=await http.get(url(t)+'/receipt',{key:sent.key});if(!alive())return;
+   if(received!==true){waitForm(page,t);return;}
+   accepted(page,k);
   }
   const row=await http.get(url(t));if(!alive())return;
   if(!row||row.id!==t.id||row.type!==t.type||!/^\d+$/.test(row.amountCents)||!Number.isSafeInteger(Number(row.amountCents))||
@@ -57,9 +58,9 @@ async function save(page){
  try{
   if(sent){
    // Only an explicit press may retry. A time-out never changes the key, body or uploaded asset.
-   const accepted=await http.get(url(t)+'/receipt',{key:sent.key});if(!alive())return;
-   if(accepted===true){forget(page,k);return await read(page,true);}
-   if(accepted!==false)throw Error('暂未取得有效回执');
+   const received=await http.get(url(t)+'/receipt',{key:sent.key});if(!alive())return;
+   if(received===true){accepted(page,k);return await read(page,true);}
+   if(received!==false)throw Error('暂未取得有效回执');
   }else{
    const txn=String(f.transactionNo||'').trim(),hasFile=f.voucherFileId||f.voucherPath;
    if(!txn&&!hasFile||txn&&!f.missingNumber||hasFile&&!f.missingVoucher){page.setData({wbError:'请填一项所缺资料；不必修改已有资料'});return;}
@@ -69,7 +70,7 @@ async function save(page){
   }
   const result=await http.post(url(t),sent.body,{'Idempotency-Key':sent.key},{includeHttpStatus:true});if(!alive())return;
   if(result!==true)throw Error('没有收到有效回执');
-  forget(page,k);await read(page,true);page.refreshFinanceTasks?.();
+  accepted(page,k);await read(page,true);
  }catch(e){if(alive()){
   if(sent){
    const code=Number(e.code);

@@ -1,0 +1,21 @@
+<business-header title="核对异常资金"/>
+<view class="body">
+  <text wx:if="{{error}}" class="alert">{{error}}</text>
+  <text wx:if="{{loading}}" class="muted">正在读取原单…</text>
+  <view wx:if="{{record}}" class="card">
+    <view class="line"><text class="title">{{record.fundDirection}}</text><text>{{record.amountText}} 元</text></view>
+    <text class="muted id">异常单 {{record.id}} · {{record.status}}</text>
+    <text class="muted">{{record.counterparty||'对方待核'}} · {{record.businessDate||'日期待核'}}</text>
+    <text wx:if="{{record.reason}}">{{record.reason}}</text>
+    <text wx:if="{{record.linkedId}}" class="muted id">{{record.linkedLabel}} · {{record.linkedId}}</text>
+  </view>
+  <view wx:if="{{record.status==='已核待关联'&&!uncertain}}" class="card">
+    <text class="title">选择对应的{{record.targetLabel}}</text>
+    <text class="muted">请核对交易对象、日期和单号。关联仅作标注，不会登记款项。</text>
+    <button wx:for="{{candidates}}" wx:key="id" data-id="{{item.id}}" disabled="{{busy}}" bindtap="choose" class="choice {{selection===item.id?'active':''}}"><text>{{item.counterparty||'对方待核'}} · {{item.date||'日期待核'}} · {{item.amountText}} 元</text><text class="muted id">原单 {{item.id}}{{item.sourceId?' · 来源 '+item.sourceId:''}}</text></button>
+    <text wx:if="{{!loading&&!candidates.length&&!error}}" class="muted">尚无符合本笔资金的有效原单，请先核实原交易。</text>
+    <button wx:if="{{more}}" bindtap="moreRows" disabled="{{busy||loading}}">查看更多候选</button>
+    <button wx:if="{{candidates.length}}" bindtap="confirm" disabled="{{!selection||busy||loading}}" class="primary">确认关联所选原单</button>
+  </view>
+  <button wx:if="{{!busy&&!loading&&(uncertain||error)}}" bindtap="load">{{uncertain?'核对本笔关联结果':'重新读取原单'}}</button>
+</view>
