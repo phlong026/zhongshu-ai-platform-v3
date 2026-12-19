@@ -639,18 +639,32 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         commands.record(post,"fin-payable",id,revision,"fin-payable-assign",input,key);
     }
     /** 三种范围共享原单集合。原费用确认即计成本，挂应付后由原应付承接；现金明细继续取实际收付原单。 */
-    static String cte() { return """
-        WITH scope_input AS (SELECT ?::bigint company_id,?::bigint project_id),
+    static String cte() {
+        return "WITH scope_input AS (SELECT ?::bigint company_id,?::bigint project_id,?::bigint book_id,?::boolean company_wide)," + ledgerScope(false);
+    }
+    // Called as a LATERAL projection over *previously confirmed* project ids; the same ledger definition is used for each original.
+    static String confirmedProjectCte(){
+        return "WITH scope_input AS (SELECT confirmed.company_id,confirmed.project_id,NULL::bigint book_id,false company_wide)," + ledgerScope(true);
+    }
+    private static String ledgerScope(boolean grouped){
+        // The batch supplies supersets as original table row types. Existing accounting predicates still decide membership.
+        String receipts=grouped?"unnest(receipts.originals)":"fr_fin_receipt";
+        String payables=grouped?"unnest(payables.originals)":"fr_fin_payable";
+        String payments=grouped?"unnest(payments.originals)":"fr_fin_payment";
+        String refunds=grouped?"unnest(refunds.originals)":"fr_fin_refund";
+        return """
         chosen AS (SELECT p.id,p.company_id,p.source_commission_id,p.sale_contract_id FROM fr_eng_project p
           JOIN scope_input i ON i.company_id=p.company_id AND i.project_id=p.id),
-        qs AS (SELECT q.* FROM fr_fin_payable q WHERE q.company_id=? AND (
-          q.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=q.company_id AND (id=? OR project_id=?))
+        qs AS (SELECT q.* FROM
+        """ + payables + """
+         q CROSS JOIN scope_input i WHERE q.company_id=i.company_id AND (
+          q.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=q.company_id AND (id=i.book_id OR project_id=i.project_id))
           OR (q.source_type='performance' AND q.project_id IS NULL AND EXISTS (
             SELECT 1 FROM chosen p WHERE p.sale_contract_id::text=split_part(q.source_ref,':',3)
               AND NOT EXISTS(SELECT 1 FROM fr_eng_project x WHERE x.company_id=p.company_id AND x.sale_contract_id=p.sale_contract_id AND x.id<>p.id)))
-          OR q.project_id=? OR (q.project_id IS NULL AND q.book_id IS NULL AND q.source_type='design' AND split_part(q.source_ref,':',1) IN(SELECT source_commission_id::text FROM chosen))
+          OR q.project_id=i.project_id OR (q.project_id IS NULL AND q.book_id IS NULL AND q.source_type='design' AND split_part(q.source_ref,':',1) IN(SELECT source_commission_id::text FROM chosen))
           OR (q.project_id IS NULL AND q.book_id IS NULL AND q.source_type='reimbursement' AND EXISTS(SELECT 1 FROM fr_fin_payment a JOIN fr_fin_payable b ON b.id=a.payable_id AND b.company_id=a.company_id WHERE a.id::text=q.source_ref AND a.company_id=q.company_id AND b.source_type='design' AND split_part(b.source_ref,':',1) IN(SELECT source_commission_id::text FROM chosen)))
-          OR (? AND q.project_id IS NULL AND q.book_id IS NULL AND (q.source_type='manual' OR (q.source_type='reimbursement' AND EXISTS(SELECT 1 FROM fr_fin_payment a JOIN fr_fin_payable b ON b.id=a.payable_id AND b.company_id=a.company_id WHERE a.id::text=q.source_ref AND a.company_id=q.company_id AND b.project_id IS NULL AND b.book_id IS NULL AND b.source_type='manual')))))),
+          OR (i.company_wide AND q.project_id IS NULL AND q.book_id IS NULL AND (q.source_type='manual' OR (q.source_type='reimbursement' AND EXISTS(SELECT 1 FROM fr_fin_payment a JOIN fr_fin_payable b ON b.id=a.payable_id AND b.company_id=a.company_id WHERE a.id::text=q.source_ref AND a.company_id=q.company_id AND b.project_id IS NULL AND b.book_id IS NULL AND b.source_type='manual')))))),
         engineering_expenses AS (SELECT e.* FROM fr_eng_expense e JOIN chosen p ON p.company_id=e.company_id AND p.id=e.project_id),
         active_allocations AS (
         """ + FinCostAllocationService.SHARES.formatted("(SELECT company_id FROM scope_input)") + """
@@ -670,14 +684,20 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
           SELECT (SELECT COALESCE(sum(amount_cents),0) FROM scoped_costs)
             + (SELECT COALESCE(sum(amount_cents),0) FROM project_allocations)
             + (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses WHERE status='REGISTERED' AND payable_id IS NULL) AS cents),
-        rs AS (SELECT r.* FROM fr_fin_receipt r WHERE r.company_id=? AND NOT r.deleted AND r.status='已登记' AND (
-          r.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=r.company_id AND (id=? OR project_id=?)) OR r.project_id=?
+        rs AS (SELECT r.* FROM
+        """ + receipts + """
+         r CROSS JOIN scope_input i WHERE r.company_id=i.company_id AND NOT r.deleted AND r.status='已登记' AND (
+          r.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=r.company_id AND (id=i.book_id OR project_id=i.project_id)) OR r.project_id=i.project_id
           OR EXISTS(SELECT 1 FROM fr_sale_stage_receipt s JOIN chosen c ON c.sale_contract_id=s.contract_id WHERE s.receipt_id=r.id AND s.company_id=r.company_id)
           OR EXISTS(SELECT 1 FROM fr_eng_collection e JOIN chosen c ON c.id=e.project_id AND c.company_id=e.company_id WHERE e.receipt_id=r.id)
-          OR (? AND r.project_id IS NULL AND r.book_id IS NULL AND r.category IS NOT NULL
+          OR (i.company_wide AND r.project_id IS NULL AND r.book_id IS NULL AND r.category IS NOT NULL
             AND NOT EXISTS(SELECT 1 FROM fr_sale_stage_receipt s WHERE s.company_id=r.company_id AND s.receipt_id=r.id)))),
-        ms AS (SELECT m.*,q.stage,q.recipient,q.category,q.source_type,q.source_ref FROM fr_fin_payment m JOIN qs q ON q.id=m.payable_id AND q.company_id=m.company_id WHERE m.status='已核实' AND NOT m.deleted),
-        fs AS (SELECT f.* FROM fr_fin_refund f WHERE f.company_id=? AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND (f.payment_id IN(SELECT id FROM ms) OR f.receipt_id IN(SELECT id FROM rs))),
+        ms AS (SELECT m.*,q.stage,q.recipient,q.category,q.source_type,q.source_ref FROM
+        """ + payments + """
+         m JOIN qs q ON q.id=m.payable_id AND q.company_id=m.company_id WHERE m.status='已核实' AND NOT m.deleted),
+        fs AS (SELECT f.* FROM
+        """ + refunds + """
+         f CROSS JOIN scope_input i WHERE f.company_id=i.company_id AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL AND (f.payment_id IN(SELECT id FROM ms) OR f.receipt_id IN(SELECT id FROM rs))),
         entries AS (
           SELECT r.id,'RECEIPT' AS type,r.received_date AS date,r.amount_cents,r.name,r.category,r.source_ref,r.status FROM rs r
           UNION ALL SELECT m.id,CASE WHEN m.funding_type='EMPLOYEE' THEN 'ADVANCE' ELSE 'PAYMENT' END,m.pay_date,m.amount_cents,COALESCE(m.stage,m.recipient),m.category,m.source_ref,m.status FROM ms m
@@ -761,7 +781,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
     }
 
     static Object[] args(long org,Scope s,boolean company) {
-        return new Object[]{org,s.projectId(),org,s.bookId(),s.projectId(),s.projectId(),company,org,s.bookId(),s.projectId(),s.projectId(),company,org};
+        return new Object[]{org,s.projectId(),s.bookId(),company};
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> ledger(long org,String value) {

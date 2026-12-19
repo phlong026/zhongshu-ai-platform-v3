@@ -227,7 +227,9 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
      * Directory/identity and document storage use the test-support fixtures; real login,
      * device UX, external providers and wall-clock construction duration are out of scope.
      */
-    @Test void liuyangVillaLifecycleReconcilesOneCustomerOneProjectAndFinance() throws Exception {
+    @Test void liuyangVillaLifecycleReconcilesOneCustomerOneProjectAndFinance() throws Exception { acceptedLiuyangProject(); }
+    private record AcceptedProject(long contract,long project){}
+    private AcceptedProject acceptedLiuyangProject() throws Exception {
         final String companyName = "浏阳市湘筑乡墅建设有限公司";
         final String customerName = "李国平";
         final long contractCents = 68_000_000L, openingCents = 27_200_000L;
@@ -429,6 +431,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         long payrollId = Long.parseLong(payroll.get("id").toString());
         var revised = asAcceptanceUser(finance,()->acceptanceAccounting.get(finance,project));
         assertThat(revised).containsEntry("state","STALE").containsEntry("projectCommissionCents",Long.toString(commissionCents));
+        assertThat(asAcceptanceUser(finance,()->acceptanceAccounting.review(finance))).anyMatch(row->row.id().equals(Long.toString(project))&&row.ready());
         var payout = new cn.iocoder.yudao.module.franchise.finance.FinPayrollService.PayoutCommand(0L,commissionCents+500_000L,today(),"公司付款账户",key(),payProof);
         String payoutKey = key();
         var salaryPayment = asAcceptanceUser(finance,()->acceptancePayroll.registerPayment(finance,payrollId,payoutKey,payout));
@@ -443,6 +446,7 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("receivableCents","0").containsEntry("payableOutstandingCents","0")
                 .containsEntry("companyNetPaidCents","48000000").containsEntry("engineeringSettled",true);
         asAcceptanceUser(finance,()->acceptanceAccounting.confirm(finance,project,key(),acceptanceConfirmation(accounting)));
+        assertThat(asAcceptanceUser(finance,()->acceptanceAccounting.review(finance))).noneMatch(row->row.id().equals(Long.toString(project)));
         var ownerView = asAcceptanceUser(boss,()->acceptanceAccounting.get(boss,project));
         assertThat(ownerView).containsEntry("state","CURRENT").containsEntry("canConfirm",false)
                 .containsEntry("projectContributionProfitCents","18640000");
@@ -454,6 +458,39 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         verifyCancelledMaterialHomeReview();
         System.out.printf("LIUYANG_E2E PASS org=%d customer=%d contract=%d project=%d payroll=%d salaryPayment=%s revenueCents=68000000 costCents=48000000 grossCents=20000000 commissionCents=1360000 contributionCents=18640000 receivable=0 payable=0%n",
                 org,customer,contract,project,payrollId,salaryPayment.get("id"));
+        return new AcceptedProject(contract,project);
+    }
+
+    @Test void formallyVoidingASettledProjectLeavesOnlyAReadOnlyWarningAndItsFinancialHistory() throws Exception {
+        var original=acceptedLiuyangProject();
+        long project=original.project(),contract=original.contract(),org=finance.orgId();
+        var historical=asAcceptanceUser(finance,()->acceptanceAccounting.get(finance,project)).get("latestSnapshot");
+        long signedRevision=jdbc.queryForObject("SELECT revision FROM fr_sale_contract WHERE id=? AND company_id=?",Long.class,contract,org);
+        String voidKey=key();
+        as(sales,()->contracts.void_(sales,contract,"双方正式终止已签合同，保留原流水",signedRevision,voidKey));
+        as(sales,()->contracts.void_(sales,contract,"双方正式终止已签合同，保留原流水",signedRevision,voidKey));
+        var voided=asAcceptanceUser(finance,()->acceptanceAccounting.get(finance,project));
+        assertThat(voided).containsEntry("state","STALE").containsEntry("canConfirm",false).containsEntry("latestSnapshot",historical);
+        assertThatThrownBy(()->asAcceptanceUser(finance,()->acceptanceAccounting.confirm(finance,project,key(),acceptanceConfirmation(voided)))).isInstanceOf(ServiceException.class);
+        var reviewTasks=new cn.iocoder.yudao.module.franchise.finance.todo.ProjectAccountingReviewTodoProvider(acceptanceAccounting,
+            FakeSystemDirectory.INSTANCE);
+        var service=new TodoServiceImpl(List.of(reviewTasks));
+        var api=new PlatformTodoController();
+        ReflectionTestUtils.setField(api,"currentPost",currentPost);ReflectionTestUtils.setField(api,"todoService",service);
+        var http=MockMvcBuilders.standaloneSetup(api).build();
+        for(String option:List.of("","?accountingNotices=0","?accountingNotices=1")) {
+            var response=asAcceptanceUser(finance,()->{
+                try {return httpData(http,finance,"/platform/todos"+option);}
+                catch(Exception error){throw new AssertionError(error);}
+            });
+            assertThat(response.path("failedDomains")).isEmpty();
+            assertThat(response.path("actionableCount").intValue()).isZero();
+            if(option.endsWith("=1")) assertThat(response.path("items")).singleElement().satisfies(task->{
+                assertThat(task.path("actionable").booleanValue()).isFalse();
+                assertThat(task.path("key").textValue()).isEqualTo("fr-project-accounting-review:hold:"+project);
+                assertThat(task.path("title").textValue()).contains("合同已作废");
+            });else assertThat(response.path("items")).isEmpty();
+        }
     }
 
 

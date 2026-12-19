@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
@@ -28,8 +29,9 @@ public class PlatformTodoController {
 
     @GetMapping
     @Operation(summary = "当前岗位的待办列表（可办理在前；failedDomains 非空时提示部分待办暂时无法加载）")
-    public CommonResult<TodoList> list() {
-        return success(todoService.list(currentPost.require()));
+    public CommonResult<TodoList> list(@RequestParam(name="accountingNotices",required=false) String notices) {
+        var post=currentPost.require();
+        return success("1".equals(notices)?todoService.list(post,true):todoService.list(post));
     }
 
 }

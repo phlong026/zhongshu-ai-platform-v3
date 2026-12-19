@@ -29,12 +29,15 @@ public class TodoServiceImpl implements TodoService {
     }
 
     @Override
-    public TodoList list(PostSnapshot post) {
+    public TodoList list(PostSnapshot post) {return list(post,false);}
+
+    @Override
+    public TodoList list(PostSnapshot post,boolean separateNotices) {
         Map<String, TodoItem> byKey = new LinkedHashMap<>();
         List<String> failed = new ArrayList<>();
         for (TodoProvider provider : providers) {
             try {
-                for (TodoItem item : provider.list(post)) {
+                for (TodoItem item : separateNotices?provider.listWithReadOnlyNotices(post):provider.list(post)) {
                     byKey.putIfAbsent(item.key(), item);
                 }
             } catch (RuntimeException e) {

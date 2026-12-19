@@ -8,6 +8,8 @@ import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ColumnMapRowMapper;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -148,7 +150,8 @@ public class FinProjectAccountingService {
             - (SELECT COALESCE(sum(amount),0) FROM contract_refunds) AS contract_net_receipts,
           (jsonb_build_object(
             'basis','CONTRACT_CONFIRMED_COST_V1','project',to_jsonb(p)-'ledger_viewer_user_id'-'ledger_visibility',
-            'contract',(SELECT to_jsonb(c) FROM project_contract c),
+            -- A later nullable attribution column is not a financial change to an already confirmed contract.
+            'contract',(SELECT to_jsonb(c)-'actual_closer_user_id' FROM project_contract c),
             'closure',(SELECT to_jsonb(c) FROM project_closure c),
             'books',(SELECT COALESCE(jsonb_agg(to_jsonb(b) ORDER BY b.id),'[]') FROM fr_fin_book b WHERE b.company_id=p.company_id AND b.project_id=p.id),
             'stages',(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY s.id),'[]') FROM project_stages s),
@@ -184,6 +187,9 @@ public class FinProjectAccountingService {
                FROM prior_project_allocations a) AS previous_legacy
         )
         SELECT f.*,
+          CASE WHEN f.contract_revenue_cents IS NULL THEN CASE WHEN f.source_basis#>>'{contract,status}'='VOIDED'
+               THEN '合同已作废' ELSE '签约依据待核' END
+               WHEN NOT f.engineering_settled THEN '工程结算依据待核' END AS review_hold_reason,
           -- 只去掉工程换人同时写入的字段。不递归删除原单、合同或费用自己的版本、时间、人员和凭证。
           jsonb_set(b.effective,'{project}',(b.effective->'project')
             -ARRAY['manager_user_id','assigned_engineer_user_id','revision','update_time'])::text AS financial_basis,
@@ -252,15 +258,78 @@ public class FinProjectAccountingService {
         Map<String,Object> latest=row.get("latest_snapshot")==null?null:parse(String.valueOf(row.get("latest_snapshot")));
         result.put("latestSnapshot",latest);result.put("version",latest==null?0:latest.get("version"));
         // 旧确认只能按旧规则精确比对。若已换人且无法还原原始摘要，保留历史并请财务复核一次。
-        Object legacyBasis=row.get("original_legacy_basis");
-        boolean current=latest!=null&&(hash.equals(latest.get("sourceHash"))
-                || DigestUtil.sha256Hex(String.valueOf(row.get("effective_basis"))).equals(latest.get("sourceHash"))
-                || DigestUtil.sha256Hex(String.valueOf(row.get("source_basis"))).equals(latest.get("sourceHash"))
-                || legacyBasis!=null&&DigestUtil.sha256Hex(String.valueOf(legacyBasis)).equals(latest.get("sourceHash")));
+        boolean current=latest!=null&&matchesOriginal(row,hash,latest.get("sourceHash"));
         result.put("state",latest==null?"UNCONFIRMED":current?"CURRENT":"STALE");
+        if(latest!=null&&!current&&row.get("review_hold_reason")!=null)result.put("reviewHoldReason",row.get("review_hold_reason"));
         result.put("ready",revenue!=null && Boolean.TRUE.equals(row.get("engineering_settled")));
         result.put("canConfirm",false); // 总部账本直接复用此投影时始终只读。
         return result;
+    }
+
+    private static boolean matchesOriginal(Map<String,Object> row,String currentHash,Object stored){
+        Object legacy=row.get("original_legacy_basis");
+        return currentHash.equals(stored)||DigestUtil.sha256Hex(String.valueOf(row.get("effective_basis"))).equals(stored)
+            || DigestUtil.sha256Hex(String.valueOf(row.get("source_basis"))).equals(stored)
+            || legacy!=null&&DigestUtil.sha256Hex(String.valueOf(legacy)).equals(stored);
+    }
+
+    public record Review(String id,String name,boolean ready,String holdReason){}
+    static final String REVIEW_SCOPE = """
+        WITH snapshots AS MATERIALIZED (
+          SELECT DISTINCT ON (project_id) company_id,project_id,source_hash,snapshot FROM fr_fin_project_accounting
+          WHERE company_id=? ORDER BY project_id,version DESC
+        ), projects AS (
+          SELECT p.* FROM fr_eng_project p JOIN snapshots s ON s.company_id=p.company_id AND s.project_id=p.id
+        ), receipt_routes AS MATERIALIZED (
+          SELECT r.project_id,r.id FROM fr_fin_receipt r JOIN snapshots s ON s.company_id=r.company_id AND s.project_id=r.project_id
+          UNION SELECT b.project_id,r.id FROM fr_fin_book b JOIN snapshots s ON s.company_id=b.company_id AND s.project_id=b.project_id
+            JOIN fr_fin_receipt r ON r.company_id=b.company_id AND r.book_id=b.id
+          UNION SELECT p.id,x.receipt_id FROM projects p JOIN fr_sale_stage_receipt x ON x.company_id=p.company_id AND x.contract_id=p.sale_contract_id
+          UNION SELECT p.project_id,e.receipt_id FROM snapshots p JOIN fr_eng_collection e ON e.company_id=p.company_id AND e.project_id=p.project_id
+        ), payable_routes AS MATERIALIZED (
+          SELECT q.project_id,q.id FROM fr_fin_payable q JOIN snapshots s ON s.company_id=q.company_id AND s.project_id=q.project_id
+          UNION SELECT b.project_id,q.id FROM fr_fin_book b JOIN snapshots s ON s.company_id=b.company_id AND s.project_id=b.project_id
+            JOIN fr_fin_payable q ON q.company_id=b.company_id AND q.book_id=b.id
+          UNION SELECT s.project_id,q.id FROM snapshots s JOIN fr_fin_payable q ON q.company_id=s.company_id AND q.project_id IS NULL
+            AND q.source_type IN ('design','reimbursement','performance')
+        ), payment_routes AS MATERIALIZED (
+          SELECT q.project_id,m.id FROM payable_routes q JOIN fr_fin_payment m ON m.payable_id=q.id
+            AND m.company_id=(SELECT company_id FROM snapshots LIMIT 1)
+        ), refund_routes AS (
+          SELECT r.project_id,f.id FROM receipt_routes r JOIN fr_fin_refund f ON f.receipt_id=r.id AND f.company_id=(SELECT company_id FROM snapshots LIMIT 1)
+          UNION SELECT m.project_id,f.id FROM payment_routes m JOIN fr_fin_refund f ON f.payment_id=m.id AND f.company_id=(SELECT company_id FROM snapshots LIMIT 1)
+        ), receipt_groups AS MATERIALIZED (
+          SELECT routes.project_id,array_agg(r) originals FROM receipt_routes routes JOIN fr_fin_receipt r ON r.id=routes.id
+            AND r.company_id=(SELECT company_id FROM snapshots LIMIT 1) GROUP BY routes.project_id
+        ), payable_groups AS MATERIALIZED (
+          SELECT routes.project_id,array_agg(q) originals FROM payable_routes routes JOIN fr_fin_payable q ON q.id=routes.id GROUP BY routes.project_id
+        ), payment_groups AS MATERIALIZED (
+          SELECT routes.project_id,array_agg(m) originals FROM payment_routes routes JOIN fr_fin_payment m ON m.id=routes.id GROUP BY routes.project_id
+        ), refund_groups AS MATERIALIZED (
+          SELECT routes.project_id,array_agg(f) originals FROM refund_routes routes JOIN fr_fin_refund f ON f.id=routes.id GROUP BY routes.project_id
+        )
+        SELECT projection.project_id,projection.project_name,projection.financial_basis,projection.effective_basis,
+               projection.source_basis::text,projection.original_legacy_basis,confirmed.source_hash,
+               projection.contract_revenue_cents IS NOT NULL AND projection.engineering_settled AS ready,
+               CASE WHEN confirmed.snapshot->>'contractId' ~ '^[1-9][0-9]{0,18}$'
+                     AND confirmed.snapshot->>'engineeringSettled'='true' THEN projection.review_hold_reason END AS hold_reason
+        FROM snapshots confirmed
+        LEFT JOIN receipt_groups receipts USING(project_id) LEFT JOIN payable_groups payables USING(project_id)
+        LEFT JOIN payment_groups payments USING(project_id) LEFT JOIN refund_groups refunds USING(project_id)
+        CROSS JOIN LATERAL (
+        """+FinWorkbenchService.confirmedProjectCte()+ACCOUNTING_SQL+") projection";
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public List<Review> review(PostSnapshot post){
+        access.require(post,true);
+        // Only short links survive this read. Do not retain every project's original ledger JSON in the JVM.
+        var rows=new ArrayList<Review>();var mapper=new ColumnMapRowMapper();
+        jdbc.query(connection->{var stmt=connection.prepareStatement(REVIEW_SCOPE);stmt.setLong(1,post.orgId());stmt.setFetchSize(8);return stmt;},
+            (RowCallbackHandler)rs->{var r=mapper.mapRow(rs,0);
+                if(!matchesOriginal(r,DigestUtil.sha256Hex("project-finance:v2:"+r.get("financial_basis")),r.get("source_hash")))
+                    rows.add(new Review(rs.getString("project_id"),rs.getString("project_name"),rs.getBoolean("ready"),rs.getString("hold_reason")));
+            });
+        access.require(post,true); // A long read must not publish results after a role change.
+        return rows;
     }
 
     public record BreakdownLine(String key, String name, String date, String amountCents) {}
