@@ -1644,14 +1644,29 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
                 new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"指定日期",28_000_000L,null,today.plusDays(14),"DATE",null)),today);
         var contract=contractsActiveId();
         var stage=as(engineer,()->unifiedStages.stageBalances(engineer,contract)).stream().filter(b->"DATE".equals(b.trigger())).findFirst().orElseThrow();
-        var item=as(engineer,()->todoProvider.list(engineer)).stream().filter(t->t.key().equals("eng-collect:"+projectId+":"+stage.stage())).findFirst().orElseThrow();
-        assertThat(item.actionable()).isFalse();assertThat(item.title()).contains("尚未到期");
-        assertThat(item.appPath()).endsWith("&todoReadOnly=1");
+        String key="eng-collect:"+projectId+":"+stage.stage();
+        assertThat(as(engineer,()->todoProvider.list(engineer))).noneMatch(t->t.key().equals(key));
+        assertThat(as(engineer,()->collectionService.summary(engineer,projectId,true)))
+                .filteredOn(r->stage.stageId().equals(r.get("stageId"))).singleElement()
+                .satisfies(r->assertThat(r).containsEntry("due",today.plusDays(14)).containsEntry("dunningNotDue",true));
         assertError(()->asRun(engineer,()->followupService.dunning(engineer,projectId,
                 new EngFollowupService.DunningCommand(stage.stage(),null,"提前催收"),idem())),ENGINEERING_INPUT_INVALID);
         var early=new EngCollectionService.CollectCommand(stage.stage(),BigDecimal.ONE,null,today,9002L,stage.stageId(),1L,"cash");
-        assertThat(as(engineer,()->collectionService.register(engineer,projectId,early,idem()))).containsEntry("stageStatus","PENDING_CONFIRMATION");
+        var receipt=as(engineer,()->collectionService.register(engineer,projectId,early,idem()));
+        assertThat(receipt).containsEntry("stageStatus","PENDING_CONFIRMATION");
         assertThat(unifiedStages.stageCollectedCents(engineer,contract,stage.stage())).isZero();
+        assertThat(as(engineer,()->todoProvider.list(engineer))).noneMatch(t->t.key().equals(key));
+        var declarations=new cn.iocoder.yudao.module.franchise.sales.CollectionDeclarationTodoProvider(
+                jdbc,context.getBean(cn.iocoder.yudao.module.platform.org.SystemDirectory.class));
+        assertThat(as(finance,()->declarations.list(finance))).filteredOn(t->t.key().equals("fr-sale-finance:"+receipt.get("declarationId")))
+                .singleElement().satisfies(t->assertThat(t.appPath()).contains("messageObject="+receipt.get("declarationId")));
+        // Move only the isolated fixture's due date: the Shanghai boundary changes the projection, not the payment.
+        jdbc.update("UPDATE fr_sale_payment_stage SET due_date=? WHERE company_id=? AND id=?",today,store.orgId(),stage.stageId());
+        assertThat(as(engineer,()->todoProvider.list(engineer))).filteredOn(t->t.key().equals(key)).singleElement().satisfies(t->{
+            assertThat(t.actionable()).isTrue();
+            assertThat(t.amountCents()).isEqualTo(stage.expectedCents()-100);
+            assertThat(t.appPath()).contains("&installmentId="+stage.stageId()+"&");
+        });
     }
 
     @Test
