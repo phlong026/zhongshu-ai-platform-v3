@@ -99,19 +99,21 @@ const publisherAccounts = {
   update: (id, body) => http.put('/franchise/content/publisher-accounts/' + encodeURIComponent(id), body)
 };
 
+const publicationPath='/franchise/content/publications';
 const publications = {
   /** 创建发布记录（direct-v1 五态；幂等 duplicate 返回既有） */
-  create: (data, key) => http.post('/franchise/content/publications', data, idem(key, 'pub')),
+  create: (data, key) => http.post(publicationPath, data, idem(key, 'pub')),
   /** 发布列表（?status= publishing|published|verify|failed|scheduled） */
-  page: (status) => http.get('/franchise/content/publications', status ? { status } : undefined),
+  page: (status) => http.get(publicationPath, status ? { status } : undefined),
+  get: (id, publishedOnly=false) => http.get(publicationPath+'/'+encodeURIComponent(id),publishedOnly?{publishedOnly:true}:undefined),
   /** Resolve a published record to its original saved video; backend checks organization and published status. */
-  playback: id => http.get('/franchise/content/publications/' + encodeURIComponent(id) + '/playback'),
+  playback: id => http.get(publicationPath + '/' + encodeURIComponent(id) + '/playback'),
   /** 演示已发布 → 待回执核验；幂等键由调用方生成存 this（重试复用） */
-  verify: (id, key) => http.post('/franchise/content/publications/' + id + '/verify', {}, idem(key, 'pub-verify')),
+  verify: (id, key) => http.post(publicationPath + '/' + id + '/verify', {}, idem(key, 'pub-verify')),
   /** 回执发布链接（全局唯一，重复登记 1_114_000_003）；幂等键由调用方生成存 this（重试复用） */
-  link: (id, publishedUrl, key) => http.post('/franchise/content/publications/' + id + '/link', { publishedUrl }, idem(key, 'pub-link')),
+  link: (id, publishedUrl, key) => http.post(publicationPath + '/' + id + '/link', { publishedUrl }, idem(key, 'pub-link')),
   /** 标记发布失败；幂等键由调用方生成存 this（重试复用） */
-  fail: (id, reason, key) => http.post('/franchise/content/publications/' + id + '/fail', reason ? { reason } : {}, idem(key, 'pub-fail'))
+  fail: (id, reason, key) => http.post(publicationPath + '/' + id + '/fail', reason ? { reason } : {}, idem(key, 'pub-fail'))
 };
 
 const growth = {
