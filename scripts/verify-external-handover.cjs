@@ -795,6 +795,52 @@ test('submit validates real customer confirmation, bounded handover note, receiv
   for (const confirmationAssetId of ['https://fake.test/file', 900719925474099999, '9223372036854775808']) assert.throws(() => model.payload('submit', { ...form, confirmationAssetId }, context, people, '2026-11-25'), /凭据/);
 });
 
+test('直移交同键重试以当前退回原单为准，恢复原因和接收人，不再提示已移交',async()=>{
+  let value=directState(),lost=true;
+  const h=harness({route:{customerId:'42'},role:'sales',api:{
+    directGet:async()=>copy(value),directReceivers:async()=>[{userId:'8',name:'王工'}],
+    directAction:async(_id,action,body)=>{
+      if(lost){
+        lost=false;
+        const returned={...copy(value),version:1,status:'RETURNED',managerUserId:'8',managerName:'王工',
+          decisionNote:'请补充边界确认',note:body.note};
+        value={...value,revision:2,status:'RETURNED',currentPacket:returned,packets:[returned]};
+        throw Error('原提交回执丢失');
+      }
+      return copy(value);
+    }
+  }});
+  await h.open();h.page.directPickReceiver({detail:{value:0}});
+  await h.page.directSubmit(action('submit'));
+  assert.equal(h.page.data.uncertain,true);
+  await h.page.directRetry();
+  const writes=h.callsFor('directAction');
+  assert.deepEqual(writes[0].args,writes[1].args);
+  assert.equal(h.page.data.direct.current.decisionNote,'请补充边界确认');
+  assert.match(h.toasts.at(-1).title,/退回/);
+  assert.equal(h.page.data.directReceiverId,'8');
+  assert.equal(h.page.data.direct.projectId,'');
+});
+for(const kind of ['returned','accepted'])test('外委移交回执丢失后按当前'+kind+'显示结果，回到可补提状态才重载原件',async()=>{
+  let lost=true;
+  const h=harness({api:{submit:async()=>{
+    if(lost){lost=false;h.state=state(kind);throw Error('原提交回执丢失');}
+    return copy(h.state);
+  }}});
+  await h.open();await h.fill();await h.page.submit(action('submit'));
+  assert.equal(h.page.data.uncertain,true);
+  await h.page.runPending();
+  const writes=h.callsFor('submit');
+  assert.deepEqual(writes[0].args,writes[1].args);
+  assert.equal(h.toasts.at(-1).title,h.page.data.context.statusLabel);
+  if(kind==='returned'){
+    assert.equal(h.page.data.context.currentPacket.decisionNote,'请补充边界确认');
+    assert.equal(h.page.data.source.files.length,3);assert.equal(h.page.data.receivers.length,2);
+    assert.equal(h.page.data.form.managerUserId,'8');
+  }else{
+    assert.equal(h.page.data.context.projectId,'55');assert.equal(h.page.data.editing,false);
+  }
+});
 test('first submit shows frozen request plan and three files, then adds confirmation; never creates contract or starts project', async () => {
   const h = harness(); await h.open(); assert.equal(h.callsFor('submit').length, 0); assert.equal(h.page.data.source.files.length, 3);
   assert.equal(h.page.data.source.plan.rows[1].amountText, '500.01'); assert.deepEqual(h.page.data.receivers.map(row => row.userId), ['8', '9']);
