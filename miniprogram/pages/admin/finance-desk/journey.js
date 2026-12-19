@@ -41,6 +41,7 @@ module.exports=function(page,api){
   }catch(error){if(alive())this.setData({paymentNotice:error.msg||error.message||'薪酬原单暂不可用，请返回核算记录重新核对'});}
  };
  page.openMessageSource=function(){
+  if(this.options?.evidence==='1')return require('./cash-proof').read(this);
   const o=this.options||{},id=String(o.messageObject||''),type=o.messageType;if(!/^\d+$/.test(id)||!type||!this.data.journeyEnabled||!this.__financeFacts||!this.__messageWorkbenchReady||this.data.platformFinance?.status!=='ready'||this.__messageSourceOpened)return;
   const event={currentTarget:{dataset:{id}}};
   if(type==='sale_collection_declaration'){

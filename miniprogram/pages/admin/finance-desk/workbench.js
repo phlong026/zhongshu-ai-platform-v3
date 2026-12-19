@@ -424,6 +424,7 @@ module.exports = function (page, api) {
   };
   page.submitWorkbench = async function () {
     if (this.data.wbBusy || this.data.paymentPending || !this.data.wbForm) return;
+    if(this.data.wbForm.proofOnly)return require('./cash-proof').save(this);
     const f = { ...this.data.wbForm }, aliveSession = http.sessionGuard(), generation = this.wbGeneration;
     if (f.type==='receipt'&&f.stageId&&!['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode)) {
       return this.setData({wbError:'请由财务核实并登记实际收款'});
