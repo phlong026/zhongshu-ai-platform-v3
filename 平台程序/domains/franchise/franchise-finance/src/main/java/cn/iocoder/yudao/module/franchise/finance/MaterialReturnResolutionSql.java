@@ -43,7 +43,14 @@ public final class MaterialReturnResolutionSql {
             AND (a.outcome='NONE' OR (a.outcome IN ('ADJUSTMENT','REFUND')
               AND EXISTS (SELECT 1 FROM fr_fin_payable_terms t WHERE t.company_id=a.company_id
                            AND t.payable_id=a.payable_id AND t.version=a.terms_version AND t.kind='ADJUST'
-                           AND t.total_cents=a.terms_total_cents)
+                           AND t.total_cents=a.terms_total_cents
+                           AND t.total_cents+a.settled_cents=(
+                               SELECT CASE WHEN prior.kind<>'LEGACY' THEN prior.total_cents END
+                               FROM fr_fin_payable_terms prior
+                               WHERE prior.company_id=t.company_id AND prior.payable_id=t.payable_id
+                                 AND (prior.effective_date,(prior.kind='ADJUST'),prior.version)
+                                     < (t.effective_date,true,t.version)
+                               ORDER BY prior.effective_date DESC,(prior.kind='ADJUST') DESC,prior.version DESC LIMIT 1))
               AND (a.outcome='ADJUSTMENT' OR EXISTS (
                    SELECT 1 FROM fr_fin_refund f JOIN fr_fin_payment pay ON pay.id=f.payment_id AND pay.company_id=f.company_id
                    WHERE f.company_id=a.company_id AND f.id=a.refund_id AND pay.payable_id=a.payable_id
