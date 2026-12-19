@@ -18,14 +18,7 @@ function nodes(floors){const names=['开工准备','施工准备','主材确认'
 function init(p){if(is(p))return false;p.recordFlow={version:1,materialPlans:[],warranties:[]};p.assignedEngineerId=X.managerId(p);p.assignedEngineerName=p.manager;if(!p.actualStart&&!p.planSaved)p.plan={version:1,nodes:nodes(p.floors)};return true;}
 function ledger(p){return require('./finance-source').merge(X.rawBook(p.companyId)||{companyId:p.companyId,receipts:[],payments:[],payables:[]});}
 function funds(p){const s=ledger(p),Ops=require('./operations');Ops.init(s);return {...Ops.receivable(s,p.projectId||p.id),plan:Ops.plan(s,p.projectId||p.id)};}
-// 公司进度计划模板：《合家美宅进度计划表》一级计划（序号1-14，体现阿拉伯数字序号节点，
-// 带圈二级分项不进系统施工节点）；主体层按项目层数展开；模板只定节点结构与顺序，
-// 工期日期由工程人员按项目实际逐项填写（或从填好的Excel导入）；账簿 operations.scheduleTemplates 保存公司自有模板
-const TEMPLATE=[{name:'开工准备'},{name:'施工准备'},{name:'主材确认'},{name:'基础工程'},{name:'主体层',perFloor:true},{name:'封顶验收',milestone:'topping'},{name:'屋面施工'},{name:'外墙包柱、内外粉'},{name:'门窗安装'},{name:'外墙涂料、文化石'},{name:'收尾工程'},{name:'竣工验收'}];
-function scheduleTemplates(companyId){const rows=X.rawBook(companyId)?.operations?.scheduleTemplates||[];return rows.length?rows:[{id:'standard-villa',name:'合家美宅标准进度计划',nodes:TEMPLATE}];}
-// 按模板和计划开工日生成各节点计划日期：主体阶段按项目层数展开并顺序累加，生成结果仍可逐项调整
-// 按模板恢复一级计划节点清单（主体层按层数展开），日期留空由工程人员逐项填写；沿用既有节点顺序仅重置结构
-function applyTemplate(p,template){const t=template||scheduleTemplates(p.companyId)[0],floors=Math.max(1,Math.min(5,Number(p.floors)||2));const rows=[];for(const stage of t.nodes){const names=stage.perFloor?Array.from({length:floors},(_,i)=>(i+1)+'层主体'):[stage.name];for(const name of names){rows.push({id:'n'+(rows.length+1),name,start:'',end:'',status:'待开工',milestone:stage.milestone==='topping'||name==='主体封顶'?'topping':''});}}assert(rows.some(n=>n.milestone==='topping'),'模板缺少封顶验收节点');return rows;}
+const {scheduleTemplates,applyTemplate}=require('./engineering-plan-template');
 // 进度偏差：已完成节点对照计划结束日显示提前/超期，未完成节点对照今天显示剩余/逾期；交付或归档后逾期不再提示
 function progress(p){const t=today(),span=(a,b)=>date(a)&&date(b)?Math.round((new Date(a+'T00:00:00')-new Date(b+'T00:00:00'))/86400000):null;const open=p.delivery||p.archived;const rows=p.plan.nodes.map(n=>{if(n.status==='已完成'){const diff=span(n.completedAt,n.end);return {id:n.id,status:n.status,text:diff==null||open?'已完成':diff>0?'超期'+diff+'天完成':diff<0?'提前'+(-diff)+'天完成':'按期完成'};}const daysLeft=open||n.status!=='施工中'?null:span(n.end,t);return {id:n.id,status:n.status,text:daysLeft==null?'':daysLeft<0?'已逾期'+(-daysLeft)+'天':daysLeft<=7?'剩'+daysLeft+'天':''};});const undone=rows.filter(r=>r.status!=='已完成');return {rows,overdue:undone.filter(r=>r.text.startsWith('已逾期')).length,dueSoon:undone.filter(r=>/^剩[0-7]天$/.test(r.text)).length};}
 function good(p,materialId){return p.receipts.filter(r=>p.supplies.some(s=>s.id===r.supplyId&&s.materialId===materialId)&&(r.quality==='合格'||r.qualityResolution?.result==='更换后合格')).reduce((n,r)=>n+Number(r.actual||0),0);}
