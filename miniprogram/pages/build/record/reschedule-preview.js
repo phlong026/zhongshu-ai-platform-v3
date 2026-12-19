@@ -8,6 +8,12 @@ function permitted(page){
 }
 function dates(a,b){return dateOf(a)===dateOf(b)?dateOf(a):dateOf(a)+' 至 '+dateOf(b);}
 function clear(page){page.__rescheduleRead=null;if(page.data.reschedulePreview)page.setData({reschedulePreview:null});}
+function invalidate(page){
+ page.__rescheduleRead=null;
+ if(!page.data.reschedulePreview)return;
+ const {index,name,date}=page.data.reschedulePreview;
+ page.setData({reschedulePreview:{index,name,date}});
+}
 function open(page){
  if(!permitted(page))return;
  const nodes=options(page.data.p);if(!nodes.length)return;
@@ -45,4 +51,4 @@ async function read(page){
   if(current())page.setData({reschedulePreview:{index:f.index,name:node.name,date:f.date,error:error?.message||'暂不能读取影响，请稍后重试；没有修改原计划'}});
  }
 }
-module.exports={options,clear,open,change,read};
+module.exports={options,clear,invalidate,open,change,read};

@@ -194,6 +194,7 @@ async function fixture() {
     }
     if(req.method && req.method!=='GET'){
       state.writes.push({path,body:req.data});
+      if(state.planResult&&path.endsWith('/plan'))return state.planResult(req,send);
       if(state.planConflict&&/\/(plan|prepare)$/.test(path))return send(1115000013,null,'施工计划已更新');
       if(state.completeNode&&path.endsWith('/complete'))return send(0,state.completeNode(req.data));
       if(state.createSite&&path.endsWith('/site-records'))return send(0,state.createSite(req.data));
@@ -2020,4 +2021,92 @@ test('读取工程改期预览中离开页面，迟到响应不能留下上个�
  await (await screen.$('button[bindtap="openReschedule"]')).tap();await (await screen.$('picker[bindchange="pickRescheduleDate"]')).trigger('change',{value:'2026-12-05'});
  const flight=page.previewReschedule();await flush();assert.equal(typeof answer,'function');
  page.onHide();answer();await flight;assert.equal(page.data.reschedulePreview,null);assert.equal(f.writes.length,0);
+});
+
+
+async function previewRaceFixture() {
+ const f=await fixture(),reads=[];
+ f.detail={...project,constructionPlanToken:'race-plan-old',nodes:[
+  {id:'801',nodeIndex:1,name:'正式开工',milestone:'START',status:'DONE',startDate:'2026-12-01',endDate:'2026-12-01'},
+  {id:'802',nodeIndex:2,name:'主体',status:'IN_PROGRESS',startDate:'2026-12-03',endDate:'2026-12-10'}]};
+ f.previewResult=(req,send)=>{
+  assert.equal(req.method,'GET');
+  const date=req.data.newStart,token=f.detail.constructionPlanToken,node=f.detail.nodes[1];
+  reads.push((fail=false)=>fail?send(503,null,'合成预览失败'):send(0,{
+   projectId:id,previewOnly:true,constructionPlanToken:token,materials:[],
+   nodes:[{nodeId:node.id,name:node.name,previousStart:node.startDate,previousEnd:node.endDate,proposedStart:date,proposedEnd:'2026-12-20'}]
+  }));
+ };
+ const screen=await f.open(Hub.url(id,'project')),page=current(),preview='button[bindtap="previewReschedule"]';
+ const pick=async date=>(await screen.$('picker[bindchange="pickRescheduleDate"]')).trigger('change',{value:date});
+ const open=async()=>{await (await screen.$('button[bindtap="openReschedule"]')).tap();await pick('2026-12-05');};
+ const save=async()=>{
+  // Update only the ordinary plan draft, not the hypothetical preview.
+  page.nodeInput({currentTarget:{dataset:{index:1,key:'end'}},detail:{value:'2026-12-15'}});
+  const button=await screen.$('button[data-action="plan"]');assert.ok(button);
+  return button.tap();
+ };
+ return {f,page,screen,reads,preview,pick,open,save};
+}
+
+for(const early of [true,false])for(const failedRead of [true,false]){
+ test('普通施工计划保存失败：预览'+(failedRead?'失败':'成功')+(early?'先返回':'后返回')+'，应可用同一日期重试看',async()=>{
+  const {f,page,screen,reads,preview,open,save}=await previewRaceFixture();await open();
+  let rejectSave;
+  f.planResult=(_req,send)=>{rejectSave=()=>send(503,null,'合成保存失败')};
+  const original=(await screen.$(preview)).tap();await flush();assert.equal(reads.length,1);
+  const posted=save();await flush();assert.equal(page.data.busy,true);
+  if(early){reads[0](failedRead);await original;}
+  rejectSave();await posted;assert.equal(page.data.busy,false);
+  assert.equal(await (await screen.$(preview)).text(),'查看改期影响');
+  assert.equal(page.data.reschedulePreview.date,'2026-12-05');
+  assert.equal(page.data.reschedulePreview.loaded,undefined);
+  assert.equal(page.data.reschedulePreview.error,undefined);
+  const retry=(await screen.$(preview)).tap();await flush();assert.equal(reads.length,2);
+  if(!early){
+   reads[0](failedRead);await original;assert.equal(page.data.reschedulePreview.loading,true);
+  }
+  reads[1]();await retry;assert.equal(page.data.reschedulePreview.loaded,true);
+  assert.equal(f.writes.length,1);assert.match(f.writes[0].path,/\/plan$/);
+  assert.equal(f.writes[0].body.expectedPlanToken,'race-plan-old');
+  assert.equal(f.writes[0].body.nodes[1].endDate,'2026-12-15');
+ });
+}
+
+test('普通施工计划保存成功，按刷新后的原计划重新发起只读预览',async()=>{
+ const {f,page,screen,reads,preview,open,save}=await previewRaceFixture();await open();
+ let acceptSave;
+ f.planResult=(_req,send)=>{acceptSave=()=>{
+  f.detail={...f.detail,constructionPlanToken:'race-plan-new',nodes:[f.detail.nodes[0],{...f.detail.nodes[1],endDate:'2026-12-15'}]};
+  send(0,{id});
+ }};
+ const original=(await screen.$(preview)).tap();await flush();assert.equal(reads.length,1);
+ const posted=save();await flush();assert.equal(page.data.busy,true);acceptSave();await posted;
+ reads[0]();await original;
+ assert.equal(page.data.reschedulePreview,null);
+ assert.equal(page.data.form.constructionPlanToken,'race-plan-new');
+ assert.equal(page.data.form.nodes[1].end,'2026-12-15');
+ await open();const retry=(await screen.$(preview)).tap();await flush();reads[1]();await retry;
+ assert.equal(page.data.reschedulePreview.loaded,true);
+ assert.match(page.data.reschedulePreview.nodes[0].before,/2026-12-15/);
+ assert.equal(f.writes.length,1);
+});
+
+test('预览期间换拟定日期、项目或任职，旧回包不改变当前原单',async()=>{
+ const {f,page,screen,reads,preview,pick,open}=await previewRaceFixture();await open();
+ const first=(await screen.$(preview)).tap();await flush();
+ await pick('2026-12-08');const recent=(await screen.$(preview)).tap();await flush();
+ reads[0]();await first;assert.equal(page.data.reschedulePreview.loading,true);
+ reads[1]();await recent;assert.equal(page.data.reschedulePreview.loaded,true);
+ assert.match(page.data.reschedulePreview.nodes[0].after,/2026-12-08/);
+ const prior=(await screen.$(preview)).tap();await flush();
+ f.auth.savePosts([f.post,{...f.post,postId:'92',roleCode:'sales',permissions:[]}]);
+ f.auth.switchPost('92');page.onShow();await flush();
+ reads[2]();await prior;assert.equal(page.data.reschedulePreview,null);
+ f.auth.switchPost('91');page.onShow();await flush();await open();
+ const outgoing=(await screen.$(preview)).tap();await flush();
+ const another='9007199254740998';f.otherProjects=[{...f.detail,id:another,name:'第二个工程'}];
+ await f.open(Hub.url(another,'project'));const next=current();assert.equal(next.data.p.id,another);
+ reads[3]();await outgoing;assert.equal(next.data.reschedulePreview||null,null);assert.equal(page.data.reschedulePreview,null);
+ assert.equal(f.writes.length,0);
 });
