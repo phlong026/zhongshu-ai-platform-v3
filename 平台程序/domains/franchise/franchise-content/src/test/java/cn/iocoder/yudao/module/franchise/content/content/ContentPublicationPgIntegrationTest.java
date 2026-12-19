@@ -213,6 +213,41 @@ class ContentPublicationPgIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void thousandRowStoreDetailReturnsOneRecordThroughTheActualHttpHandler() throws Exception {
+        var item = service.createFromPost(owner, manualBody("列表对照"), "one-of-many-" + workId);
+        long id = item.getId();
+        jdbc.update("""
+                INSERT INTO fr_content_publication(id,company_id,author_user_id,work_id,title,account_id,platform,status)
+                SELECT (-?::bigint + n),?,?,?,'同店发布记录','账号-' || n,'channels','publishing'
+                FROM generate_series(1,999) n
+                """, id, store.orgId(), owner.userId(), workId);
+        var controller = new cn.iocoder.yudao.module.franchise.content.controller.admin.ContentPublicationController();
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "publications", service);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "currentPost", currentPost);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+        var all = mvc.perform(get("/franchise/content/publications"))
+                .andExpect(jsonPath("$.data.length()").value(1000)).andReturn().getResponse().getContentAsByteArray();
+        var exact = mvc.perform(get("/franchise/content/publications/{id}", id))
+                .andExpect(jsonPath("$.data.id").value(String.valueOf(id))).andReturn().getResponse().getContentAsByteArray();
+        assertThat(exact.length).isLessThan(all.length / 300);
+    }
+
+    @Test
+    void exactPublicationReadsRetainOriginalVisibilityAndNeverTreatUnpublishedAsAnOwnerVideo() {
+        var item=service.createFromPost(owner,manualBody("本店原单"),"read-one-"+IdWorker.getId());
+        long id=item.getId(),org=store.orgId();
+        assertThat(service.requireInCompany(org,id).getStatus()).isEqualTo("publishing");
+        assertThatThrownBy(()->service.requirePublishedInCompany(org,id)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->service.requireInCompany(outsider.orgId(),id)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->service.requireOwned(org,colleague.userId(),id)).isInstanceOf(ServiceException.class);
+        service.verify(org,owner.userId(),id);service.link(org,owner.userId(),id,"https://channels.example/post/"+id);
+        assertThat(service.requirePublishedInCompany(org,id).getId()).isEqualTo(id);
+        jdbc.update("DELETE FROM fr_content_publication WHERE company_id=? AND id=?",org,id);
+        assertThatThrownBy(()->service.requireInCompany(org,id)).isInstanceOf(ServiceException.class);
+        assertThatThrownBy(()->service.requirePublishedInCompany(org,id)).isInstanceOf(ServiceException.class);
+    }
+
+    @Test
     void manualCreateStoresPublishingWithoutScheduleAndRejectsScheduleWithoutWriting() {
         Map<String, Object> manual = manualBody("  门店视频号  ");
         String idempotencyKey = "manual-publication-" + workId;

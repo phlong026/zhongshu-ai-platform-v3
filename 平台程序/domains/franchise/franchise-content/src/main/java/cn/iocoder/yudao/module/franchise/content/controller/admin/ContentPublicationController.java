@@ -71,6 +71,15 @@ public class ContentPublicationController {
                 .map(ContentPublicationController::view).toList());
     }
 
+    @GetMapping("/publications/{id}")
+    @Operation(summary = "精确读取本门店发布原单")
+    @PreAuthorize("@post.has('" + ContentPermissions.QUERY + "')")
+    public CommonResult<Map<String,Object>> detail(@PathVariable Long id,@RequestParam(defaultValue="false") boolean publishedOnly) {
+        PostSnapshot post=post();
+        return success(view(publishedOnly?publications.requirePublishedInCompany(post.orgId(),id)
+                :publications.requireInCompany(post.orgId(),id)));
+    }
+
     @GetMapping("/publications/{id}/playback")
     @Operation(summary = "读取已发布作品关联的原视频任务（同组织可见）")
     @PreAuthorize("@post.has('" + ContentPermissions.QUERY + "')")
