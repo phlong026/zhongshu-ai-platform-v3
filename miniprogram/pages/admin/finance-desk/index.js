@@ -163,6 +163,7 @@ Page({
   if(change?.offset!==undefined&&this.isCurrentFlowTabChange(change))this.setData({},()=>this.restoreFlowTabScroll(change));
   },
  onHide(){
+  if(this.__proofRead||this.data.wbForm?.proofOnly&&this.data.wbBusy){this.__proofRead=null;this.__proofOpened=false;this.setData({wbBusy:false,wbForm:null});}
   cancelMonthClosingExport(this);
   clearInterval(this.__bookRefreshTimer);clearInterval(this.__financeTodoTimer);PTPage.invalidate(this);
   const change=this.__flowTabChange;

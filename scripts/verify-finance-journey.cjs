@@ -54,6 +54,8 @@ function harness(today='2026-11-17'){const dir=path.resolve('miniprogram/pages/a
  function attach(name){
   const file=path.join(dir,name+'.js'),real=createRequire(file),mod={exports:{}};
   function load(n){
+   if(n==='./cash-proof')return attach('cash-proof');
+   if(n.endsWith('/api/finance'))return api;
    if(n.endsWith('/page-navigation'))return {...real(n),open:url=>opened.push(url)};
    if(n.endsWith('/api/http'))return http;
    if(n.endsWith('/api/auth'))return auth;
@@ -2351,4 +2353,96 @@ test('财务旧列表收到合同已作废的明确拒绝时立即切为原单�
  assert.match(qText(qTree(h.page)),/待核对/);
  await h.page.confirmCollectionDeclaration(click);
  assert.equal(writes.length,1);
+});
+
+
+test('原资料待办点选同额中的确切收款，缺项逐项消失；断线只读回这笔，不重复写',async()=>{
+ const h=harness(),p=h.page,one='9223372036854775805',two='9223372036854775804';
+ h.auth.currentApiPost=()=>({postId:123,roleCode:'finance',orgType:'store'});h.http.routeScope='same-org-user-post';p.__ledgerRouteIdentity=h.http.routeScope;
+ const row=id=>require('../miniprogram/utils/platform-todos').rowOf({key:'fr-fin-evidence:receipt:'+id,title:'补齐收款资料',actionable:true,amountCents:30000,appPath:'/pages/admin/finance-desk/index?view=flows&tab=ledger&scope=all&evidence=1&evidenceType=receipt&evidenceId='+id});
+ const rows=[row(two),row(one)];p.data.platformTodos={rows};let url;
+ p.go=e=>{url=e.currentTarget.dataset.url;};p.openFinanceTask({detail:{item:rows[1]}});assert.equal(url,rows[1].path);
+ p.options=Object.fromEntries(new URL(url,'https://mini.invalid').searchParams);assert.equal(p.options.messageType,undefined);assert.equal(p.options.messageObject,undefined);
+ let missingNumber=true,missingVoucher=true,posts=0,gets=0;
+ const expected='/franchise/finance/evidence/receipt/'+one;
+ h.http.get=async(path,params)=>{if(path===expected+'/receipt'){assert.equal(params.key,'sticky-key');return !missingVoucher;}assert.equal(path,expected);gets++;return {type:'receipt',id:one,name:'同额原单',date:'2025-11-30',amountCents:'30000',missingNumber,missingVoucher};};
+ h.http.post=async(path,body,header)=>{assert.equal(path,expected);assert.equal(header['Idempotency-Key'],'sticky-key');posts++;
+  if(posts===1){assert.deepEqual(Object.keys(body),['transactionNo']);assert.equal(body.transactionNo,'bank-9');missingNumber=false;return true;}
+  else{assert.deepEqual(Object.keys(body),['voucherFileId']);assert.equal(body.voucherFileId,'voucher');missingVoucher=false;throw Error('网络连接已断');}};
+ await p.openMessageSource();assert.equal(p.data.wbForm.sourceId,one);assert.equal(p.data.wbForm.missingNumber,true);assert.equal(posts,0);
+ p.wbInput({currentTarget:{dataset:{field:'transactionNo'}},detail:{value:'bank-9'}});await p.submitWorkbench();
+ assert.equal(p.data.wbForm.missingNumber,false);assert.equal(p.data.wbForm.missingVoucher,true);
+ p.setData({'wbForm.voucherPath':'test.pdf','wbForm.voucherName':'test.pdf'});await p.submitWorkbench();
+ assert.equal(posts,2);assert.equal(gets,3);assert.equal(p.data.wbForm,null);assert.match(p.data.paymentNotice,/已齐/);
+});
+test('现金不要求流水，失去本人门店身份和错误原单均不能提交补资料',async()=>{
+ const h=harness(),p=h.page,one='9007199254744993';h.auth.currentApiPost=()=>({postId:123,roleCode:'finance',orgType:'store'});h.http.routeScope='A';p.__ledgerRouteIdentity='A';
+ p.options={evidence:'1',evidenceType:'receipt',evidenceId:one};
+ let finish;h.http.get=()=>new Promise(resolve=>finish=resolve);
+ const r=p.openMessageSource();h.http.routeScope='B';finish({type:'receipt',id:one,name:'甲',date:'2025-12-01',amountCents:'100',missingNumber:false,missingVoucher:true});await r;
+ assert.equal(p.data.wbForm,undefined);await p.openMessageSource();assert.match(p.data.paymentNotice,/身份/);
+ h.http.routeScope='A';p.__proofOpened=false;h.http.get=async()=>({type:'receipt',id:one+'1',amountCents:'100',missingNumber:true,missingVoucher:true});await p.openMessageSource();
+ assert.equal(p.data.wbForm,null);h.http.get=async()=>({type:'receipt',id:one,name:'现金原单',date:'2025-12-01',amountCents:'100',missingNumber:false,missingVoucher:true});await p.openMessageSource();assert.equal(p.data.wbForm.missingNumber,false);
+ let writes=0;h.http.post=()=>writes++;p.setData({'wbForm.transactionNo':'not-needed'});await p.submitWorkbench();
+ assert.equal(writes,0);assert.match(p.data.wbError,/已有资料/);
+});
+
+test('补资料上传中切出再回来、换原单或岗位，旧回包不会写入或清除新表单',async()=>{
+ for(const scenario of ['hide-show','new-target','new-post']){
+  const h=harness(),p=h.page,id='9007199254740997'; h.http.routeScope='who';p.__ledgerRouteIdentity='who';
+  h.auth.currentApiPost=()=>({postId:123,orgType:'store',roleCode:'finance'});p.options={evidence:'1',evidenceType:'payment',evidenceId:id};
+  h.http.get=async()=>({type:'payment',id,name:'支出',date:null,amountCents:'6000',missingNumber:false,missingVoucher:true});
+  await p.openMessageSource();assert.match(p.data.wbForm.proofLabel,/日期待核/);
+  p.setData({'wbForm.voucherPath':'/stub.pdf'});let release,writes=0;
+  h.api.uploadVoucher=()=>new Promise(r=>release=r);h.http.post=()=>{writes++;};
+  const first=p.submitWorkbench();
+  if(scenario==='hide-show')p.__financeReadEpoch=(p.__financeReadEpoch||0)+1;
+  if(scenario==='new-target')p.options.evidenceId='9007199254740998';
+  if(scenario==='new-post')h.http.currentPostId=()=>987;
+  p.setData({wbBusy:false,wbForm:{proofOnly:true,name:'新表单'}});release('15');await first;
+  assert.equal(writes,0);assert.equal(p.data.wbForm.name,'新表单');assert.equal(p.data.wbBusy,false);
+ }
+});
+
+test('断网后同事先补或原回执延迟，不拿原单齐全冒充成功；重按仍使用同键同附件',async()=>{
+ const h=harness(),p=h.page,one='9223372036854775805';h.http.routeScope='A';p.__ledgerRouteIdentity='A';
+ h.auth.currentApiPost=()=>({postId:123,roleCode:'finance',orgType:'store',orgId:37,userId:42});
+ p.options={evidence:'1',evidenceType:'payment',evidenceId:one};
+ let issued=0,uploaded=0,complete=false,accepted=false,queries=0;const sent=[];
+ h.api.idemKey=()=>'warm-'+ ++issued;h.api.uploadVoucher=async()=>String(++uploaded);
+ h.http.get=async(path,params)=>{if(path.endsWith('/receipt')){queries++;assert.equal(params.key,'warm-1');return accepted;}return {type:'payment',id:one,amountCents:'100',missingNumber:false,missingVoucher:!complete};};
+ h.http.post=async(path,body,headers)=>{sent.push([headers['Idempotency-Key'],body.voucherFileId]);if(sent.length===1){complete=true;throw Error('响应丢失');}accepted=true;return true;};
+ await p.openMessageSource();p.setData({'wbForm.voucherPath':'/stub.pdf'});await p.submitWorkbench();
+ assert.equal(p.data.wbForm.proofWaiting,true);assert.equal(queries,1);assert.equal(issued,1);assert.equal(sent.length,1);
+ await p.submitWorkbench();assert.equal(uploaded,1);assert.equal(issued,1);assert.deepEqual(sent,[['warm-1','1'],['warm-1','1']]);assert.equal(p.data.wbForm,null);
+});
+
+test('凭据补齐后只按本次原键回执刷新待办一次，包括当页断线及重开；尚缺另一项保留同单',async()=>{
+ for(const reopen of [false,true]){
+  const cache=new Map(),id='9223372036854775805',original='/franchise/finance/evidence/receipt/'+id;
+  let number=true,voucher=true,accepted=null,acceptNumber=true,posts=0,uploads=0,seq=0;
+  const reviews=[],receipts=[],bodies=[];
+  function session(){
+   const h=harness(),p=h.page;h.http.routeScope='A';p.__ledgerRouteIdentity='A';
+   h.auth.currentApiPost=()=>({postId:123,userId:42,tenantId:1,orgId:37,roleCode:'finance',orgType:'store'});
+   p.options={evidence:'1',evidenceType:'receipt',evidenceId:id};
+   h.wx.getStorageSync=k=>cache.get(k);h.wx.setStorageSync=(k,v)=>cache.set(k,structuredClone(v));h.wx.removeStorageSync=k=>cache.delete(k);
+   h.api.idemKey=()=>'K-'+ ++seq;h.api.uploadVoucher=async()=>String(++uploads);
+   p.refreshFinanceTasks=()=>reviews.push(number||voucher?[id]:[]);
+   h.http.get=async(path,params)=>{if(path===original+'/receipt'){receipts.push(params.key);return accepted===params.key;}
+    assert.equal(path,original);return {type:'receipt',id,date:'2026-12-17',amountCents:'2500',missingNumber:number,missingVoucher:voucher};};
+   h.http.post=async(path,body,headers)=>{assert.equal(path,original);posts++;bodies.push({...body});
+    if(acceptNumber){number=false;accepted=headers['Idempotency-Key'];return true;}
+    voucher=false;accepted=reopen?null:headers['Idempotency-Key'];throw Error('写入回包断开');};
+   return p;
+  }
+  let page=session();await page.openMessageSource();
+  page.setData({'wbForm.transactionNo':'bank-2500'});await page.submitWorkbench();
+  assert.deepEqual(reviews,[[id]]);assert.equal(page.data.wbForm.missingVoucher,true);
+  acceptNumber=false;page.setData({'wbForm.voucherPath':'/original.pdf'});await page.submitWorkbench();
+  if(reopen){assert.equal(page.data.wbForm.proofWaiting,true);assert.deepEqual(reviews,[[id]]);accepted='K-2';page=session();await page.openMessageSource();}
+  assert.deepEqual(reviews,[[id],[]]);assert.equal(page.data.wbForm,null);assert.equal(cache.size,0);
+  assert.equal(posts,2);assert.equal(uploads,1);assert.deepEqual(bodies,[{transactionNo:'bank-2500'},{voucherFileId:'1'}]);assert.ok(receipts.every(key=>key==='K-2'));
+  await page.openMessageSource();assert.equal(reviews.length,2);
+ }
 });
