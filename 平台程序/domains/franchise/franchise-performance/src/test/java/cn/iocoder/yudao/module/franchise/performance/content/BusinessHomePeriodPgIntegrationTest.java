@@ -368,7 +368,8 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
             mvc.perform(get(base).param("department","business").param("range",range).param("asOf",asOf))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.department").value("business"))
                     .andExpect(jsonPath("$.data.role").value("owner")).andExpect(jsonPath("$.data.range").value(range))
-                    .andExpect(jsonPath("$.data.metrics.length()").value(6))
+                    .andExpect(jsonPath("$.data.metrics.length()").value(7))
+                    .andExpect(jsonPath("$.data.metrics.videoPublications.unit").value("条"))
                     .andExpect(jsonPath("$.data.metrics.signed.centsExact").value("0"))
                     .andExpect(jsonPath("$.data.metrics.customerNet.monthly").value(true))
                     .andExpect(jsonPath("$.data.metrics.visits.monthly").value(true))
@@ -408,6 +409,7 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
     @Test @Transactional
     void ownerRangesUseStoreOriginalsAndProveBothVideoAndEngineeringAmounts() throws Exception {
         ownerSchema();
+        jdbc.execute("CREATE TEMP TABLE fr_customer_scheme(id bigint,company_id bigint,customer_id bigint,kind text,version int,title text,create_time timestamptz,total_cents bigint,confirmed_at timestamptz)");
         long org=fixture.store().orgId(),other=fixture.store().orgId();
         var boss=fixture.post(org,"boss",null);
         var sales=fixture.post(org,"sales",null);
@@ -491,10 +493,17 @@ class BusinessHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest {
                     .containsEntry("centsExact",wide?"100000000":"35000000");
             assertThat(map(metrics.get("newCustomers"))).containsEntry("total",wide?2L:1L);
             assertThat(map(metrics.get("customerNet"))).containsEntry("centsExact",wide?"3000":"-1000");
+            var department=map(home.ownerHome(boss,window(range),false,"business").get("metrics"));
+            assertThat(department.get("videoPublications")).isEqualTo(metrics.get("videoPublications"));
+            assertThat(map(department.get("budgets"))).containsEntry("unit","项");
             assertThat(map(metrics.get("videoPublications"))).containsEntry("total",wide?2L:1L).containsEntry("unclassifiedCount",5L);
             assertThat(map(metrics.get("projectDueAmount"))).containsEntry("total",2L).containsEntry("centsExact","97000").containsEntry("reviewCount",1L);
         }
         assertThat(map(home.ownerHome(boss,window("day"),false).get("metrics"))).doesNotContainKey("projectDueAmount");
+        var historical=home.home(boss,"owner","2026-02",true,"business");
+        assertThat(historical.get("videoAsOf")).isEqualTo("2026-02-28");
+        assertThat(map(historical.get("metrics")).get("videoPublications")).isEqualTo(
+            map(home.ownerHome(boss,BusinessHomePeriod.anchored("month","2026-02-28"),false).get("metrics")).get("videoPublications"));
         var ownerDue=rows(home.ownerDetail(boss,window("week"),"projectDueAmount",1));
         assertThat(ownerDue).extracting(row->row.get("id")).containsExactly("302","9223372036854775801");
         assertThat(ownerDue.get(0)).containsEntry("project_id",null).containsEntry("amount_cents","90000");

@@ -524,7 +524,7 @@ public class HomeMetricsService {
 
     private static List<String> ownerDepartmentKeys(String department) {
         return switch (department) {
-            case "business" -> List.of("signed","customerNet","newCustomers","visits","budgets","handover");
+            case "business" -> List.of("signed","customerNet","newCustomers","visits","videoPublications","budgets","handover");
             case "engineering" -> List.of("building","delivered","overdueNodes","rectifications","materials","attention");
             default -> throw exception(PERF_INPUT_INVALID,"未知部门");
         };
@@ -547,6 +547,15 @@ public class HomeMetricsService {
         var out=new LinkedHashMap<String,Object>(Map.of("period",period,"role",role,
                 "asOf",LocalDate.now(ZoneId.of("Asia/Shanghai")).toString(),"metrics",metrics));
         if (department!=null) out.put("department",department);
+        if ("business".equals(department)) {
+            LocalDate today=BusinessHomePeriod.today(),end=YearMonth.parse(period).atEndOfMonth();
+            // The history picker displays a complete past month, or this month only through today.
+            if (!YearMonth.parse(period).isAfter(YearMonth.from(today))) {
+                var window=BusinessHomePeriod.anchored("month",(end.isBefore(today)?end:today).toString());
+                metrics.put("videoPublications",summary(ownerScope(post,window),"videoPublications",OWNER_VIDEOS));
+                out.put("videoAsOf",window.asOf().toString());
+            }
+        }
         if (verifiedReceivable) out.put(ReceivableReadView.PARAMETER,ReceivableReadView.VERIFIED_V1);
         return out;
     }

@@ -1492,6 +1492,22 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(original.get("receiptId")).isNotNull();assertThat(original.get("paymentId")).isNotNull();
     }
 
+    @Resource FranchiseCommands returnCommands;
+
+    @Test void postedPayableCorrectionInvalidatesReturnOffsetButIndependentPurchaseDoesNot() {
+        var lead=fixture.post(finance.orgId(),"finance-lead",null);
+        directory(lead);actor(lead);
+        long voucher=IdWorker.getId(),account=IdWorker.getId();
+        org.mockito.Mockito.when(serviceAccounts.requireServiceAccount(finance.orgId())).thenReturn(account);
+        var actor=new cn.iocoder.yudao.module.franchise.api.AssetAccessPort.Actor(finance.orgId(),account,lead.userId(),lead.postId());
+        org.mockito.Mockito.when(assets.validateReference(actor,voucher,Set.of("FIN_VOUCHER"))).thenReturn(true);
+        new TransactionTemplate(transactions).executeWithoutResult(tx->{
+            new MaterialReturnResolutionPgFixture(jdbc,finance,returnCommands,payments)
+                    .postedOriginalCorrectionReopensTheReturn(workbench,lead,voucher);
+            tx.setRollbackOnly();
+        });
+    }
+
     @Test void payableTermsAndPairedTransferCorrectionExposeTheSameOriginalThroughHttp() throws Exception {
         long company=finance.orgId();
         var lead=fixture.post(company,"finance-lead",null);
