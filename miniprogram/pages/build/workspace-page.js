@@ -54,13 +54,19 @@ module.exports=initial=>({
   else if(!engineering())wx.switchTab({url:'/pages/profile/index'});
   clearInterval(this.__projectRefreshTimer);
   this.__skipProjectTick=false;
+  this.__lastProjectRefreshInteraction=this.__projectInteractionToken||0;
   this.__projectRefreshTimer=setInterval(()=>{
    if(!this.__workspaceVisible||this.data.workspaceView!=='projects')return;
    this.syncWorkspaceScope();
    if(!http.token()||!this.canRefreshVisibleProjects()){this.__skipProjectTick=false;return;}
    // 低频保活，交互期间不刷新，避免列表跳动和无效请求。
    if(this.__skipProjectTick){this.__skipProjectTick=false;return;}
-   if(this.__projectInteractionAt && Date.now()-this.__projectInteractionAt<15000)return;
+   // Each interaction suppresses at most the next quiet refresh. This is
+   // deterministic in WeChat and keeps the polling interval itself low.
+   if((this.__projectInteractionToken||0)!==(this.__lastProjectRefreshInteraction||0)){
+    this.__lastProjectRefreshInteraction=this.__projectInteractionToken||0;
+    return;
+   }
    return this.refreshOnline(false,true);
   },30000);
   this.__projectRefreshTimer?.unref?.();
