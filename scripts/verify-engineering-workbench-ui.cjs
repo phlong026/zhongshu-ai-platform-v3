@@ -618,7 +618,7 @@ for (const source of ['home', 'projects']) for (const error of [{postInvalid: tr
 
 test('工程失权清理后，之前建档请求的迟到成功不能打开旧工程详情', async () => {
   const h = await setup(); await h.open('/pages/build/projects/index');
-  const page = current(); await page.openCreate(); page.setData({'createForm.name': '失权前提交'});
+  const page = current(); await page.openCreate(); page.setData({'createForm.name': '失权前提交', 'createForm.floors': '2'});
   const api = require('../miniprogram/utils/platform-engineering').api.projects;
   const create = api.create, chunk = api.pageChunk; let finish;
   api.create = () => new Promise(resolve => { finish = resolve; });
@@ -633,7 +633,7 @@ test('工程失权清理后，之前建档请求的迟到成功不能打开旧�
 test('已提交建档在其他页面返回结果时不会抢导航，回到工作台可继续使用', async t => {
   const h = await setup(); await h.open('/pages/build/projects/index');
   const page = current(), tap = workspaceBar(t); await page.openCreate();
-  page.setData({'createForm.name': '后台建档', 'createForm.phone': '13900008158'});
+  page.setData({'createForm.name': '后台建档', 'createForm.phone': '13900008158', 'createForm.floors': '2'});
   const request = wx.request, writes = [];
   wx.request = options => options.method === 'POST' ? writes.push(options) : request(options);
   const submit = page.submitCreateOnline(); tap(2); await flush();
@@ -719,7 +719,7 @@ test('合同未匹配保留原表单；不能通过独立或增项开关绕过�
   const h = await setup();
   const page = await openFiling(h);
   const form = current();
-  form.setData({'createForm.name':'陈家乡墅','createForm.customer':'陈先生','createForm.city':'武汉','createForm.phone':'13900008157'});
+  form.setData({'createForm.name':'陈家乡墅','createForm.customer':'陈先生','createForm.city':'武汉','createForm.phone':'13900008157','createForm.floors':'2'});
   await form.submitCreateOnline();
   assert.match(form.data.error,/已签正式施工合同/);
   assert.equal(form.data.creating,true);
@@ -740,7 +740,7 @@ test('合同核对复用原工程时沿用返回的大 ID，不把复用提示�
  const h=await setup();
  h.filing({...rows[0],reused:true});
  await openFiling(h);
- current().setData({'createForm.name':'林家乡墅','createForm.customer':'林先生','createForm.city':'泉州','createForm.phone':'13900008158'});
+ current().setData({'createForm.name':'林家乡墅','createForm.customer':'林先生','createForm.city':'泉州','createForm.phone':'13900008158','createForm.floors':'2'});
  await current().submitCreateOnline();await flush();
  assert.equal(current().route,'pages/build/record/index');assert.equal(current().id,rows[0].id);assert.equal(current().data.view,'overview');
  assert(h.toasts.includes('已打开原工程'));assert(!h.toasts.includes('项目已创建'));

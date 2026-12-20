@@ -102,7 +102,11 @@ protectedPage({
     if (this.data.draft) return; // Retry the list without replacing an open draft.
     if (this._caseEntry) await this.newDraft();
     else if (this._requestedId) await this.openDraft(this._requestedId);
+    else if (this._sourceCustomer && this._openBlankDraft) await this.newDraft();
     else if (rows.length) await this.openDraft(rows[0].draftId);
+    // A customer-scoped entry must never inherit an unrelated first draft.
+    // It creates a blank server draft and binds the customer only when the
+    // resulting budget is generated. Explicit draftId still wins above.
     // A different identity can choose to create, but must not inherit an
     // implicit write from another user's in-flight page entry.
     else if (this._openBlankDraft && this._sourceScope === this._identity) await this.newDraft();

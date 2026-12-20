@@ -31,7 +31,7 @@
           <view wx:if="{{filingMode==='legacy'}}" class="record-field"><text>客户称呼</text><input value="{{createForm.customer}}" data-key="customer" bindinput="createInput" disabled="{{busy}}"/></view>
           <view class="record-field"><text>所在城市</text><input value="{{createForm.city}}" data-key="city" bindinput="createInput" disabled="{{busy}}"/></view>
           <view wx:if="{{filingMode==='legacy'}}" class="record-field"><text>客户手机号</text><input type="number" placeholder="合同客户建档手机号" value="{{createForm.phone}}" data-key="phone" bindinput="createInput" disabled="{{busy}}"/></view>
-          <picker range="{{['1','2','3','4','5']}}" value="{{createForm.floors-1}}" bindchange="pickCreateFloors" disabled="{{busy}}"><view class="record-field zs-select-trigger">建筑层数：{{createForm.floors}} 层</view></picker>
+          <picker range="{{['请选择','1','2','3','4','5']}}" value="{{createForm.floors || 0}}" bindchange="pickCreateFloors" disabled="{{busy}}"><view class="record-field zs-select-trigger">建筑层数：{{createForm.floors ? createForm.floors + ' 层' : '待选择'}}</view></picker>
           <view class="record-field"><text>建筑面积㎡（选填）</text><input type="digit" value="{{createForm.area}}" data-key="area" bindinput="createInput" disabled="{{busy}}"/></view>
         </block>
         <button wx:if="{{filingSelected||filingMode==='legacy'}}" class="eng-primary eng-submit" bindtap="submitCreate" loading="{{busy}}" disabled="{{busy}}">{{filingSelected.projectId?'打开原工程':'建档并继续开工准备'}}</button>

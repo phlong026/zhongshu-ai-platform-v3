@@ -7,9 +7,10 @@ const { routeValue } = require('../../../utils/view-container');
 
 const pageSize = 20;
 const refreshLimit = 2;
-const tabs = counts => {
+const tabs = (counts, allSupported = true) => {
   const groups = materialBuckets(counts);
-  return [{key:'all',label:'全部',count:groups.reduce((sum,group)=>sum+group.count,0)}, ...groups];
+  const all = {key:'all',label:'全部',count:groups.reduce((sum,group)=>sum+group.count,0)};
+  return allSupported ? [all, ...groups] : groups;
 };
 const canCreate = () => !!http.token() && canOpenMaterialPlan(require('../../../api/auth').currentApiPost());
 const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false,
@@ -26,7 +27,7 @@ const validCounts = counts => materialBuckets().every(({key}) => {
 });
 
 module.exports = {
-  data: { ...empty, materialState:'pending', materialTabs:tabs(),
+  data: { ...empty, materialState:'pending', materialAllSupported:null, materialTabs:tabs(),
     materialLoading:false, materialError:'', materialKeyword:'', materialSearchValue:'', materialProjectFilter:'', materialPlanCreateAvailable:false },
   forgetMaterialPositions() {
     this.cancelWorkspaceScroll?.();
@@ -58,7 +59,9 @@ module.exports = {
   },
   selectMaterialState(e) {
     const state = e.currentTarget.dataset.state;
-    if (state === this.data.materialState || !tabs().some(tab => tab.key === state)) return;
+    if ((state === this.data.materialState && this.data.materialPage > 0 && !this.data.materialError)
+      || (state === 'all' && this.data.materialAllSupported === false)
+      || !this.data.materialTabs.some(tab => tab.key === state)) return;
     this.setData({ materialState:state });
     this.resetMaterialRows();
     return this.loadMaterials();
@@ -101,7 +104,7 @@ module.exports = {
   resetMaterialRows() {
     this.stopMaterialRead();
     this.__materialRevision = '';
-    this.setData({ ...empty, materialTabs:tabs(), materialError:'' });
+    this.setData({ ...empty, materialTabs:tabs(undefined, this.data.materialAllSupported !== false), materialError:'' });
     if (this.data.workspaceView === 'materials') this.restoreWorkspaceScroll?.();
   },
   showMaterialPanel() {
@@ -190,7 +193,9 @@ module.exports = {
           if (page === last || !more) {
             this.__materialsNeedRefresh = false;
             this.__materialRevision = revision;
-            this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
+            const allSupported = materialState === 'all' ? true : this.data.materialAllSupported !== false;
+            this.setData({ materialRows:rows, materialAllSupported:allSupported,
+              materialTabs:tabs(result.counts, allSupported), materialPage:page,
               materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'',
               materialLoadedCount:rows.length, materialTotalCount:totalCount, materialPlanCreateAvailable });
             if (first === 1 && request.touch === this.__scrollTouch) this.restoreWorkspaceScroll?.(true);
@@ -208,7 +213,7 @@ module.exports = {
       if (!alive()) return;
       const outdatedAll = materialState === 'all' && Number(error?.code) === 1115000001
         && String(error?.msg ?? error?.message ?? '').includes('材料状态或页码无效');
-      const message = outdatedAll ? '当前后端暂不支持「全部」，可切回其他材料状态。' : P.errorText(error);
+      const message = outdatedAll ? '当前后端暂不支持「全部」，已为你隐藏该筛选项。' : P.errorText(error);
       if (readDenied(error)) {
         this.clearMaterials();
       } else if (error?.statusCode === 404) {
@@ -216,6 +221,9 @@ module.exports = {
         this.resetMaterialRows();
         this.setData({materialPageUnavailable:true,materialPlanCreateAvailable:false});
         return;
+      } else if (outdatedAll) {
+        this.setData({ materialAllSupported:false, materialState:'pending' });
+        this.resetMaterialRows();
       } else if (append && this.data.materialPage) {
         this.setData({materialAppendError:message});
       } else if (mayRetain && (error?.retryable || Number(error?.code) === -1
