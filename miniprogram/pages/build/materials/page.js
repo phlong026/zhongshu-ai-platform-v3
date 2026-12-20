@@ -13,7 +13,7 @@ const tabs = counts => {
 };
 const canCreate = () => !!http.token() && canOpenMaterialPlan(require('../../../api/auth').currentApiPost());
 const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false,
-  materialPageUnavailable:false, materialAppendError:'' };
+  materialPageUnavailable:false, materialAppendError:'', materialLoadedCount:0, materialTotalCount:0 };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
   '已交付':'DELIVERED', '已归档':'ARCHIVED', '待接收':'PENDING_ACCEPT'};
 const loginRequired = '请先登录后查看工程材料';
@@ -184,13 +184,15 @@ module.exports = {
                 homeSupply:supplyId, materialId:String(item.materialId) }) });
           }
           const hasMore = result.hasMore === true;
+          const totalCount = tabs(result.counts).find(tab => tab.key === materialState)?.count ?? rows.length;
           const more = hasMore && !!revision;
           // Keep the rows below a page-end anchor, or native scrolling clamps it.
           if (page === last || !more) {
             this.__materialsNeedRefresh = false;
             this.__materialRevision = revision;
             this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
-              materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'', materialPlanCreateAvailable });
+              materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'',
+              materialLoadedCount:rows.length, materialTotalCount:totalCount, materialPlanCreateAvailable });
             if (first === 1 && request.touch === this.__scrollTouch) this.restoreWorkspaceScroll?.(true);
             return;
           }

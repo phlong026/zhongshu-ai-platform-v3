@@ -11,3 +11,4 @@
 .material-states .material-state-active{background:var(--zs-brand);color:#fff}
 .material-supply{width:100%;text-align:left;margin-top:14rpx;padding:22rpx}
 .material-next{margin:18rpx auto}
+.material-pagination-hint{margin:4rpx auto 0;color:var(--zs-text-muted,#8b8379);font-size:var(--zs-font-meta,24rpx);text-align:center}

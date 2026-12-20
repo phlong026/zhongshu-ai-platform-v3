@@ -55,6 +55,7 @@ Page({
   ...base,
   data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false,
     ownerRange:'month', ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
+    ownerRangeCaption:OwnerPeriod.caption('month'),
     ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
   onLoad(options={}) {
     base.onLoad.call(this, options);
@@ -221,7 +222,7 @@ Page({
     this.financeCurrentReady=false;
     this.cashRequest=this.reviewRequest=this.ownerRangeRequest=null;
     return {...emptyFinance(), board:Dashboard.homeMetrics(), ownerWindow:null,overviewError:'',
-      ownerRangeLoading:false,ownerRangeError:'',...(this.data.desk?{'desk.period':period}:{})};
+      ownerRangeLoading:false,ownerRangeCaption:OwnerPeriod.caption(this.data.ownerRange),ownerRangeError:'',...(this.data.desk?{'desk.period':period}:{})};
   },
   showOwnerHome() {
     base.onShow.call(this);
@@ -238,7 +239,7 @@ Page({
     this.financeCurrentReady=false;
     this.platPeriod=Home.currentPeriod();this.__ownerDay=OwnerPeriod.request('month').asOf;
     this.setData({...emptyFinance(), board:Dashboard.homeMetrics(), ownerRange:'month',ownerWindow:null,ownerRangeLoading:false,
-      ownerRangeError:'',overviewLoading:false,projectStatus:[], overviewError:'', expandedFunds:false});
+      ownerRangeError:'',ownerRangeCaption:OwnerPeriod.caption('month'),overviewLoading:false,projectStatus:[], overviewError:'', expandedFunds:false});
   },
   refreshPlatView() {
     base.refreshPlatView.call(this);
@@ -263,7 +264,7 @@ Page({
     this.ownerRangeRequest=this.cashRequest=this.reviewRequest=null;
     this.setData({...today,ownerRange:range,ownerWindow:null,financeWindow:null,profitReview:null,
       board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),finance:Dashboard.financeSummary(),
-      ownerRangeError:'',cashError:'',moreBusy:false,moreError:''});
+      ownerRangeCaption:OwnerPeriod.caption(range),ownerRangeError:'',cashError:'',moreBusy:false,moreError:''});
     return this.data.homeFinanceTab==='ledger'?this.reloadFinance(true):this.loadOwnerPeriod(false);
   },
   overview(e) {
@@ -294,6 +295,7 @@ Page({
         this.__ownerDue=view.known||view.reviewCount?{asOf:selected.asOf,metric,verified}:null;
       }
       this.setData({ownerWindow:this.__ownerResult.window,ownerRangeLoading:false,
+        ownerRangeCaption:OwnerPeriod.caption(selected.range,this.__ownerResult.verified),
         board:Dashboard.homeMetrics(this.__ownerToday,this.__ownerResult,this.__ownerDue)});
     }).catch(error=>{
       if(!current())return;
@@ -302,6 +304,7 @@ Page({
       if(includeCurrent)this.__ownerDue=null;
       this.setData({ownerWindow:null,ownerRangeLoading:false,
         board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),
+        ownerRangeCaption:OwnerPeriod.caption(selected.range),
         ownerRangeError:OwnerPeriod.unavailable(error)?'当前服务暂不支持日周月年统计':'期间统计暂不可用'});
     }).finally(()=>{if(this.ownerRangeRequest===request)this.ownerRangeRequest=null;});
     return request.promise;
@@ -342,8 +345,8 @@ Page({
       if(!current())return;
       const financeWindow=OwnerPeriod.financeWindow(data,selected);
       if(!data.month)throw Error('收支数据不完整');
-      this.setData({finance:Dashboard.financeSummary(data),financeWindow});
-    }).catch(e=>handle(e,{cashError:'期间财务数据暂不可用',financeWindow:null,finance:Dashboard.financeSummary()}));
+      this.setData({finance:Dashboard.financeSummary(data),financeWindow,ownerRangeCaption:OwnerPeriod.caption(selected.range,true)});
+    }).catch(e=>handle(e,{cashError:'期间财务数据暂不可用',financeWindow:null,finance:Dashboard.financeSummary(),ownerRangeCaption:OwnerPeriod.caption(selected.range)}));
     // Finance pressure and project accounting stay on the present snapshot, independent of the pivot.
     const loads=[cash];
     if(rangeOnly!==true||!this.financeCurrentReady){

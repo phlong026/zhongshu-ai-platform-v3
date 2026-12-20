@@ -11,6 +11,7 @@ const canRead=post=>post?.orgType==='store'&&['boss','owner'].includes(post.role
 const count=value=>(typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value))&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
 const cents=value=>typeof value==='string'&&/^-?\d+$/.test(value);
 const request=(range,asOf=require('./account').localDate())=>({range,asOf});
+const caption=(range,verified=false)=>{ const label=Calendar.ranges.find(item=>item.key===range)?.label||'期间'; return `所选${label}期间 · 工程状态截至今日 · ${verified?'已核实':'待核'}`; };
 const query=({range,asOf})=>'&range='+encodeURIComponent(range)+'&asOf='+encodeURIComponent(asOf);
 const financeParams=window=>({period:window.asOf.slice(0,7),...request(window.range,window.asOf)});
 const canReadKey=key=>Object.hasOwn(types,key);
@@ -89,7 +90,7 @@ function readRecord(data,key,type,id,selected,ref){
 }
 module.exports={ranges:Calendar.ranges,validRange:Calendar.validRange,validAnchor:Calendar.validAnchor,
  numberId:Calendar.numberId,inside:Calendar.inside,unavailable:Calendar.unavailable,denied:Calendar.denied,
- labels,periodKeys,periodicKey,windowOf,canReadKey,canRead,canReadRecord,request,query,financeParams,financeWindow,metric,readOverview,readDetail,dueRef,dueQuery,readRecord,
+ labels,periodKeys,periodicKey,caption,windowOf,canReadKey,canRead,canReadRecord,request,query,financeParams,financeWindow,metric,readOverview,readDetail,dueRef,dueQuery,readRecord,
  home:(http,selected,includeCurrent)=>http.get(base,{...selected,includeCurrent},{includeHttpStatus:true}),
  details:(http,key,page,selected)=>http.get(base+'/metrics/'+encodeURIComponent(key),{...selected,page},{includeHttpStatus:true}),
  record:(http,key,type,id,selected,ref)=>http.get(base+'/metrics/'+encodeURIComponent(key)+'/record',{...selected,type,id,...ref}),

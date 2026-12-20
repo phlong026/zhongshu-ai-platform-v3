@@ -34,6 +34,8 @@
         <text>旧版材料接口仅显示前 20 项，可搜索缩小范围。</text>
         <button class="eng-outline" bindtap="loadMaterials">刷新</button>
       </view>
+      <view wx:elif="{{materialPage&&materialRows.length}}" class="material-pagination-hint">已加载 {{materialLoadedCount}} / 共 {{materialTotalCount}} 项</view>
+      <button wx:if="{{materialAppendError}}" class="eng-outline material-next" bindtap="retryMaterials">继续加载</button>
       <button wx:elif="{{materialMore}}" class="eng-outline material-next" bindtap="moreMaterials">加载更多</button>
     </block>
   </view>

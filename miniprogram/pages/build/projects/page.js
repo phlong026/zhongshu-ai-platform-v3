@@ -60,6 +60,7 @@ module.exports={
   },
  hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
  disposeProjectList(){this.__disposed=true;this.hideProjectList();},
+ markProjectInteraction(){this.__projectInteractionAt=Date.now();this.__projectInteractionToken=(this.__projectInteractionToken||0)+1;},
  refresh(){this.refreshOnline();}, // 本地快照分支已删除：无条件在线拉取，失败显示错误态
  cancelProjectSearch(){
   const pending=this.__projectSearch;
@@ -102,12 +103,14 @@ module.exports={
   });
  },
  search(e){
+  this.markProjectInteraction();
   const keyword=e.detail.value;
   if(keyword===this.data.keyword)return;
   if(keyword.trim()===this.data.keyword.trim())return this.setData({keyword});
   return this.changeProjectQuery({keyword},true);
  },
  confirmProjectSearch(e){
+  this.markProjectInteraction();
   if(e.detail.value.trim()!==this.data.keyword.trim())return this.changeProjectQuery({keyword:e.detail.value});
   const pending=this.__projectSearch;
   if(pending){clearTimeout(pending.timer);pending.run();}
@@ -136,8 +139,8 @@ module.exports={
   if(changed&&d.workspaceView==='projects'&&!d.creating&&touch===this.__scrollTouch)this.restoreWorkspaceScroll(true);
   return changed;
  },
- loadNextProjects(){if(this.data.hasMoreProjects)return this.refreshOnline(true);},
- toggleProjects(){this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
+ loadNextProjects(){this.markProjectInteraction();if(this.data.hasMoreProjects)return this.refreshOnline(true);},
+ toggleProjects(){this.markProjectInteraction();this.setData({expandedProjects:!this.data.expandedProjects});this.applyProjectFilters();},
  open(e){
   if(this.__projectStale){if(!this.__projectFlight)return this.refresh();return;}
   const d=e.currentTarget.dataset;

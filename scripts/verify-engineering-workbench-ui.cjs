@@ -112,24 +112,24 @@ test('工程列表停留时同步后台分派，离开页面或正在建档时�
   const page=current(),initial=h.projectRequests.length;
   assert.equal(page.data.cards.length,3);
   h.projects(rows.slice(1));
-  t.mock.timers.tick(6000);
+  t.mock.timers.tick(30000);
   await flush();
   assert.equal(h.projectRequests.length,initial+1);
   assert.deepEqual(page.data.cards.map(row=>row.id),rows.slice(1).map(row=>row.id));
   assert.equal(page.data.projectRequestPending,false);
   await page.openCreate();
   h.projects([]);
-  t.mock.timers.tick(6000);
+  t.mock.timers.tick(30000);
   await flush();
   assert.equal(h.projectRequests.length,initial+1);
   assert.equal(page.data.creating,true);
   page.cancelCreate();
-  t.mock.timers.tick(6000);
+  t.mock.timers.tick(30000);
   await flush();
   assert.equal(h.projectRequests.length,initial+2);
   assert.deepEqual(page.data.cards,[]);
   page.onHide();
-  t.mock.timers.tick(6000);
+  t.mock.timers.tick(30000);
   await flush();
   assert.equal(h.projectRequests.length,initial+2);
 });
@@ -311,6 +311,8 @@ for (const change of ['筛选','任职']) {
     assert.equal(current(),page);
     assert.equal(page.data.materialRows.length,20);
     assert.equal(page.data.materialError,'合成续页失败');
+    assert.equal(page.data.materialAppendError,'合成续页失败');
+    assert.ok(await screen.$('button.material-next'));
     const stale = (await screen.$('.eng-empty button')).tap(); await flush();
     assert.deepEqual(calls,[1,2,1,2]);
 
@@ -330,6 +332,8 @@ for (const change of ['筛选','任职']) {
     assert.deepEqual(calls,[1,2,1,2,1]);
     assert.deepEqual(page.data.materialRows,[]);
     assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[0,0,0,0]);
+    assert.equal(page.data.materialLoadedCount,0);
+    assert.equal(page.data.materialTotalCount,0);
     assert.equal(page.data.materialPage,1);
     assert.equal(page.data.materialError,'');
   });
@@ -1411,9 +1415,12 @@ test('材料页默认待到货，全部跨状态真分页，且只移除旧提�
   assert.equal(page.data.materialRows.length,24);
   assert.equal(new Set(page.data.materialRows.map(r=>r.supplyId)).size,24);
   assert.equal(page.data.materialMore,false);
+  assert.equal(page.data.materialLoadedCount,24);
+  assert.equal(page.data.materialTotalCount,24);
   assert.deepEqual(h.materialRequests.map(({state,page})=>[state,page]),[['pending',1],['all',1],['all',2]]);
   const nodes=rendered('pages/build/materials/view.wxml',page.data);
   assert.ok(nodes.find(n=>n.tag==='input'&&n.attrs['confirm-type']==='search'));
+  assert.match(nodes.map(content).join(' '),/已加载 24 \/ 共 24 项/);
   assert.ok(!rendered('pages/build/materials/view.wxml',{...page.data,materialState:'pending'}).map(content).join(' ').includes('按节点计划开工日排序'));
 });
 
@@ -2097,7 +2104,7 @@ test('runtime-15: 工程列表闲置才退避，变更后恢复首轮，隐藏�
   t.mock.timers.enable({apis:['setInterval']});
   const h=await setup(); await h.open('/pages/build/projects/index');const page=current();
   const start=h.projectRequests.length;
-  const tick=async()=>{t.mock.timers.tick(6000);await flush();};
+  const tick=async()=>{t.mock.timers.tick(30000);await flush();};
   await tick();assert.equal(h.projectRequests.length-start,1);
   await tick();assert.equal(h.projectRequests.length-start,1,'内容不变时跳过第二次整表读取');
   h.projects(rows.slice(1));

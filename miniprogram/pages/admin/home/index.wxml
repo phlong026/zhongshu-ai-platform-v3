@@ -11,7 +11,7 @@
     <button class="tab {{homeFinanceTab==='operating'?'chosen':''}}" data-tab="operating" bindtap="switchHomeFinanceTab">经营概况</button>
     <button class="tab {{homeFinanceTab==='ledger'?'chosen':''}}" data-tab="ledger" bindtap="switchHomeFinanceTab">财务概况</button>
    </view>
-   <period-switch value="{{ownerRange}}" label="选择老板统计期间" bind:change="changeOwnerRange"/>
+   <view class="owner-period-control"><period-switch value="{{ownerRange}}" label="选择老板统计期间" bind:change="changeOwnerRange"/><text class="owner-period-caption">{{ownerRangeCaption}}</text></view>
   </view>
   <view class="columns hero-row">
    <button wx:for="{{homeFinanceTab==='operating'?board.large:finance.large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known&&item.key!=='profit'}}">
@@ -91,7 +91,7 @@
    </button>
   </view>
   <view class="panel today">
-   <todo-preview wx:if="{{platformTodos.status==='ready'||platformTodos.status==='partial'||platformTodos.rows.length}}" id="today-todos" owner-mode="{{true}}" title="今日待办" appearance="home" compact rows="{{platformTodos.rows}}" scope="{{platformTodos.sessionGen+':'+platformTodos.postKey}}" bind:openlist="openOwnerTodoList"/>
+   <todo-preview wx:if="{{platformTodos.status==='ready'||platformTodos.status==='partial'||platformTodos.rows.length}}" id="today-todos" owner-mode="{{true}}" title="今日待办" appearance="home" rows="{{platformTodos.rows}}" scope="{{platformTodos.sessionGen+':'+platformTodos.postKey}}" bind:openlist="openOwnerTodoList" bind:activate="openPlatformTodo"/>
    <text wx:else class="aside">今日待办{{platformTodos.status==='loading'?'加载中…':''}}</text>
    <button wx:if="{{platformTodos.warning||platformTodos.refreshError||platformTodos.status==='degraded'||platformTodos.status==='partial-empty'}}" class="message" bindtap="retryPlatformTodos">{{platformTodos.warning||platformTodos.refreshError||platformTodos.message||'待办暂时无法完整加载'}} · 重试</button>
   </view>

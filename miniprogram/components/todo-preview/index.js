@@ -24,8 +24,8 @@ Component({
       const all = owner ? owner.rows : Array.isArray(rows) ? rows : [];
       this.__renderRows = all;
       const financeHome = !owner && this.data.appearance === 'home' && this.data.financeMode;
-      const limit = financeHome ? 1 : 3;
-      const expanded = !owner && all.length > limit && this.data.expanded;
+      const limit = owner ? 3 : financeHome ? 1 : 3;
+      const expanded = all.length > limit && this.data.expanded;
       const visibleRows = (expanded ? all : all.slice(0, limit)).map((item, index) => ({
         key: item.key || item.id || String(index),
         title: item.title || [item.company, item.name].filter(Boolean).join(' · '),
