@@ -61,7 +61,7 @@ Page({
   ...base,
   data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false,
     ownerRange:'month', ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
-    ownerRangeCaption:'经营/财务按所选期间 · 工程状态截至今日',
+    ownerRangeCaption:OwnerPeriod.caption('month'),
     ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
   onLoad(options={}) {
     base.onLoad.call(this, options);
@@ -309,6 +309,7 @@ Page({
       if(includeCurrent)this.__ownerDue=null;
       this.setData({ownerWindow:null,ownerRangeLoading:false,
         board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),
+        ownerRangeCaption:OwnerPeriod.caption(selected.range),
         ownerRangeError:OwnerPeriod.unavailable(error)?'当前服务暂不支持日周月年统计':'期间统计暂不可用'});
     }).finally(()=>{if(this.ownerRangeRequest===request)this.ownerRangeRequest=null;});
     return request.promise;
@@ -349,8 +350,8 @@ Page({
       if(!current())return;
       const financeWindow=OwnerPeriod.financeWindow(data,selected);
       if(!data.month)throw Error('收支数据不完整');
-      this.setData({finance:Dashboard.financeSummary(data),financeWindow});
-    }).catch(e=>handle(e,{cashError:'期间财务数据暂不可用',financeWindow:null,finance:Dashboard.financeSummary()}));
+      this.setData({finance:Dashboard.financeSummary(data),financeWindow,ownerRangeCaption:OwnerPeriod.caption(selected.range,true)});
+    }).catch(e=>handle(e,{cashError:'期间财务数据暂不可用',financeWindow:null,finance:Dashboard.financeSummary(),ownerRangeCaption:OwnerPeriod.caption(selected.range)}));
     // Finance pressure and project accounting stay on the present snapshot, independent of the pivot.
     const loads=[cash];
     if(rangeOnly!==true||!this.financeCurrentReady){
