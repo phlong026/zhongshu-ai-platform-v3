@@ -149,7 +149,7 @@ class FinRefundVoucherPgIntegrationTest extends FranchisePgIntegrationTest {
     }
     private long receipt() {
         long id=IdWorker.getId();
-        jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,status,registrar_user_id,received_date) VALUES(?,?,'manual','客户实收',10000,'已登记',?,CURRENT_DATE)",id,finance.orgId(),finance.userId());
+        jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,status,registrar_user_id,received_date) VALUES(?,?,'manual','客户实收',10000,'已登记',?,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date)",id,finance.orgId(),finance.userId());
         return id;
     }
     private long engineeringPayment() {
@@ -157,7 +157,7 @@ class FinRefundVoucherPgIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_eng_project(id,company_id,source_type,name,manager_user_id,author_user_id) VALUES(?,?,'MANUAL',?,?,?)",project,finance.orgId(),"退款测试工程"+project,finance.userId(),finance.userId());
         jdbc.update("INSERT INTO fr_fin_payable(id,company_id,project_id,total_cents,stage,recipient,status) VALUES(?,?,?,10000,'engineering_expense','工程供应商','进行中')",payable,finance.orgId(),project);
         jdbc.update("INSERT INTO fr_eng_expense(id,company_id,project_id,name,purpose,amount_cents,payable_id,author_user_id) VALUES(?,?,?,'工程劳务','OTHER',10000,?,?)",IdWorker.getId(),finance.orgId(),project,payable,finance.userId());
-        jdbc.update("INSERT INTO fr_fin_payment(id,payable_id,company_id,project_id,amount_cents,status,operator_user_id,pay_date) VALUES(?,?,?,?,10000,'已核实',?,CURRENT_DATE)",payment,payable,finance.orgId(),project,finance.userId());
+        jdbc.update("INSERT INTO fr_fin_payment(id,payable_id,company_id,project_id,amount_cents,status,operator_user_id,pay_date) VALUES(?,?,?,?,10000,'已核实',?,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date)",payment,payable,finance.orgId(),project,finance.userId());
         return payment;
     }
     private long historical(long id,long org,long tenant,String mime) {
