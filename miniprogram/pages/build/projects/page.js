@@ -60,8 +60,8 @@ module.exports={
   },
  hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
  disposeProjectList(){this.__disposed=true;this.hideProjectList();},
- markProjectInteraction(){this.__projectInteractionAt=Date.now();},
- refresh(){this.markProjectInteraction();this.refreshOnline();}, // 本地快照分支已删除：无条件在线拉取，失败显示错误态
+ markProjectInteraction(){this.__projectInteractionAt=Date.now();this.__projectInteractionToken=(this.__projectInteractionToken||0)+1;},
+ refresh(){this.refreshOnline();}, // 本地快照分支已删除：无条件在线拉取，失败显示错误态
  cancelProjectSearch(){
   const pending=this.__projectSearch;
   if(!pending)return;
