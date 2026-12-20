@@ -42,6 +42,7 @@ module.exports = {
     return d.workspaceView==='profile'?'profile':'home';
   },
   interruptWorkspaceScroll() {
+    this.markProjectInteraction?.();
     // A new touch wins over a late layout callback. This is a passive event,
     // not catchtouchmove: native scrolling and back gestures stay enabled.
     this.__scrollTouch = (this.__scrollTouch || 0) + 1;
@@ -53,6 +54,7 @@ module.exports = {
     this.__restoringScroll = false;
   },
   onPageScroll({scrollTop}) {
+    if (this.data.workspaceView === 'projects') this.markProjectInteraction?.();
     if (!this.__workspaceVisible || this.__restoringScroll) return;
     const d = this.data;
     if ((d.workspaceView === 'projects' && d.projectRequestPending && !d.visibleCards.length)
