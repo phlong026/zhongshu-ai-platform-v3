@@ -201,6 +201,8 @@ test('材料真实翻页并按供货事项返回原工作台，保留完整快�
   await page.moreMaterials();
   assert.equal(page.data.materialRows.length, 21);
   assert.equal(page.data.materialMore,false);
+  assert.equal(page.data.materialLoadedCount,24);
+  assert.equal(page.data.materialTotalCount,24);
   assert.equal(new Set(page.data.materialRows.map(row=>row.supplyId)).size,21);
   page.onPageScroll({scrollTop: 760});
   await (await facade.$('.material-supply')).tap(); await flush();
@@ -1414,6 +1416,7 @@ test('材料页默认待到货，全部跨状态真分页，且只移除旧提�
   assert.deepEqual(h.materialRequests.map(({state,page})=>[state,page]),[['pending',1],['all',1],['all',2]]);
   const nodes=rendered('pages/build/materials/view.wxml',page.data);
   assert.ok(nodes.find(n=>n.tag==='input'&&n.attrs['confirm-type']==='search'));
+  assert.match(nodes.map(content).join(' '),/已加载 24 \/ 共 24 项/);
   assert.ok(!rendered('pages/build/materials/view.wxml',{...page.data,materialState:'pending'}).map(content).join(' ').includes('按节点计划开工日排序'));
 });
 
