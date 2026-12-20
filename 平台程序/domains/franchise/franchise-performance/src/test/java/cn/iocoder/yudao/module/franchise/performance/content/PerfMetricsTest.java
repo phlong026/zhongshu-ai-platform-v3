@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.performance.content;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -74,6 +75,59 @@ class PerfMetricsTest {
                 .containsEntry("auto:qualifiedDeliveries", 100L)
                 .containsEntry("metric:firstPassNodes", 100L); // §九 简化=completedNodes
         assertThat(byDept.get("finance")).containsEntry("auto:financeRegistrations", 100L);
+    }
+
+    @Test
+    void internalTransferReceiptIsNeverProjectCollection() {
+        assertThat(PerfMetrics.isInternalTransferReceipt("manual", "fund-movement:123")).isTrue();
+        assertThat(PerfMetrics.isInternalTransferReceipt("business", "fund-movement:456")).isFalse();
+        assertThat(PerfMetrics.isInternalTransferReceipt("manual", "sale:789:STAGE")).isFalse();
+        assertThat(PerfMetrics.isInternalTransferReceipt(null, null)).isFalse();
+    }
+
+    @Test
+    void internalTransferSqlContractCoversNormalAnomalousAndTenantBoundRows() {
+        // 正常收款：source_type/source_ref 都不是资金调拨，且没有同公司 TRANSFER 关联。
+        assertThat(PerfMetrics.isInternalTransferReceipt("manual", "sale:10:STAGE", false)).isFalse();
+        // 历史 source_type/source_ref 可能被编辑，但同公司正式 TRANSFER 关联仍必须排除。
+        assertThat(PerfMetrics.isInternalTransferReceipt("legacy", "legacy:10", true)).isTrue();
+        assertThat(PerfMetrics.isInternalTransferReceipt("manual", "fund-movement:10", false)).isTrue();
+        assertThat(PerfMetrics.isInternalTransferReceipt("legacy", "fund-movement:10", false)).isFalse();
+        // t.company_id = r.company_id/p.company_id 约束同租户；跨公司同 id 不能误排除本公司收款。
+        assertThat(PerfMetrics.isInternalTransferReceipt("manual", "sale:10:STAGE", false)).isFalse();
+
+        assertThat(PerfMetrics.NON_INTERNAL_RECEIPT)
+                .contains("COALESCE(r.source_type,'') = 'manual'")
+                .contains("COALESCE(r.source_ref,'') LIKE 'fund-movement:%'")
+                                .contains("t.company_id=r.company_id")
+                .contains("t.receipt_id=r.id");
+        assertThat(PerfMetrics.NON_INTERNAL_PAYMENT)
+                .contains("t.company_id=p.company_id")
+                .contains("t.payment_id=p.id");
+    }
+
+    @Test
+    void financeRegistrationsExcludeTransferReceiptAndPaymentSides() {
+        // 收款侧和付款侧共用登记绩效，但 TRANSFER 两端均不计入；正常对外收款/付款仍计入。
+        List<PerfMetrics.SourceRow> rows = List.of(
+                row("fin-receipt:normal", "auto:collectionsAmount", 1000L, 10L),
+                row("fin-reg-receipt:normal", "auto:financeRegistrations", 100L, 10L),
+                row("fin-reg-payment:normal", "auto:financeRegistrations", 100L, 11L));
+        assertThat(PerfMetrics.taskValue(rows, "auto:financeRegistrations", null)).isEqualTo(200L);
+        assertThat(PerfMetrics.isInternalTransferReceipt("manual", "fund-movement:transfer", false)).isTrue();
+        // 关联 TRANSFER 的行不会由 sources() 生成，不能用手工 SourceRow 伪造为登记绩效。
+        assertThat(PerfMetrics.taskValue(rows, "auto:financeRegistrations", null)).isNotEqualTo(300L);
+    }
+
+    @Test
+    void shanghaiDayBoundaryIsExplicitAtUtcBoundary() {
+        assertThat(PerfMetrics.SHANGHAI_ZONE_ID).isEqualTo("Asia/Shanghai");
+        assertThat(PerfMetrics.shanghaiLocalDate(Instant.parse("2026-11-30T15:59:59Z")))
+                .isEqualTo(LocalDate.of(2026, 11, 30));
+        assertThat(PerfMetrics.shanghaiLocalDate(Instant.parse("2026-11-30T16:00:00Z")))
+                .isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(PerfMetrics.shanghaiLocalDate(Instant.parse("2026-12-31T16:00:00Z")))
+                .isEqualTo(LocalDate.of(2027, 1, 1));
     }
 
     @Test
