@@ -184,6 +184,7 @@ module.exports = {
                 homeSupply:supplyId, materialId:String(item.materialId) }) });
           }
           const hasMore = result.hasMore === true;
+          const totalCount = tabs(result.counts).find(tab => tab.key === 'all')?.count ?? rows.length;
           const more = hasMore && !!revision;
           // Keep the rows below a page-end anchor, or native scrolling clamps it.
           if (page === last || !more) {
