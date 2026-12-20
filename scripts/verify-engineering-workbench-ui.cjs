@@ -311,6 +311,8 @@ for (const change of ['筛选','任职']) {
     assert.equal(current(),page);
     assert.equal(page.data.materialRows.length,20);
     assert.equal(page.data.materialError,'合成续页失败');
+    assert.equal(page.data.materialAppendError,'合成续页失败');
+    assert.ok(await screen.$('button.material-next'));
     const stale = (await screen.$('.eng-empty button')).tap(); await flush();
     assert.deepEqual(calls,[1,2,1,2]);
 
