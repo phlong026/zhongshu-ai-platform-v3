@@ -245,7 +245,7 @@ Page({
     this.financeCurrentReady=false;
     this.platPeriod=Home.currentPeriod();this.__ownerDay=OwnerPeriod.request('month').asOf;
     this.setData({...emptyFinance(), board:Dashboard.homeMetrics(), ownerRange:'month',ownerWindow:null,ownerRangeLoading:false,
-      ownerRangeError:'',overviewLoading:false,projectStatus:[], overviewError:'', expandedFunds:false});
+      ownerRangeError:'',ownerRangeCaption:OwnerPeriod.caption('month'),overviewLoading:false,projectStatus:[], overviewError:'', expandedFunds:false});
   },
   refreshPlatView() {
     base.refreshPlatView.call(this);
