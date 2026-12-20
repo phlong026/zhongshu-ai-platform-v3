@@ -330,6 +330,8 @@ for (const change of ['筛选','任职']) {
     assert.deepEqual(calls,[1,2,1,2,1]);
     assert.deepEqual(page.data.materialRows,[]);
     assert.deepEqual(page.data.materialTabs.map(tab=>tab.count),[0,0,0,0]);
+    assert.equal(page.data.materialLoadedCount,0);
+    assert.equal(page.data.materialTotalCount,0);
     assert.equal(page.data.materialPage,1);
     assert.equal(page.data.materialError,'');
   });
