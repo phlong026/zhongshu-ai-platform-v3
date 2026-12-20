@@ -81,6 +81,7 @@
     "check:sales:refinements": "node scripts/verify-sales-refinements.cjs",
     "check:sales:refinements:native": "node scripts/verify-sales-refinements-native.cjs && node scripts/verify-sales-refinements-native.cjs --rewrite-only",
     "check:engineering:module": "node scripts/verify-engineering-module.cjs",
+    "check:engineering:batch-a": "node scripts/verify-engineering-business-batch-a.cjs",
     "check:engineering:module:native": "node scripts/verify-engineering-module-native.cjs navigation && node scripts/verify-engineering-module-native.cjs materials && node scripts/verify-engineering-module-native.cjs profile && node scripts/verify-engineering-module-native.cjs links",
     "check:closed-loop": "node scripts/verify-closed-loop-remediation.cjs && node scripts/verify.cjs",
     "check:closed-loop:native": "node scripts/verify-closed-loop-native.cjs",
