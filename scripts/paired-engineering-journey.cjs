@@ -74,6 +74,9 @@ async function main() {
   phase = '选择原合同';
   await tap('[data-id="'+fixture.contractId+'"]');
   assert.equal(current().data.filingSelected.contractId,fixture.contractId);
+  // 建档楼层已改为明确选择，集成流程通过真实页面处理器选择 2 层。
+  current().pickCreateFloors({detail:{value:'2'}});
+  assert.equal(current().data.createForm.floors,'2');
   phase = '提交合同建档';
   await tap('button[bindtap="submitCreate"]');
   const opening = await until(() => current().data.opening&&current().data.p&&current());
