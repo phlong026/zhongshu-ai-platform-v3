@@ -11,6 +11,7 @@ const canRead=post=>post?.orgType==='store'&&['boss','owner'].includes(post.role
 const count=value=>(typeof value==='number'||typeof value==='string'&&/^\d+$/.test(value))&&Number.isSafeInteger(Number(value))&&Number(value)>=0;
 const cents=value=>typeof value==='string'&&/^-?\d+$/.test(value);
 const request=(range,asOf=require('./account').localDate())=>({range,asOf});
+const caption=(range,verified=false)=>{ const label=Calendar.ranges.find(item=>item.key===range)?.label||'期间'; return `所选${label}期间 · 工程状态截至今日 · ${verified?'已核实':'待核'}`; };
 const query=({range,asOf})=>'&range='+encodeURIComponent(range)+'&asOf='+encodeURIComponent(asOf);
 const financeParams=window=>({period:window.asOf.slice(0,7),...request(window.range,window.asOf)});
 const canReadKey=key=>Object.hasOwn(types,key);
