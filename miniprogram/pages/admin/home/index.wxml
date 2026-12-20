@@ -91,7 +91,7 @@
    </button>
   </view>
   <view class="panel today">
-   <todo-preview wx:if="{{platformTodos.status==='ready'||platformTodos.status==='partial'||platformTodos.rows.length}}" id="today-todos" owner-mode="{{true}}" title="今日待办" appearance="home" rows="{{platformTodos.rows}}" scope="{{platformTodos.sessionGen+':'+platformTodos.postKey}}" bind:openlist="openOwnerTodoList"/>
+   <todo-preview wx:if="{{platformTodos.status==='ready'||platformTodos.status==='partial'||platformTodos.rows.length}}" id="today-todos" owner-mode="{{true}}" title="今日待办" appearance="home" rows="{{platformTodos.rows}}" scope="{{platformTodos.sessionGen+':'+platformTodos.postKey}}" bind:openlist="openOwnerTodoList" bind:activate="openPlatformTodo"/>
    <text wx:else class="aside">今日待办{{platformTodos.status==='loading'?'加载中…':''}}</text>
    <button wx:if="{{platformTodos.warning||platformTodos.refreshError||platformTodos.status==='degraded'||platformTodos.status==='partial-empty'}}" class="message" bindtap="retryPlatformTodos">{{platformTodos.warning||platformTodos.refreshError||platformTodos.message||'待办暂时无法完整加载'}} · 重试</button>
   </view>
