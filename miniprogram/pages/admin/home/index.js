@@ -222,7 +222,7 @@ Page({
     this.financeCurrentReady=false;
     this.cashRequest=this.reviewRequest=this.ownerRangeRequest=null;
     return {...emptyFinance(), board:Dashboard.homeMetrics(), ownerWindow:null,overviewError:'',
-      ownerRangeLoading:false,ownerRangeError:'',...(this.data.desk?{'desk.period':period}:{})};
+      ownerRangeLoading:false,ownerRangeCaption:OwnerPeriod.caption(this.data.ownerRange),ownerRangeError:'',...(this.data.desk?{'desk.period':period}:{})};
   },
   showOwnerHome() {
     base.onShow.call(this);
