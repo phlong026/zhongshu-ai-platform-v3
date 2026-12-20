@@ -264,7 +264,7 @@ Page({
     this.ownerRangeRequest=this.cashRequest=this.reviewRequest=null;
     this.setData({...today,ownerRange:range,ownerWindow:null,financeWindow:null,profitReview:null,
       board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),finance:Dashboard.financeSummary(),
-      ownerRangeError:'',cashError:'',moreBusy:false,moreError:''});
+      ownerRangeCaption:OwnerPeriod.caption(range),ownerRangeError:'',cashError:'',moreBusy:false,moreError:''});
     return this.data.homeFinanceTab==='ledger'?this.reloadFinance(true):this.loadOwnerPeriod(false);
   },
   overview(e) {
