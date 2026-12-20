@@ -295,6 +295,7 @@ Page({
         this.__ownerDue=view.known||view.reviewCount?{asOf:selected.asOf,metric,verified}:null;
       }
       this.setData({ownerWindow:this.__ownerResult.window,ownerRangeLoading:false,
+        ownerRangeCaption:OwnerPeriod.caption(selected.range,this.__ownerResult.verified),
         board:Dashboard.homeMetrics(this.__ownerToday,this.__ownerResult,this.__ownerDue)});
     }).catch(error=>{
       if(!current())return;
