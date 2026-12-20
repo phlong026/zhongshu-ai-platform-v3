@@ -17,6 +17,12 @@ async function readContribution(row) {
   const id = accounting.id(row.id);
   const item = {id,title:row.title,owner:row.owner || '待分配',url:'/pages/admin/accounting/index?projectId='+id};
   if (!id) return {...item,value:'待核对',url:''};
+  // 后端若已随项目列表返回贡献摘要，直接使用，避免首屏重复逐项目请求。
+  const cached = row.projectContributionProfitCents ?? row.contributionProfitCents;
+  if (cached !== undefined && cached !== null) {
+    const profit = Dashboard.amount(cached,true);
+    if (profit.known) return {...item,...profit};
+  }
   try {
     const result = await http.get(basePath+'/projects/'+id+'/accounting');
     accounting.view(result,id);
@@ -55,6 +61,7 @@ Page({
   ...base,
   data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false,
     ownerRange:'month', ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
+    ownerRangeCaption:'经营/财务按所选期间 · 工程状态截至今日',
     ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
   onLoad(options={}) {
     base.onLoad.call(this, options);
