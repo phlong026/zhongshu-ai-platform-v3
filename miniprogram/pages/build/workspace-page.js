@@ -58,10 +58,11 @@ module.exports=initial=>({
    if(!this.__workspaceVisible||this.data.workspaceView!=='projects')return;
    this.syncWorkspaceScope();
    if(!http.token()||!this.canRefreshVisibleProjects()){this.__skipProjectTick=false;return;}
-   // 只在整页未变时让过一个 6 秒时隙；变更、重试、重新进入立即恢复。
+   // 低频保活，交互期间不刷新，避免列表跳动和无效请求。
    if(this.__skipProjectTick){this.__skipProjectTick=false;return;}
+   if(this.__projectInteractionAt && Date.now()-this.__projectInteractionAt<15000)return;
    return this.refreshOnline(false,true);
-  },6000);
+  },30000);
   this.__projectRefreshTimer?.unref?.();
   this.restoreWorkspaceScroll();
  },
