@@ -13,7 +13,7 @@ const tabs = counts => {
 };
 const canCreate = () => !!http.token() && canOpenMaterialPlan(require('../../../api/auth').currentApiPost());
 const empty = { materialRows:[], materialPage:0, materialMore:false, materialFirstPageOnly:false,
-  materialPageUnavailable:false, materialAppendError:'', materialLoadedCount:0 };
+  materialPageUnavailable:false, materialAppendError:'', materialLoadedCount:0, materialTotalCount:0 };
 const projectStatuses = {'在建':'IN_PROGRESS', '待开工':'PENDING_START', '待交付':'READY_DELIVER',
   '已交付':'DELIVERED', '已归档':'ARCHIVED', '待接收':'PENDING_ACCEPT'};
 const loginRequired = '请先登录后查看工程材料';
@@ -191,7 +191,7 @@ module.exports = {
             this.__materialRevision = revision;
             this.setData({ materialRows:rows, materialTabs:tabs(result.counts), materialPage:page,
               materialMore:more, materialFirstPageOnly:hasMore && !revision, materialAppendError:'',
-              materialLoadedCount:rows.length, materialPlanCreateAvailable });
+              materialLoadedCount:rows.length, materialTotalCount:totalCount, materialPlanCreateAvailable });
             if (first === 1 && request.touch === this.__scrollTouch) this.restoreWorkspaceScroll?.(true);
             return;
           }
