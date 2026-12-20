@@ -90,7 +90,7 @@ function readRecord(data,key,type,id,selected,ref){
 }
 module.exports={ranges:Calendar.ranges,validRange:Calendar.validRange,validAnchor:Calendar.validAnchor,
  numberId:Calendar.numberId,inside:Calendar.inside,unavailable:Calendar.unavailable,denied:Calendar.denied,
- labels,periodKeys,periodicKey,windowOf,canReadKey,canRead,canReadRecord,request,query,financeParams,financeWindow,metric,readOverview,readDetail,dueRef,dueQuery,readRecord,
+ labels,periodKeys,periodicKey,caption,windowOf,canReadKey,canRead,canReadRecord,request,query,financeParams,financeWindow,metric,readOverview,readDetail,dueRef,dueQuery,readRecord,
  home:(http,selected,includeCurrent)=>http.get(base,{...selected,includeCurrent},{includeHttpStatus:true}),
  details:(http,key,page,selected)=>http.get(base+'/metrics/'+encodeURIComponent(key),{...selected,page},{includeHttpStatus:true}),
  record:(http,key,type,id,selected,ref)=>http.get(base+'/metrics/'+encodeURIComponent(key)+'/record',{...selected,type,id,...ref}),
