@@ -3,7 +3,7 @@ const P=require('../../../utils/platform-engineering'); // 工程域 API 门（�
 const Access=require('../../../utils/access'),Job=require('../../../utils/organization');
 const pageSize=50;
 const Hub=require('../project-home');
-const createForm=()=>({contractId:'',name:'',customer:'',city:'',phone:'',floors:'2',area:''});
+const createForm=()=>({contractId:'',name:'',customer:'',city:'',phone:'',floors:'',area:''});
 const statuses={'在建':'IN_PROGRESS','待开工':'PENDING_START','待交付':'READY_DELIVER','已交付':'DELIVERED','已归档':'ARCHIVED','待接收':'PENDING_ACCEPT'};
 const {routeValue}=require('../../../utils/view-container');
 const scope=require('../workspace-scope');
@@ -55,7 +55,7 @@ module.exports={
     : requested||(destination==='prepare'?'待开工':'全部');
   this.setData({filter,destination,selectedLabel:labels[destination]||'',navigationIndex:destination==='materials'?9:8,mode});
  },
- showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__projectReadError=null;this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'2',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
+ showProjectList(){this.__disposed=false;this.__inactive=false;const identity=scope();if(this.__identity!==identity){this.__identity=identity;this.__projectReadError=null;this.__platRows=[];this.__projectStale=false;this.__projectRevision='';this.setData({cards:[],visibleCards:[],expandedProjects:false,incoming:[],tasks:[],creating:false,createForm:{name:'',customer:'',city:'',phone:'',floors:'',area:''},canCreate:false,readOnly:true,busy:false,error:'',loading:true});}this.refresh();
   if(this.data.creating&&this.data.filingMode==='loading'&&!this.__filingRequest)return this.searchFiling();
   },
  hideProjectList(){this.cancelProjectSearch();this.__inactive=true;this.__projectLoadGen=(this.__projectLoadGen||0)+1;this.__projectFlight=null;this.__filingRequest=null;this.setData({projectRequestPending:false});},
@@ -192,7 +192,7 @@ module.exports={
   if(!this.data.creating||this.data.busy||this.__filingConfirm||this.__disposed||this.__inactive)return;
   if(e?.type==='confirm'&&typeof e.detail?.value==='string')this.filingKeyword(e);
   const request={}, identity=scope(), {filingSelected:selected,createForm:form}=this.data;
-  if(selected&&!selected.projectId&&(form.name||form.area||form.city!==(selected.city||'')||form.floors!=='2')){
+  if(selected&&!selected.projectId&&(form.name||form.area||form.city!==(selected.city||'')||form.floors!=='')){
    const previous=this.__filingRequest;
    this.__filingConfirm=true;
    const confirmed=await new Promise(resolve=>wx.showModal({title:'重选合同？',content:'当前项目有未保存的内容，重选将清空这些填写。',confirmText:'继续重选',
@@ -226,7 +226,7 @@ module.exports={
   this.setData({filingSelected:row,createForm:{...createForm(),contractId:row.contractId,city:row.city||''},error:''});
  },
  createInput(e){const d=e.currentTarget.dataset;this.setData({['createForm.'+d.key]:e.detail.value,error:''});},
- pickCreateFloors(e){this.setData({'createForm.floors':['1','2','3','4','5'][Number(e.detail.value)]});},
+ pickCreateFloors(e){const values=['','1','2','3','4','5'];this.setData({'createForm.floors':values[Number(e.detail.value)]||''});},
  submitCreate(){if(!P.online()){wx.showToast({title:'请先登录后端账号',icon:'none'});return;}return this.submitCreateOnline();},
  async checkContractFiling(navCtx, retainTransientError=false){
   if(!navCtx||(!['boss','owner'].includes(navCtx.role)&&!Job.has(navCtx.role,'engineer')))return false;
@@ -337,7 +337,8 @@ module.exports={
    const f=this.data.createForm, selected=this.data.filingSelected;
    if(this.data.filingMode==='select'&&!selected)return this.setData({busy:false,error:'请先选择已签合同'});
    if(['idle','loading','error'].includes(this.data.filingMode))return this.setData({busy:false,error:'请先查询已签合同'});
-   const fields={name:f.name,city:f.city,floors:Number(f.floors)||2,area:f.area?Number(f.area):undefined};
+   if(!['1','2','3','4','5'].includes(String(f.floors))){this.setData({busy:false,error:'请选择建筑层数，不能用默认值代替'});return;}
+   const fields={name:f.name,city:f.city,floors:Number(f.floors),area:f.area?Number(f.area):undefined};
    const body=f.contractId?{...fields,contractId:f.contractId}:{...fields,customer:f.customer,phone:f.phone||undefined};
    const fingerprint=JSON.stringify(body);
    if(this.__filingCommand?.fingerprint!==fingerprint||this.__filingCommand?.identity!==identity) {
