@@ -204,7 +204,7 @@ test('a slow cover does not hold back another card that is already ready', async
 });
 
 
-test('an image component error retries only once automatically',async()=>{const h=harness();h.page.onShow();await flush();h.page.data.catalogCases=[{id:'9',coverAssetId:'109',coverUrl:'wxfile://bad',coverLoading:false}];const event={currentTarget:{dataset:{id:'9'}}};h.page.catalogImageError(event);await flush();h.page.catalogImageError(event);await flush();assert.equal(h.downloads.length,1);assert.equal(h.page.data.catalogCases[0].coverError,true);});
+test('an image component error retries only once automatically',async()=>{const h=harness();h.page.onShow();await flush();h.page.data.catalogCases=[{id:'9',coverAssetId:'109',coverUrl:'wxfile://bad',coverLoading:false}];const event={currentTarget:{dataset:{id:'9',asset:'109',version:''}}};h.page.catalogImageError(event);await flush();h.page.catalogImageError(event);await flush();assert.equal(h.downloads.length,1);assert.equal(h.page.data.catalogCases[0].coverError,true);});
 
 
 test('a stale catalog cover flight cannot overwrite a changed asset version', async () => {
