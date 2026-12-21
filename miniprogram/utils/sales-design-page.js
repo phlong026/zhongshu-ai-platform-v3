@@ -109,8 +109,11 @@ module.exports=()=>({
       .catch(error=>{patch({coverUrl:'',coverLoading:false,coverError:true});if(alive()&&Number(error.code||error.statusCode)===401)this.setData({catalogError:PF.errorMessageDesign(error)});}).finally(()=>{this.__coverFlights.delete(flightKey);});
   },
   catalogImageError(e) {
-    const row = this.data.catalogCases.find(item=>String(item.id)===String(e.currentTarget.dataset.id));
+    const data = e.currentTarget.dataset || {}, row = this.data.catalogCases.find(item=>String(item.id)===String(data.id));
     if(!row)return;
+    // Ignore an image error emitted by a stale src after the row asset/version changed.
+    if(String(row.coverAssetId || '') !== String(data.asset || '') ||
+      String(row.versionId || '') !== String(data.version || '')) return;
     this.setData({catalogCases:this.data.catalogCases.map(item=>item.id===row.id?Object.assign({},item,{coverUrl:'',coverError:true,coverLoading:false,_imageRetried:true}):item)});
     if (!row._imageRetried) { row._imageRetried=true; return this.loadCatalogCover(row,true); }
   },
