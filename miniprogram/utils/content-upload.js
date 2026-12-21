@@ -54,7 +54,7 @@ function putBytes(url, data, header, alive) {
       fn(value);
     };
     const cancel = () => {
-      if (isAlive(alive)) return;
+      if (settled || isAlive(alive)) return;
       // Settle first so an abort-triggered fail callback cannot mask cancellation.
       finish(reject, { cancelled: true });
       try {
