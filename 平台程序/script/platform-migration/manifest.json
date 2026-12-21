@@ -2409,6 +2409,14 @@
         "resource": "db/migration/platform-bootstrap/V20260904.002__platform_quartz.sql",
         "sha256": "67532571354d10d490cfbfdad0723b2ed03a2f142130108cc1131eed2ea53355"
       }
+    },
+    {
+      "path": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261221.1900__fr_work_reports.sql",
+      "location": "franchise",
+      "version": "20261221.1900",
+      "source_sha256": "e90028665a96d73cf2069b8d3176686d3a6709af3ede71cec0e75837ce7f7981",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
@@ -4974,6 +4982,26 @@
         "yudao-module-infra/src/main/resources/db/migration/platform/V20260905.001__zhongshu_baseline.sql"
       ],
       "runtime_verified": false
+    },
+    {
+      "name": "fr_work_report_snapshot",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id IN B_ORG；按 (tenant_id, company_id) 隔离的工作报告快照与推送回执",
+      "source_migrations": [
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261221.1900__fr_work_reports.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_work_report_delivery",
+      "owner": "B",
+      "strategy": "filtered-copy",
+      "selector": "company_id IN B_ORG；按 (tenant_id, company_id) 隔离的工作报告快照与推送回执",
+      "source_migrations": [
+        "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261221.1900__fr_work_reports.sql"
+      ],
+      "runtime_verified": false
     }
   ],
   "sequences": [
@@ -6115,6 +6143,19 @@
           }
         ],
         "limitations": "仅尚未启用规则且无新事实时准许撤销。已启用不得回退到旧版可写服务；须向前修复或隔离写入，历史不改。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261221.1900",
+        "source_migration": "domains/franchise/franchise-performance/src/main/resources/db/migration/franchise/V20261221.1900__fr_work_reports.sql",
+        "status": "NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-performance/src/main/resources/db/migration-undo/franchise/V20261221.1900__undo_fr_work_reports.sql",
+            "source_sha256": "96bbe655e0485e72554c1d440f50245b5b67616a5f4b50473bbf1655efd95266"
+          }
+        ],
+        "limitations": "仅尚未产生生产快照与推送回执时准许撤销。已启用须向前修复或关闭定时调度。",
         "execution_verified": false
       }
     ]

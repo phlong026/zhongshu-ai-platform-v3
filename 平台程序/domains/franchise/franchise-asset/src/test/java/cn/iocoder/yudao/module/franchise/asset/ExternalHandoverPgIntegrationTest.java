@@ -1843,7 +1843,12 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         when(profileService.profile(engineer.userId()))
                 .thenReturn(new UserProfile(engineer.userId(), "配对验收工程人员", null, null));
         org.springframework.test.util.ReflectionTestUtils.setField(profiles,"staffProfileService",profileService);
-        var result=runMini(client.toString(),input,projectApi,collectionApi,profiles,todoApi,
+        var workReportApi = new cn.iocoder.yudao.module.franchise.performance.controller.admin.WorkReportController();
+        org.springframework.test.util.ReflectionTestUtils.setField(workReportApi, "currentPost", currentPost);
+        org.springframework.test.util.ReflectionTestUtils.setField(workReportApi, "reports",
+                new cn.iocoder.yudao.module.franchise.performance.report.WorkReportSnapshotService(jdbc,
+                        new cn.iocoder.yudao.module.franchise.performance.report.WorkReportAggregator(jdbc, operatingReport)));
+        var result=runMini(client.toString(),input,projectApi,collectionApi,profiles,todoApi,workReportApi,
                 engineeringController(new EngPlanController(),"plans",plans),
                 engineeringController(new EngMaterialController(),"materials",materialPlans),
                 engineeringController(new EngClosureController(),"closures",engClosure),

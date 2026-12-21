@@ -21,6 +21,8 @@ public class PerformanceOrgScope {
             rule.register("fr_perf_contract_release", "company_id");
             rule.register("fr_perf_reconciliation", "company_id");
             rule.register("fr_perf_operating_snapshot", "company_id");
+            rule.register("fr_work_report_snapshot", "company_id");
+            rule.register("fr_work_report_delivery", "company_id");
         };
     }
 }
