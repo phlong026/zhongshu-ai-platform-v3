@@ -38,10 +38,10 @@ public class BusinessReceiptPortTestStub implements BusinessReceiptPort {
                 throw new IllegalStateException("交易号已被永久占用（fr_fin_txn_no）: " + txn);
             }
         }
-        jdbc.update("INSERT INTO fr_fin_receipt (id, company_id, customer_id, source_type, source_ref, name, "
+        jdbc.update("INSERT INTO fr_fin_receipt (id, company_id, customer_id, project_id, source_type, source_ref, name, "
                         + "amount_cents, status, received_date, registrar_user_id, method, transaction_no) "
-                        + "VALUES (?, ?, ?, 'business', ?, ?, ?, '已登记', ?, ?, ?, ?)",
-                id, post.orgId(), cmd.customerId(), cmd.sourceRef(), cmd.name(),
+                        + "VALUES (?, ?, ?, ?, 'business', ?, ?, ?, '已登记', ?, ?, ?, ?)",
+                id, post.orgId(), cmd.customerId(), cmd.projectId(), cmd.sourceRef(), cmd.name(),
                 cmd.amountCents(), cmd.receivedDate(), post.userId(),
                 cmd.method() == null || cmd.method().isBlank() ? "bank" : cmd.method(), txn);
         return new BusinessReceiptSaved(id, false);

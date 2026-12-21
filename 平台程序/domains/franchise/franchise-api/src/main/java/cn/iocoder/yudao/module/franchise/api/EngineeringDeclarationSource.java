@@ -4,6 +4,33 @@ package cn.iocoder.yudao.module.franchise.api;
 public final class EngineeringDeclarationSource {
     private EngineeringDeclarationSource() {}
 
+    /**
+     * Join to declaration d and stage s. Only the issuing store's original event can
+     * establish a project. Repeated events must agree, even for an unfrozen contract.
+     */
+    public static final String ORIGINAL_PROJECT = """
+            LEFT JOIN LATERAL (
+                SELECT count(*) > 0 AS engineering,
+                       CASE WHEN count(DISTINCT e.payload::jsonb->>'projectId') = 1 AND bool_and((
+                           e.actor_user_id=d.applicant_user_id AND e.actor_role_code IN ('engineer','project-manager')
+                           AND e.payload::jsonb->>'projectId' IS NOT NULL
+                           AND e.payload::jsonb->>'stageId'=s.id::text
+                           AND e.payload::jsonb->>'stage'=s.stage
+                           AND e.payload::jsonb->>'planVersion'=s.plan_version::text
+                           AND e.payload::jsonb->>'amountCents'=d.amount_cents::text
+                       ) IS TRUE) THEN min(e.payload::jsonb->>'projectId') END AS project_id
+                FROM pf_command_event e
+                WHERE e.domain='franchise' AND e.aggregate_type='fr-eng-project' AND e.command='eng-collection-declare'
+                    AND e.org_id=d.company_id AND e.aggregate_id=d.id
+            ) evidence ON true
+            LEFT JOIN fr_eng_project original_project ON original_project.company_id=d.company_id
+                AND original_project.customer_id=s.customer_id AND original_project.id::text=evidence.project_id
+                AND (original_project.sale_contract_id IS NULL OR original_project.sale_contract_id=s.contract_id)
+                AND EXISTS (SELECT 1 FROM fr_sale_contract original_contract
+                    WHERE original_contract.id=s.contract_id AND original_contract.company_id=d.company_id
+                      AND original_contract.customer_id=s.customer_id)
+            """;
+
     /** Parameters: current company, original applicant. Append additional conjuncts for exact source IDs. */
     public static final String RETURNED = """
             SELECT d.id::text AS id, s.id::text AS "stageId", s.stage, s.plan_version AS "planVersion",

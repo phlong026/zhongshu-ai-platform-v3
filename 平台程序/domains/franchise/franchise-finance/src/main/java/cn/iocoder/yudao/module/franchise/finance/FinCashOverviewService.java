@@ -91,7 +91,10 @@ public class FinCashOverviewService {
         """ + ContractCashSql.ATTRIBUTION + """
         , receipt_context AS (
           SELECT r.*, a.contract_id, a.stage_id, a.engineering_collection_id, a.contract_cents,
-                 CASE WHEN a.contract_id IS NOT NULL THEN COALESCE(direct_contract.id, cp.project_id)
+                 -- A confirmed engineering claim can originate before the project's contract is frozen.
+                 CASE WHEN r.source_type='business' AND r.source_ref LIKE 'sale:%' AND r.project_id IS NOT NULL
+                      THEN original_project.id
+                      WHEN a.contract_id IS NOT NULL THEN COALESCE(direct_contract.id, cp.project_id)
                       ELSE COALESCE(a.engineering_project_id,b.project_id,r.project_id) END routed_project,
                  b.id routed_book, b.name book_name
           FROM fr_fin_receipt r
@@ -99,6 +102,10 @@ public class FinCashOverviewService {
           LEFT JOIN fr_fin_book b ON b.id=r.book_id AND b.company_id=r.company_id
           LEFT JOIN fr_eng_project direct_contract ON direct_contract.company_id=r.company_id
             AND direct_contract.sale_contract_id=a.contract_id AND direct_contract.id=COALESCE(b.project_id,r.project_id)
+          LEFT JOIN fr_eng_project original_project ON original_project.company_id=r.company_id AND original_project.id=r.project_id
+            AND original_project.customer_id=r.customer_id AND r.customer_id=a.customer_id
+            AND split_part(r.source_ref,':',2)=a.contract_id::text
+            AND (original_project.sale_contract_id IS NULL OR original_project.sale_contract_id=a.contract_id)
           LEFT JOIN LATERAL (
               SELECT min(p.id) project_id FROM fr_eng_project p
               WHERE p.company_id=r.company_id AND p.sale_contract_id=a.contract_id HAVING count(*)=1

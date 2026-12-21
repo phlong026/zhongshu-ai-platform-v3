@@ -18,8 +18,16 @@ public interface BusinessReceiptPort {
     BusinessReceiptSaved replayBySourceRef(PostSnapshot post, String sourceRef);
 
     record BusinessReceipt(long customerId, String sourceRef, String name, long amountCents,
-                           String method, String transactionNo, LocalDate receivedDate,Long voucherFileId,String accountName) {
-        public BusinessReceipt(long customerId,String sourceRef,String name,long amountCents,String method,String transactionNo,LocalDate receivedDate){this(customerId,sourceRef,name,amountCents,method,transactionNo,receivedDate,null,null);}
+                           String method, String transactionNo, LocalDate receivedDate,Long voucherFileId,
+                           String accountName,Long projectId) {
+        public BusinessReceipt(long customerId,String sourceRef,String name,long amountCents,String method,
+                               String transactionNo,LocalDate receivedDate,Long voucherFileId,String accountName) {
+            this(customerId,sourceRef,name,amountCents,method,transactionNo,receivedDate,voucherFileId,accountName,null);
+        }
+        public BusinessReceipt(long customerId,String sourceRef,String name,long amountCents,String method,
+                               String transactionNo,LocalDate receivedDate) {
+            this(customerId,sourceRef,name,amountCents,method,transactionNo,receivedDate,null,null,null);
+        }
     }
 
     record BusinessReceiptSaved(long receiptId, boolean replayed) {
