@@ -4,7 +4,8 @@ import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,21 +57,24 @@ public class PerfDashboardService {
     public Map<String, Object> dashboard(PostSnapshot post, String period) {
         requirePeriod(period);
         long org = post.orgId();
-        String from = monthStart(period);
-        String to = monthEndExclusive(period);
+        // Bind absolute boundaries so database session time zones cannot move a record across months.
+        var start = YearMonth.parse(period).atDay(1);
+        var zone = ZoneId.of(PerfMetrics.SHANGHAI_ZONE_ID);
+        var from = start.atStartOfDay(zone).toOffsetDateTime();
+        var to = start.plusMonths(1).atStartOfDay(zone).toOffsetDateTime();
 
         Map<String, Long> customerByStatus = countByStatus(
                 "SELECT status, COUNT(*) AS cnt FROM fr_customer WHERE company_id = ? "
-                        + "AND create_time >= ?::timestamptz AND create_time < ?::timestamptz GROUP BY status",
+                        + "AND create_time >= ? AND create_time < ? GROUP BY status",
                 CUSTOMER_STATUSES, org, from, to);
         long newLeads = count("SELECT COUNT(*) FROM fr_lead WHERE company_id = ? "
-                + "AND create_time >= ?::timestamptz AND create_time < ?::timestamptz", org, from, to);
+                + "AND create_time >= ? AND create_time < ?", org, from, to);
         Map<String, Long> engineeringByStatus = countByStatus(
                 "SELECT status, COUNT(*) AS cnt FROM fr_eng_project WHERE company_id = ? "
-                        + "AND create_time >= ?::timestamptz AND create_time < ?::timestamptz GROUP BY status",
+                        + "AND create_time >= ? AND create_time < ? GROUP BY status",
                 ENGINEERING_STATUSES, org, from, to);
         long serviceCommissions = count("SELECT COUNT(*) FROM fr_design_remote_command WHERE org_id = ? "
-                + "AND operation = ? AND created_at >= ?::timestamptz AND created_at < ?::timestamptz",
+                + "AND operation = ? AND created_at >= ? AND created_at < ?",
                 org, DESIGN_CREATE_PROJECT, from, to);
 
         Map<String, Object> crm = new LinkedHashMap<>();
@@ -121,15 +125,5 @@ public class PerfDashboardService {
             // 错误码模板无占位符：不传 params，避免 doFormat 记录 ERROR 日志并丢自定义提示。
             throw exception(PERF_PERIOD_INVALID);
         }
-    }
-
-    /** 与 PerfMetrics.monthStart 同口径（本地月首日）。 */
-    private static String monthStart(String period) {
-        return period + "-01 00:00:00";
-    }
-
-    /** 与 PerfMetrics.monthEndExclusive 同口径（次月首日，半开区间）。 */
-    private static String monthEndExclusive(String period) {
-        return LocalDate.parse(period + "-01").plusMonths(1) + " 00:00:00";
     }
 }
