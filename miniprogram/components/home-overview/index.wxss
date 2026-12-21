@@ -59,8 +59,7 @@
 .business-period-card .large .metric-unit{font-size:24rpx}
 .business-period-card .metric-value{font-size:32rpx;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .business-period-card .metric-unit{font-size:21rpx;flex:none}
-.business-period-card .overview-status{height:0;min-height:0;margin:0}
-.business-period-card .overview-status.active{height:38rpx;min-height:38rpx;margin-bottom:4rpx}
+.business-period-card .overview-status,.business-period-card .overview-status.active{height:28rpx;min-height:28rpx;margin:0;line-height:1.2}
 .business-period-card .metric-caption{min-height:0;font-size:20rpx;line-height:1.25;margin-top:1rpx;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .business-period-card .follow-strip{margin-top:8rpx;padding:7rpx 6rpx}
 .business-period-card .follow-strip .follow-button{min-height:42rpx;font-size:23rpx}
