@@ -10,11 +10,14 @@ const engineeringWorkspace = read('miniprogram/pages/build/workspace-page.js');
 if (!/const BOOK_REFRESH_MS=30000;/.test(financeDesk)) {
   throw new Error('finance desk must declare BOOK_REFRESH_MS=30000');
 }
-if (!/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},BOOK_REFRESH_MS\);/.test(financeDesk)) {
-  throw new Error('finance desk must use BOOK_REFRESH_MS for ledger polling');
+if (!/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?this\.canRefreshVisibleBook\(\)[\s\S]*?this\.loadBookLedger\(true\)[\s\S]*?\},BOOK_REFRESH_MS\);/.test(financeDesk)) {
+  throw new Error('finance desk must use guarded BOOK_REFRESH_MS polling');
 }
 if (/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},6000\);/.test(financeDesk)) {
   throw new Error('finance desk still has 6s ledger polling');
+}
+if (!/onShow\(\)[\s\S]*?loadBookLedger\(false,round\)/.test(financeDesk)) {
+  throw new Error('finance desk must keep immediate onShow ledger loading');
 }
 if (!/clearInterval\(this\.__bookRefreshTimer\)/.test(financeDesk)) {
   throw new Error('finance desk must clear ledger polling when hidden/unloaded');
