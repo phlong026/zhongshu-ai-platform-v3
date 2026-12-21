@@ -82,6 +82,21 @@ public class CommissionQueryAdapter implements CommissionQueryPort {
                     rs.getString("status"), rs.getObject("handover_version", Integer.class),
                     rs.getString("packet_status")));
         }, args.toArray());
+        var directIds = ids.stream().filter(id -> !result.containsKey(id)).toList();
+        if (!directIds.isEmpty()) {
+            var directArgs = new java.util.ArrayList<Object>(java.util.List.of(ExternalCommissionService.tenant(), companyId));
+            directArgs.addAll(directIds);
+            jdbc.query("""
+                    SELECT DISTINCT ON (h.customer_id) h.customer_id,h.company_id,h.version,h.status
+                    FROM fr_customer_engineering_handover h JOIN system_dept d ON d.id=h.company_id
+                    WHERE h.tenant_id=? AND h.company_id=? AND d.status=0 AND d.deleted=0
+                      AND h.customer_id IN (
+                    """ + String.join(",", java.util.Collections.nCopies(directIds.size(), "?")) + ") ORDER BY h.customer_id,h.version DESC", rs -> {
+                String status = rs.getString("status");
+                result.putIfAbsent(rs.getLong("customer_id"), new CustomerHandover(rs.getLong("company_id"), 0L,
+                        status, rs.getObject("version", Integer.class), status));
+            }, directArgs.toArray());
+        }
         return result;
     }
 

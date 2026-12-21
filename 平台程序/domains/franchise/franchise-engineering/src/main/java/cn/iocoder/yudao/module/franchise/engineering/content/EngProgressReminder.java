@@ -17,10 +17,10 @@ public class EngProgressReminder {
     public int scanAt(LocalDate today){
         var rows=jdbc.queryForList("""
             SELECT n.id,n.project_id,n.name,n.delay_reason,n.delay_owner_user_id,n.recovery_date,
-              (?::date-COALESCE(n.baseline_end_date,n.end_date)) AS days,
+              (?::date-COALESCE(n.end_date,n.baseline_end_date)) AS days,
               p.company_id,p.name AS project_name,p.manager_user_id,p.assigned_engineer_user_id
             FROM fr_eng_plan_node n JOIN fr_eng_project p ON p.id=n.project_id AND p.company_id=n.company_id
-            WHERE n.status<>'DONE' AND COALESCE(n.baseline_end_date,n.end_date)<?
+            WHERE n.status<>'DONE' AND COALESCE(n.end_date,n.baseline_end_date)<?
               AND p.status NOT IN('ARCHIVED','DELIVERED','SETTLED')
               AND NOT EXISTS(SELECT 1 FROM fr_eng_closure c WHERE c.project_id=p.id AND c.delivered_at IS NOT NULL)
             """,today,today);

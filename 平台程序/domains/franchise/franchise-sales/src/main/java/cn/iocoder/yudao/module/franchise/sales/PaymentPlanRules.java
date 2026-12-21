@@ -14,9 +14,21 @@ public final class PaymentPlanRules {
 
     public static final Set<String> TRIGGERS = Set.of("ON_SIGN", "BEFORE_START", "NODE_COMPLETED", "ON_FINISH", "DATE", "MANUAL");
     public record Input(Long stageId, String label, Long amountCents, Integer ratioBps,
-                        LocalDate dueDate, String trigger, Integer nodeIndex) {}
+                        LocalDate dueDate, String trigger, Integer nodeIndex,
+                        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                        Boolean afterDelivery) {
+        public Input(Long stageId, String label, Long amountCents, Integer ratioBps,
+                     LocalDate dueDate, String trigger, Integer nodeIndex) {
+            this(stageId, label, amountCents, ratioBps, dueDate, trigger, nodeIndex, null);
+        }
+    }
     public record Stage(Long stageId, String label, long amountCents, Integer ratioBps,
-                        LocalDate dueDate, String trigger, Integer nodeIndex, int sequence) {}
+                        LocalDate dueDate, String trigger, Integer nodeIndex, int sequence, boolean afterDelivery) {
+        public Stage(Long stageId, String label, long amountCents, Integer ratioBps,
+                     LocalDate dueDate, String trigger, Integer nodeIndex, int sequence) {
+            this(stageId, label, amountCents, ratioBps, dueDate, trigger, nodeIndex, sequence, "ON_FINISH".equals(trigger));
+        }
+    }
 
     public static List<Stage> normalize(long total, List<Input> input) {
         if (total <= 0 || total > SaleQuoteMath.MAX_AMOUNT || input == null || input.isEmpty() || input.size() > 20) {
@@ -44,6 +56,13 @@ public final class PaymentPlanRules {
                     || (!"NODE_COMPLETED".equals(trigger) && row.nodeIndex() != null)) {
                 throw invalid("请填写有效的付款到期条件、日期或工程节点");
             }
+            boolean afterDelivery = row.afterDelivery() != null ? row.afterDelivery() : "ON_FINISH".equals(trigger);
+            if (afterDelivery && !Set.of("ON_FINISH", "DATE", "MANUAL").contains(trigger)) {
+                throw invalid("仅完工时、指定日期或待约定节点可标记为交付后支付");
+            }
+            if ("ON_FINISH".equals(trigger) && Boolean.FALSE.equals(row.afterDelivery())) {
+                throw invalid("工程完工付款节点默认属于交付后支付，不可取消");
+            }
             long amount;
             if (percentages) {
                 if (row.amountCents() != null || row.ratioBps() == null || row.ratioBps() <= 0 || row.ratioBps() > 10000) {
@@ -58,7 +77,7 @@ public final class PaymentPlanRules {
             if (amount <= 0 || amount > total) throw invalid("付款节点金额须大于 0 且不超过合同总额");
             sum = Math.addExact(sum, amount);
             result.add(new Stage(row.stageId(), row.label().trim(), amount, row.ratioBps(), row.dueDate(),
-                    trigger, row.nodeIndex(), i + 1));
+                    trigger, row.nodeIndex(), i + 1, afterDelivery));
         }
         if (percentages && ratios != 10000) throw invalid("付款比例之和必须为 100%");
         if (sum != total) throw invalid("付款节点金额之和必须等于合同总额");

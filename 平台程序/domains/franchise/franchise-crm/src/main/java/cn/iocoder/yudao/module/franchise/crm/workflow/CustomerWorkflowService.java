@@ -135,7 +135,8 @@ public class CustomerWorkflowService {
         inputFields.remove("referenceCaseName"); // the catalog, not the caller, supplies the persisted display name
         // 只有请求里明确的 nextFollowOn 才改客户的下次跟进日期。第 1 步升级前的“下次联系”是八步自己的日期，
         // 不并入（与小程序 PR #287 一致：客户列表的提醒只认客户的下次跟进日期）。
-        return new SaveCommand(normalized.revision(), normalized.occurredOn(), normalized.note(), inputFields, normalized.attachments(), normalized.nextFollowOn(), request.expectedNextFollowOn());
+        return new SaveCommand(normalized.revision(), normalized.occurredOn(), normalized.note(), inputFields, normalized.attachments(),
+                normalized.nextFollowOn(), request.expectedNextFollowOn(), Boolean.TRUE.equals(request.clearNextFollowOn()) ? Boolean.TRUE : null);
     }
 
     private void saveDraft(PostSnapshot post, CustomerDO customer, Step step, SaveCommand request, SaveCommand input, String key) {
@@ -146,9 +147,10 @@ public class CustomerWorkflowService {
         requireActive(workflow);
         var previous = reads.step(workflow.tenantId(), workflow.companyId(), workflow.id(), step);
         if (previous != null && "COMPLETED".equals(previous.status())) throw conflict("请先重开已完成步骤，再补充或更正资料");
-        // 跟进记录可直接更新客户的约定，不一定推进八步 revision。始终在客户锁内核对。
+        // 跟进记录可直接更新或显式清空客户的约定，不一定推进八步 revision。始终在客户锁内核对。
         LocalDate next = input.nextFollowOn();
-        if (next != null && input.expectedNextFollowOn() != null) {
+        boolean clearNext = next == null && Boolean.TRUE.equals(input.clearNextFollowOn());
+        if ((next != null || clearNext) && input.expectedNextFollowOn() != null) {
             String current = customer.getNextVisitDate() == null ? "" : customer.getNextVisitDate().toString();
             if (!current.equals(input.expectedNextFollowOn())) throw conflict("客户下次跟进日期已变更，请刷新后核对");
         } else if (next != null && previous != null && next.equals(previous.nextFollowOn())
@@ -205,12 +207,11 @@ public class CustomerWorkflowService {
                 """, workflow.id(), workflow.tenantId(), workflow.companyId(), step.name(), stepRevision,
                 input.occurredOn(), input.note(), JsonUtils.toJsonString(fields), JsonUtils.toJsonString(input.attachments()), input.nextFollowOn());
         record(post, workflow, step, "SAVE", input.occurredOn(), input.note(), fields, input.attachments(), input.nextFollowOn(), fingerprint, key);
-        touch(customer, next);
+        touch(customer, next, clearNext);
     }
 
     /**
-     * 完成本步不重新登记跟进日期，步骤保留原约定快照。是否必填目前由小程序把关：已发布的八步页版本不带该字段，
-     * 服务端此时强制会让它无法完成步骤；旧版本退出后在清理批改为服务端必填。
+     * 完成本步不重新登记跟进日期，步骤保留原约定快照；下次跟进日期当前前后端均为选填（填写时不得早于今天）。
      */
     @Transactional(rollbackFor = Exception.class)
     public View complete(PostSnapshot post, long customerId, String code, long revision, String key) {
@@ -346,7 +347,7 @@ public class CustomerWorkflowService {
 
     /**
      * 流失：必选原因，“其他”须自填说明，约定日期清空，不再进入待跟进。
-     * 暂缓：必填原因和晚于今天的再联系日期，到期自动回到待跟进。恢复：下次跟进日期落到今天。
+     * 暂缓：必填原因和晚于今天的再联系日期，到期后保留在“预约跟进”并标记“暂缓到期”，不自动恢复也不进催办。恢复：下次跟进日期落到今天。
      */
     @Transactional(rollbackFor = Exception.class)
     public View status(PostSnapshot post, long customerId, StatusCommand request, String key) {
@@ -466,12 +467,18 @@ public class CustomerWorkflowService {
 
     /** 客户表上的跟进投影只在这里写：最近跟进时间与“已跟进”状态；只有带了日期才改下次跟进日期。 */
     void touch(CustomerDO customer, LocalDate nextFollowOn) {
+        // 保留兼容重载；显式清空时由 clearNextFollowOn 驱动将客户表预约日期置空。
+        touch(customer, nextFollowOn, false);
+    }
+
+    void touch(CustomerDO customer, LocalDate nextFollowOn, boolean clearNextFollowOn) {
         LambdaUpdateWrapper<CustomerDO> update = new LambdaUpdateWrapper<CustomerDO>()
                 .eq(CustomerDO::getId, customer.getId())
                 .set(CustomerDO::getLastFollowAt, OffsetDateTime.now())
                 .set(CustomerDO::getUpdateTime, OffsetDateTime.now())
                 .setSql("status = CASE WHEN status = 'REGISTERED' THEN 'FOLLOWING' ELSE status END");
         if (nextFollowOn != null) update.set(CustomerDO::getNextVisitDate, nextFollowOn);
+        else if (clearNextFollowOn) update.set(CustomerDO::getNextVisitDate, null);
         customerMapper.update(null, update);
     }
 

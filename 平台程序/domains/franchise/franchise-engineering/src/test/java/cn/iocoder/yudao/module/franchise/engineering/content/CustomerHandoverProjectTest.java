@@ -31,17 +31,20 @@ class CustomerHandoverProjectTest {
             var dataSource = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
             var tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
             var db = new JdbcTemplate(dataSource);
-            db.execute("CREATE TABLE fr_eng_project(id BIGINT,company_id BIGINT,customer_id BIGINT,sale_contract_id BIGINT,drawing_version VARCHAR,update_time TIMESTAMP)");
+            db.execute("CREATE TABLE fr_eng_project(id BIGINT,company_id BIGINT,customer_id BIGINT,sale_contract_id BIGINT,drawing_version VARCHAR,revision BIGINT,update_time TIMESTAMP)");
             db.execute("CREATE TABLE fr_sale_contract(id BIGINT,company_id BIGINT,customer_id BIGINT,status VARCHAR,deleted BOOLEAN)");
             db.execute("CREATE TABLE fr_eng_document(company_id BIGINT,project_id BIGINT,file_ref VARCHAR,kind VARCHAR)");
-            db.update("INSERT INTO fr_eng_project VALUES(4,1,2,3,'V1',CURRENT_TIMESTAMP)");
+            db.update("INSERT INTO fr_eng_project VALUES(4,1,2,3,'V1',1,CURRENT_TIMESTAMP)");
             db.update("INSERT INTO fr_sale_contract VALUES(3,1,2,'SIGNED',false)");
             db.update("INSERT INTO fr_eng_document VALUES(1,4,'original','DOCUMENT'),(1,4,'previous','CUSTOMER_HANDOVER')");
             var projects=mock(FrEngProjectMapper.class);
             var project=new FrEngProjectDO().setId(4L).setCompanyId(1L).setCustomerId(2L).setSaleContractId(3L)
-                    .setSourceCustomerHandoverId(5L).setManagerUserId(7L).setSourceType(FrEngProjectDO.SOURCE_MANUAL);
+                    .setSourceCustomerHandoverId(5L).setManagerUserId(7L).setSourceType(FrEngProjectDO.SOURCE_MANUAL).setRevision(1L);
             when(projects.selectByCustomerHandover(1,5)).thenReturn(List.of(project));
             when(projects.lockById(4)).thenReturn(project);
+            when(projects.updateByRevision(eq(4L), anyLong(), any())).thenAnswer(invocation ->
+                    db.update("UPDATE fr_eng_project SET revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=? AND revision=?",
+                            new Object[]{invocation.getArgument(0), invocation.getArgument(1)}));
             var docs=mock(FrEngDocumentMapper.class);
             when(docs.insert(any(FrEngDocumentDO.class))).thenAnswer(invocation -> {
                 FrEngDocumentDO row=invocation.getArgument(0);
@@ -62,9 +65,11 @@ class CustomerHandoverProjectTest {
                 assertThat(projectId).isEqualTo(4L);
             }
             assertThat(db.queryForList("SELECT file_ref FROM fr_eng_document",String.class)).containsExactlyInAnyOrder("original","1101");
+            assertThat(db.queryForObject("SELECT revision FROM fr_eng_project WHERE id=4",Long.class)).isEqualTo(3L);
             db.update("UPDATE fr_sale_contract SET status='VOIDED' WHERE id=3");
             assertThatThrownBy(()->tx.execute(status -> port.receiveFromCustomerHandover(post,command))).hasMessageContaining("已签正式施工合同");
             assertThat(db.queryForList("SELECT file_ref FROM fr_eng_document",String.class)).containsExactlyInAnyOrder("original","1101");
+            assertThat(db.queryForObject("SELECT revision FROM fr_eng_project WHERE id=4",Long.class)).isEqualTo(3L);
             verify(projects,never()).selectByCommission(anyLong(),anyLong());
         }
     }

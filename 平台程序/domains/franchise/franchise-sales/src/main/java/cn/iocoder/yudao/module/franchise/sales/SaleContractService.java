@@ -38,6 +38,7 @@ import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorC
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.REFERENCE_INVALID;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_NOT_SIGNED;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_PENDING_DECLARATION;
+import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.CONTRACT_LINKED_PROJECT;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.DECLARATION_VOIDED_CONTRACT;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_ALREADY_PAID;
 import static cn.iocoder.yudao.module.franchise.sales.enums.FranchiseSalesErrorCodes.STAGE_AMOUNT_EXCEED;
@@ -214,7 +215,7 @@ public class SaleContractService {
                 .setCustomerId(contract.getCustomerId()).setContractId(contract.getId()).setStage("STAGE_" + id)
                 .setLabel(stage.label()).setSequence(stage.sequence()).setAmountCents(stage.amountCents())
                 .setRatioBps(stage.ratioBps()).setDueDate(stage.dueDate()).setTriggerType(stage.trigger())
-                .setTriggerNodeIndex(stage.nodeIndex()).setAfterDelivery("ON_FINISH".equals(stage.trigger()))
+                .setTriggerNodeIndex(stage.nodeIndex()).setAfterDelivery(stage.afterDelivery())
                 .setPlanVersion(version).setStatus(STATUS_PENDING).setDeleted(false));
     }
 
@@ -286,7 +287,7 @@ public class SaleContractService {
                       trigger_type=?,trigger_node_index=?,plan_version=?,status=?,after_delivery=?
                     WHERE id=? AND company_id=? AND contract_id=? AND NOT deleted
                     """,row.label(),row.sequence(),row.amountCents(),row.ratioBps(),row.dueDate(),row.trigger(),row.nodeIndex(),version,
-                        net >= row.amountCents() ? "SETTLED" : net > 0 ? "OPEN" : "PENDING","ON_FINISH".equals(row.trigger()),row.stageId(),post.orgId(),contractId);
+                        net >= row.amountCents() ? "SETTLED" : net > 0 ? "OPEN" : "PENDING",row.afterDelivery(),row.stageId(),post.orgId(),contractId);
             }
         }
         contracts.updateById(new SaleContractDO().setId(contractId).setTotalCents(cmd.totalCents())
@@ -487,6 +488,9 @@ public class SaleContractService {
                 """,Boolean.class,post.orgId(),contractId))) {
             throw exception(CONTRACT_PENDING_DECLARATION);
         }
+        if (hasPendingHandover(post.orgId(), contractId)) {
+            throw exception(CONTRACT_LINKED_PROJECT);
+        }
         contract.setStatus(STATUS_VOIDED);
         RevisionsUpdate(contract);
         // PENDING stage 软删；PAID 不动（资金事实不回滚，退款走 B1 退款链）
@@ -496,6 +500,34 @@ public class SaleContractService {
         commands.record(post, "fr-sale-contract", contract.getId(), contract.getRevision(),
                 "sale-contract-void", input, idempotencyKey);
         return contract;
+    }
+
+    private boolean hasPendingHandover(long companyId, long contractId) {
+        String contractIdText = Long.toString(contractId);
+        // Only block PENDING handovers; already-accepted/settled projects retain the existing void-with-warning contract.
+        if (tableExists("fr_customer_engineering_handover")
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM fr_customer_engineering_handover h
+                        WHERE h.company_id=? AND h.status='PENDING'
+                          AND h.frozen->'paymentPlan'->>'contractId'=?
+                    )
+                    """, Boolean.class, companyId, contractIdText))) {
+            return true;
+        }
+        return tableExists("fr_commission_handover")
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM fr_commission_handover ch
+                        WHERE ch.company_id=? AND ch.status='PENDING'
+                          AND ch.payment_plan_snapshot->>'contractId'=?
+                    )
+                    """, Boolean.class, companyId, contractIdText));
+    }
+
+    private boolean tableExists(String tableName) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT to_regclass(?) IS NOT NULL", Boolean.class, tableName));
     }
 
     // ========== 回款办理（collect，写通 B1） ==========

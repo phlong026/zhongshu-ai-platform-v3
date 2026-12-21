@@ -177,7 +177,7 @@ class FranchiseTodoProviderTest extends CommissionPgIntegrationTest {
                 System.nanoTime(), store.orgId(), store.orgId(), lost);
         assertThat(todos(salesA1)).filteredOn(t -> t.key().equals("franchise:reconsult:" + lost)).singleElement().satisfies(t -> {
             assertThat(t.title()).isEqualTo("「陈先生」流失客户再次咨询，待确认是否恢复");
-            assertThat(t.appPath()).isEqualTo("/pages/workflow/index?view=customer&id=" + lost + "&tab=1");
+            assertThat(t.appPath()).isEqualTo("/pages/customer-flow/index?customerId=" + lost);
         });
         jdbc.update("UPDATE fr_customer_workflow SET reconsulted_at=NULL WHERE customer_id=?", lost);
         assertThat(todos(salesA1)).extracting(TodoItem::key).doesNotContain("franchise:reconsult:" + lost);

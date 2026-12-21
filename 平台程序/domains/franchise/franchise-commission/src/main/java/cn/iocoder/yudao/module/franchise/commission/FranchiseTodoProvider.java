@@ -116,7 +116,7 @@ public class FranchiseTodoProvider implements TodoProvider {
         }
         for (CustomerDO customer : customers.listReconsulted(post)) {
             items.add(item("reconsult:" + customer.getId(), "「" + customer.getName() + "」流失客户再次咨询，待确认是否恢复",
-                    "LOST", null, true, followupPage(customer), customer.getUpdateTime()));
+                    "LOST", null, true, flowPage(customer), customer.getUpdateTime()));
         }
         // 设计岗位退役后委托走外部委托登记（八步 05/06 步入口），不再按参考预算催办内部设计委托。
     }

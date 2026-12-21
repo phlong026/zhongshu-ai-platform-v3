@@ -1007,12 +1007,12 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(sales, () -> customers.listStale(sales, day))).isEmpty();
         assertThat(as(sales, () -> customers.page(sales, page, null, null, null, CustomerMapper.FollowFilter.DUE).getList())).isEmpty();
         assertThat(as(sales, () -> customers.page(sales, page, null, null, null, CustomerMapper.FollowFilter.APPOINTMENTS).getList()))
-                .extracting(CustomerDO::getId).containsExactly(ids.get(2));
+                .extracting(CustomerDO::getId).containsExactly(ids.get(0), ids.get(1), ids.get(2));
 
         var summary = as(sales, () -> customers.followSummary(sales));
         assertThat(summary.due()).isZero();
         assertThat(summary.overdue()).isZero();
-        assertThat(summary.appointments()).isEqualTo(1);
+        assertThat(summary.appointments()).isEqualTo(3);
         assertThat(summary.paused()).isEqualTo(3);
     }
 

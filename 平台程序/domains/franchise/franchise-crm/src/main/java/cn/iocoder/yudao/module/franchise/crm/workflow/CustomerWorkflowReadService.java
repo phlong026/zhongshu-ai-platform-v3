@@ -231,7 +231,8 @@ public class CustomerWorkflowReadService {
                     Map<String, Object> fields = new LinkedHashMap<>(fact == null ? Map.of() : fact.fields());
                     var handover = handovers.get(customer.getId());
                     if (code == Step.START && handover != null) {
-                        fields.put("commissionId", Long.toString(handover.commissionId()));
+                        if (handover.commissionId() > 0) fields.put("commissionId", Long.toString(handover.commissionId()));
+                        else fields.putIfAbsent("handoverMode", "CUSTOMER_DIRECT");
                         fields.put("commissionStatus", handover.status());
                         fields.put("handoverVersion", handover.version());
                         fields.put("handoverStatus", handover.packetStatus());

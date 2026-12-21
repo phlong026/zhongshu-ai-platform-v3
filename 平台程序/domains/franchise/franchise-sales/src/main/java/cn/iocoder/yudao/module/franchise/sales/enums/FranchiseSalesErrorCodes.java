@@ -21,5 +21,6 @@ public interface FranchiseSalesErrorCodes {
     ErrorCode DELIVERY_WRITE_RETIRED = new ErrorCode(1_113_000_012, "旧交付仅供历史查询，请在原工程记录施工交付");
     ErrorCode CONTRACT_PENDING_DECLARATION = new ErrorCode(1_113_000_013, "合同还有待核收款，请财务核对原单后再作废");
     ErrorCode DECLARATION_VOIDED_CONTRACT = new ErrorCode(1_113_000_014, "原合同已作废，申报待核对，不能直接确认到账");
+    ErrorCode CONTRACT_LINKED_PROJECT = new ErrorCode(1_113_000_015, "合同存在待接收的工程移交包，请先退回或处理移交包后再作废");
 
 }

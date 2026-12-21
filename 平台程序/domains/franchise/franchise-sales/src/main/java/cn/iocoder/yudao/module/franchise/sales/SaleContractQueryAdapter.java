@@ -66,7 +66,8 @@ public class SaleContractQueryAdapter implements SaleContractQueryPort {
         if (contract==null || contract.getCompanyId()!=post.orgId() || !SaleContractDO.STATUS_SIGNED.equals(contract.getStatus())) return null;
         var plan=stages.selectByContract(contractId).stream().filter(s -> !Boolean.TRUE.equals(s.getDeleted()))
                 .map(s -> new PaymentStage(s.getId(),s.getStage(),SaleContractService.displayLabel(s),s.getSequence(),
-                        s.getAmountCents(),s.getRatioBps(),s.getDueDate(),s.getTriggerType(),s.getTriggerNodeIndex())).toList();
+                        s.getAmountCents(),s.getRatioBps(),s.getDueDate(),s.getTriggerType(),s.getTriggerNodeIndex(),
+                        Boolean.TRUE.equals(s.getAfterDelivery()))).toList();
         return new PaymentPlan(contract.getId(),contract.getRevision(),contract.getPaymentPlanVersion(),contract.getTotalCents(),contract.getAssetId(),plan);
     }
 }
