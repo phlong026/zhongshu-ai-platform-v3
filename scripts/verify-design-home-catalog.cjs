@@ -220,3 +220,12 @@ test('a stale catalog cover flight cannot overwrite a changed asset version', as
   second.resolve({downloadUrl:'wxfile://new-cover'}); await flush();
   assert.equal(h.page.data.catalogCases[0].coverUrl,'wxfile://new-cover');
 });
+
+
+test('a stale image error is ignored after the catalog row changes asset identity', () => {
+  const h=harness();
+  h.page.data.catalogCases=[{id:'9',coverAssetId:'new-asset',versionId:'v2',coverUrl:'wxfile://new-cover',coverLoading:false}];
+  h.page.catalogImageError({currentTarget:{dataset:{id:'9',asset:'old-asset',version:'v1'}}});
+  assert.equal(h.page.data.catalogCases[0].coverUrl,'wxfile://new-cover');
+  assert.equal(h.downloads.length,0);
+});
