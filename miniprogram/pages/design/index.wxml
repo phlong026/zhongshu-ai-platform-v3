@@ -19,7 +19,7 @@
       <view wx:else class="design-cases-grid">
         <button wx:for="{{catalogCases}}" wx:key="id" class="design-case case-cover-watch" data-id="{{item.id}}" bindtap="openCatalogCase">
           <view class="design-case-media">
-            <image wx:if="{{item.coverUrl}}" src="{{item.coverUrl}}" mode="aspectFill" lazy-load data-id="{{item.id}}" binderror="catalogImageError"/>
+            <image wx:if="{{item.coverUrl}}" src="{{item.coverUrl}}" mode="aspectFill" lazy-load data-id="{{item.id}}" data-asset="{{item.coverAssetId}}" data-version="{{item.versionId}}" binderror="catalogImageError"/>
             <view wx:elif="{{item.coverLoading}}" class="design-cover-state">图片加载中…</view>
             <view wx:elif="{{!item.coverAssetId}}" class="design-cover-state">暂无封面</view>
             <view wx:else class="design-cover-state design-cover-retry" role="button" aria-label="重新加载户型封面" data-id="{{item.id}}" catchtap="retryCatalogCover">封面加载失败，点击重试</view>
