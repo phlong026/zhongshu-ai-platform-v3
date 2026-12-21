@@ -20,7 +20,9 @@ function flush() {
 function harness(options = {}) {
   let definition;
   let token = options.token === undefined ? 'token-1' : options.token;
-  let post = options.post === undefined ? { postId: 'post-1', roleCode: 'sales' } : options.post;
+  let post = options.post === undefined ? {
+    postId: 'post-1', roleCode: 'sales', userId: 'user-1', tenantId: 'tenant-1', orgId: 'org-1', orgType: 'FRANCHISEE'
+  } : options.post;
   let sessionGeneration = 1;
   const requests = [];
   const downloads = [];
@@ -57,6 +59,8 @@ function harness(options = {}) {
   };
   const http = {
     token: () => token,
+    currentUserId: () => post && post.userId || '',
+    tenantId: () => post && post.tenantId || 'tenant-1',
     sessionGeneration: () => sessionGeneration
   };
   const source = fs.readFileSync(path.join(ROOT, 'miniprogram/utils/sales-design-page.js'), 'utf8').replace('module.exports=()=>({','Page({');
@@ -81,6 +85,7 @@ function harness(options = {}) {
   return {
     page: definition, requests, downloads, navigations,
     setSession(nextToken, nextPost) { token = nextToken; post = nextPost; sessionGeneration += 1; },
+    mutatePost(patch) { post = post ? Object.assign({}, post, patch) : post; },
     unload() { definition.onUnload(); }
   };
 }
@@ -228,4 +233,16 @@ test('a stale image error is ignored after the catalog row changes asset identit
   h.page.catalogImageError({currentTarget:{dataset:{id:'9',asset:'old-asset',version:'v1'}}});
   assert.equal(h.page.data.catalogCases[0].coverUrl,'wxfile://new-cover');
   assert.equal(h.downloads.length,0);
+});
+
+
+test('late catalog result is discarded when tenant or role changes without a session generation bump', async () => {
+  const pending=deferred();
+  const h=harness({pageResult:pending.promise});
+  h.page.onShow();
+  h.mutatePost({tenantId:'tenant-2',roleCode:'sales'});
+  pending.resolve({list:rows.slice(0,1)});
+  await flush(); await flush();
+  assert.equal(h.page.data.catalogCases.length,0);
+  assert.equal(h.page.data.catalogError,'');
 });
