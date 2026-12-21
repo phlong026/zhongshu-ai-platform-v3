@@ -48,6 +48,11 @@ function uploadHarness({
       events.push('getFileInfo');
       options.fail(new Error('metadata unavailable'));
     };
+  } else if (fileInfo === 'throw') {
+    fileManager.getFileInfo = () => {
+      events.push('getFileInfo');
+      throw Error('metadata API unavailable');
+    };
   }
   const context = {
     module: { exports: {} },
@@ -104,12 +109,12 @@ async function waitFor(predicate) {
 }
 
 test('metadata failure or unavailable API falls back to readFile without changing the upload contract', async () => {
-  for (const fileInfo of ['fail', 'missing']) {
+  for (const fileInfo of ['fail', 'missing', 'throw']) {
     const harness = uploadHarness({ fileInfo });
     assert.equal(await harness.run(), 'asset-101');
-    assert.deepEqual(harness.events, fileInfo === 'fail'
-      ? ['getFileInfo', 'readFile', 'ticket', 'put', 'complete']
-      : ['readFile', 'ticket', 'put', 'complete']);
+    assert.deepEqual(harness.events, fileInfo === 'missing'
+      ? ['readFile', 'ticket', 'put', 'complete']
+      : ['getFileInfo', 'readFile', 'ticket', 'put', 'complete']);
     assert.equal(harness.calls[0][1].sizeBytes, 32);
     assert.equal(harness.calls[0][1].sha256, 'a'.repeat(64));
     assert.equal(harness.calls[1][1].header.Authorization, 'Bearer private-test-token');
@@ -125,6 +130,16 @@ test('metadata preflight rejects oversized input before reading bytes or request
   await assert.rejects(harness.run(), /素材大小/);
   assert.deepEqual(harness.events, ['getFileInfo']);
   assert.equal(harness.calls.length, 0);
+});
+
+test('invalid custom limits fall back to contract limits while positive limits remain enforced', async () => {
+  for (const maxBytes of [0, -1, NaN, Infinity, 'invalid']) {
+    const harness = uploadHarness();
+    assert.equal(await harness.run(() => true, { maxBytes }), 'asset-101');
+  }
+  const harness = uploadHarness();
+  await assert.rejects(harness.run(() => true, { maxBytes: 1 }), /素材大小/);
+  assert.deepEqual(harness.events, ['getFileInfo', 'readFile']);
 });
 
 test('the global upload limit serializes requests and releases after success', async () => {
