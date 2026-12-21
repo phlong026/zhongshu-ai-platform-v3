@@ -56,6 +56,8 @@ function uploadHarness({
   }
   const context = {
     module: { exports: {} },
+    setInterval,
+    clearInterval,
     require(name) {
       if (name.includes('/franchise/content')) return api;
       if (name.includes('/http')) {
@@ -78,7 +80,13 @@ function uploadHarness({
         } else if (put === 'failure') {
           options.success({ statusCode: 500 });
         } else {
-          pending.push(options);
+          pending.push({
+            options,
+            abort() {
+              events.push('abort');
+            }
+          });
+          return pending[pending.length - 1];
         }
       }
     }
@@ -93,7 +101,7 @@ function uploadHarness({
     resolvePut(index = 0, statusCode = 200) {
       const request = pending[index];
       assert.ok(request, 'expected a pending PUT request');
-      request.success({ statusCode });
+      request.options.success({ statusCode });
     },
     pending
   };
@@ -139,7 +147,21 @@ test('invalid custom limits fall back to contract limits while positive limits r
   }
   const harness = uploadHarness();
   await assert.rejects(harness.run(() => true, { maxBytes: 1 }), /素材大小/);
-  assert.deepEqual(harness.events, ['getFileInfo', 'readFile']);
+  assert.deepEqual(harness.events, ['getFileInfo']);
+});
+
+test('in-flight cancellation aborts the request and releases the upload slot', async () => {
+  const harness = uploadHarness({ put: 'pending' });
+  let alive = true;
+  const canceled = harness.run(() => alive);
+  await waitFor(() => harness.pending.length === 1);
+  alive = false;
+  await assert.rejects(canceled, error => error && error.cancelled === true);
+  assert.ok(harness.events.includes('abort'));
+  const retry = harness.run();
+  await waitFor(() => harness.pending.length === 2);
+  harness.resolvePut(1);
+  assert.equal(await retry, 'asset-101');
 });
 
 test('the global upload limit serializes requests and releases after success', async () => {
