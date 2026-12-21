@@ -1,21 +1,36 @@
 const fs = require('fs');
 const path = require('path');
 
-const page = path.join(__dirname, '..', 'miniprogram', 'pages', 'admin', 'finance-desk', 'index.js');
-const source = fs.readFileSync(page, 'utf8');
+const read = relative => fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
+const financeDesk = read('miniprogram/pages/admin/finance-desk/index.js');
+const engineeringWorkspace = read('miniprogram/pages/build/workspace-page.js');
 
-// Batch A guard: the visible project ledger must not poll more often than 30s.
-if (!/const BOOK_REFRESH_MS=30000;/.test(source)) {
+// Finance ledger: keep the immediate onShow/write-after refresh, but cap the
+// visible fallback poll at 30s and never leave it alive when the page hides.
+if (!/const BOOK_REFRESH_MS=30000;/.test(financeDesk)) {
   throw new Error('finance desk must declare BOOK_REFRESH_MS=30000');
 }
-if (!/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},BOOK_REFRESH_MS\);/.test(source)) {
+if (!/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},BOOK_REFRESH_MS\);/.test(financeDesk)) {
   throw new Error('finance desk must use BOOK_REFRESH_MS for ledger polling');
 }
-if (/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},6000\);/.test(source)) {
+if (/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},6000\);/.test(financeDesk)) {
   throw new Error('finance desk still has 6s ledger polling');
 }
-if (!/clearInterval\(this\.__bookRefreshTimer\)/.test(source)) {
+if (!/clearInterval\(this\.__bookRefreshTimer\)/.test(financeDesk)) {
   throw new Error('finance desk must clear ledger polling when hidden/unloaded');
 }
 
-console.log('finance ledger polling baseline guard: PASS');
+// Engineering project list already has the intended low-frequency fallback and
+// hide/unload cleanup. Keep this contract covered so later changes do not
+// regress into high-frequency or hidden-page requests.
+if (!/this\.__projectRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},30000\);/.test(engineeringWorkspace)) {
+  throw new Error('engineering workspace must keep its 30s project poll');
+}
+if (!/onHide\(\)[\s\S]*?clearInterval\(this\.__projectRefreshTimer\)/.test(engineeringWorkspace)) {
+  throw new Error('engineering workspace must clear project polling on hide');
+}
+if (!/onUnload\(\)[\s\S]*?clearInterval\(this\.__projectRefreshTimer\)/.test(engineeringWorkspace)) {
+  throw new Error('engineering workspace must clear project polling on unload');
+}
+
+console.log('finance ledger and engineering project polling guard: PASS');
