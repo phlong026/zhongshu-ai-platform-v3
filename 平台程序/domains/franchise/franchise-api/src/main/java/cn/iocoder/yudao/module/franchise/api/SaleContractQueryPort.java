@@ -34,7 +34,13 @@ public interface SaleContractQueryPort {
         };
     }
     record PaymentStage(long id, String key, String label, int sequence, long amountCents,
-                        Integer ratioBps, java.time.LocalDate dueDate, String trigger, Integer nodeIndex) {}
+                        Integer ratioBps, java.time.LocalDate dueDate, String trigger, Integer nodeIndex,
+                        boolean afterDelivery) {
+        public PaymentStage(long id, String key, String label, int sequence, long amountCents,
+                            Integer ratioBps, java.time.LocalDate dueDate, String trigger, Integer nodeIndex) {
+            this(id, key, label, sequence, amountCents, ratioBps, dueDate, trigger, nodeIndex, "ON_FINISH".equals(trigger));
+        }
+    }
 
     /** 三期约定（分；baseDone/capDone 允许 0=未约定，Σ=合同总额） */
     record StageAmounts(long signAfterCents, long baseDoneCents, long capDoneCents) {

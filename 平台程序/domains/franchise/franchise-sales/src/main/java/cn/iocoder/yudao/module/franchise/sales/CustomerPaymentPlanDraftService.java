@@ -54,7 +54,7 @@ public class CustomerPaymentPlanDraftService implements CustomerPaymentPlanDraft
         if(command.note()==null || command.note().isBlank() || command.note().length()>500) throw PaymentPlanRules.invalid("请填写付款草案说明（不超过500字）");
         var normalizedStages=PaymentPlanRules.normalize(command.totalCents(),command.stages());
         if(normalizedStages.stream().anyMatch(s->s.stageId()!=null)) throw PaymentPlanRules.invalid("付款草案不能引用正式收款节点编号");
-        var rows=normalizedStages.stream().map(s->new Stage(s.label(),s.amountCents(),s.ratioBps(),s.dueDate(),s.trigger(),s.nodeIndex(),s.sequence())).toList();
+        var rows=normalizedStages.stream().map(s->new Stage(s.label(),s.amountCents(),s.ratioBps(),s.dueDate(),s.trigger(),s.nodeIndex(),s.sequence(),null,s.afterDelivery()?Boolean.TRUE:null)).toList();
         long revision=previous.revision()+1;
         String json=JsonUtils.toJsonString(rows);
         jdbc.update("""
@@ -81,7 +81,7 @@ public class CustomerPaymentPlanDraftService implements CustomerPaymentPlanDraft
         requireCustomer(post,customerId);
         var signed=signedIds.isEmpty()?null:contracts.findPaymentPlanById(post,signedIds.get(0));
         if(signed!=null) return new Snapshot(customerId,post.orgId(),"CONTRACT",signed.revision(),signed.totalCents(),
-                signed.contractId(),signed.version(),signed.stages().stream().map(s->new Stage(s.label(),s.amountCents(),s.ratioBps(),s.dueDate(),s.trigger(),s.nodeIndex(),s.sequence())).toList());
+                signed.contractId(),signed.version(),signed.stages().stream().map(s->new Stage(s.label(),s.amountCents(),s.ratioBps(),s.dueDate(),s.trigger(),s.nodeIndex(),s.sequence(),null,s.afterDelivery()?Boolean.TRUE:null)).toList());
         var draft=find(post.orgId(),customerId);
         return draft.revision()==0?null:new Snapshot(customerId,post.orgId(),"DRAFT",draft.revision(),draft.totalCents(),null,null,draft.stages());
     }

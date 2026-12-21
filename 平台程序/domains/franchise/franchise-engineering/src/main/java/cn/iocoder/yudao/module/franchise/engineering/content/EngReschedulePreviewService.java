@@ -83,15 +83,8 @@ public class EngReschedulePreviewService {
             if (affected.isEmpty()) return new Preview(Long.toString(projectId), token, true, delta, changes, List.of());
             var supplyByMaterial = supplies.selectByProject(post.orgId(), projectId).stream()
                     .collect(Collectors.groupingBy(FrEngSupplyDO::getMaterialId));
-            Set<Long> tracedMaterials = new HashSet<>(jdbc.queryForList("""
-                    SELECT m.material_id FROM fr_eng_material_movement m
-                    WHERE m.company_id=? AND m.project_id=?
-                    UNION
-                    SELECT s.material_id FROM fr_eng_supply_receipt r
-                    JOIN fr_eng_supply s ON s.company_id=r.company_id AND s.project_id=r.project_id AND s.id=r.supply_id
-                    WHERE r.company_id=? AND r.project_id=?
-                    """, Long.class, post.orgId(), projectId, post.orgId(), projectId));
-            Set<Long> mismatched = mismatchedReferences(post.orgId(), projectId);
+            Set<Long> tracedMaterials = tracedMaterials(jdbc, post.orgId(), projectId);
+            Set<Long> mismatched = mismatchedReferences(jdbc, post.orgId(), projectId);
             var materialChanges = affected.stream().map(row -> materialChange(row,
                     supplyByMaterial.getOrDefault(row.getId(), List.of()), tracedMaterials.contains(row.getId()),
                     mismatched.contains(row.getId()), delta)).toList();
@@ -101,7 +94,18 @@ public class EngReschedulePreviewService {
         }
     }
 
-    private Set<Long> mismatchedReferences(long companyId, long projectId) {
+    static Set<Long> tracedMaterials(JdbcTemplate jdbc, long companyId, long projectId) {
+        return new HashSet<>(jdbc.queryForList("""
+                SELECT m.material_id FROM fr_eng_material_movement m
+                WHERE m.company_id=? AND m.project_id=?
+                UNION
+                SELECT s.material_id FROM fr_eng_supply_receipt r
+                JOIN fr_eng_supply s ON s.company_id=r.company_id AND s.project_id=r.project_id AND s.id=r.supply_id
+                WHERE r.company_id=? AND r.project_id=?
+                """, Long.class, companyId, projectId, companyId, projectId));
+    }
+
+    static Set<Long> mismatchedReferences(JdbcTemplate jdbc, long companyId, long projectId) {
         // Anchor every lookup to a true material of the authorized project. A
         // mistaken historical link can block candidacy, but never supplies data
         // (or a payable/receipt identity) from another project or company.
@@ -127,7 +131,7 @@ public class EngReschedulePreviewService {
         return !FrEngPlanNodeDO.STATUS_DONE.equals(node.getStatus()) && node.getStartDate() != null && node.getEndDate() != null;
     }
 
-    private static MaterialChange materialChange(FrEngMaterialDO row, List<FrEngSupplyDO> supplyRows,
+    static MaterialChange materialChange(FrEngMaterialDO row, List<FrEngSupplyDO> supplyRows,
             boolean hasFlow, boolean mismatched, long delta) {
         FrEngSupplyDO supply = supplyRows.size() == 1 ? supplyRows.get(0) : null;
         MaterialDisposition state;

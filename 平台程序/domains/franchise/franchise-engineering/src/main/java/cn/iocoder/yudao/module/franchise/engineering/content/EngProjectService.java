@@ -475,7 +475,10 @@ public class EngProjectService {
                     }
                 }
             } else {
-                jdbcTemplate.update("UPDATE fr_eng_project SET city=?,phone=?,area=?,floors=?,drawing_version=?,"
+                // 复用刷新只补齐或用非空值更新，避免缺失测量字段把已有档案覆盖为空。
+                jdbcTemplate.update("UPDATE fr_eng_project SET city=COALESCE(NULLIF(BTRIM(?),''),city),"
+                                + "phone=COALESCE(NULLIF(BTRIM(?),''),phone),area=COALESCE(?,area),floors=COALESCE(?,floors),"
+                                + "drawing_version=COALESCE(NULLIF(BTRIM(?),''),drawing_version),"
                                 + "customer_id=COALESCE(customer_id,?),sale_contract_id=COALESCE(sale_contract_id,?),update_time=now() WHERE id=? AND company_id=?",
                         city,phone,area,floors,drawingVersion,customerId,saleContractId,project.getId(),post.orgId());
                 if (!customerHandover) refreshDocuments(post, project.getId(), documentRows);
@@ -484,6 +487,7 @@ public class EngProjectService {
                 jdbcTemplate.update("DELETE FROM fr_eng_document WHERE company_id=? AND project_id=? AND kind='CUSTOMER_HANDOVER'",
                         post.orgId(), project.getId());
                 for (var row : documentRows) insertDocument(post, project.getId(), row);
+                bumpRevision(post, project);
             }
             // revision 取新雪花 id：refresh 与首建不同命令链，不走 aggregate 版本递增（避免与首建 revision=1 冲突）
             commands.record(post, AGGREGATE, project.getId(), com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),

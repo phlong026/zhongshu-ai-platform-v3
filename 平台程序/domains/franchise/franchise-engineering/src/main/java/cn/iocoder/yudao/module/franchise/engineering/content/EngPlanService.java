@@ -112,7 +112,10 @@ public class EngPlanService {
     public record NodeInput(int nodeIndex, String name, LocalDate startDate, LocalDate endDate) {
     }
 
-    public record RescheduleCommand(int nodeIndex, LocalDate newStart, String note) {
+    public record RescheduleCommand(int nodeIndex, LocalDate newStart, String note, String expectedPlanToken) {
+        public RescheduleCommand(int nodeIndex, LocalDate newStart, String note) {
+            this(nodeIndex, newStart, note, null);
+        }
     }
 
     public record NodeRecordCommand(LocalDate date, String note, Long fileAssetId, boolean noMaterials, List<Long> fileAssetIds) {
@@ -569,12 +572,19 @@ public class EngPlanService {
         legacy.put("newStart", cmd.newStart() == null ? null : cmd.newStart().toString());
         legacy.put("note", StrUtil.nullToEmpty(cmd.note()));
         var payload = planCommandPayload(projectId, "eng-plan-reschedule", legacy);
-        var replayed = commands.replayed(post, idempotencyKey, payload, legacy);
+        if (cmd.expectedPlanToken() != null) payload.put("expectedPlanToken", cmd.expectedPlanToken());
+        var replayed = cmd.expectedPlanToken() == null
+                ? commands.replayed(post, idempotencyKey, payload, legacy)
+                : commands.replayed(post, idempotencyKey, payload);
         if (replayed.isPresent()) {
             requirePlanEvent(replayed.get(), projectId, "eng-plan-reschedule");
             return planView(post, projectId);
         }
         List<FrEngPlanNodeDO> nodes = planNodes.selectByProject(post.orgId(), projectId);
+        if (cmd.expectedPlanToken() != null
+                && !cmd.expectedPlanToken().equals(EngProjectService.constructionPlanToken(projectId, nodes))) {
+            throw exception(PLAN_CHANGED);
+        }
         FrEngPlanNodeDO target = nodes.stream()
                 .filter(n -> n.getNodeIndex() == cmd.nodeIndex()).findFirst()
                 .orElseThrow(() -> exception(PLAN_INVALID));
@@ -586,6 +596,10 @@ public class EngPlanService {
         int nextVersion = nextVersion(post, projectId);
         List<EngTemplate.PlanSnapshotRow> snapshotRows = new ArrayList<>();
         List<FrEngMaterialDO> allMaterials = materials.selectByProject(post.orgId(), projectId);
+        var supplyByMaterial = supplies.selectByProject(post.orgId(), projectId).stream()
+                .collect(java.util.stream.Collectors.groupingBy(FrEngSupplyDO::getMaterialId));
+        var tracedMaterials = EngReschedulePreviewService.tracedMaterials(jdbcTemplate, post.orgId(), projectId);
+        var mismatchedMaterials = EngReschedulePreviewService.mismatchedReferences(jdbcTemplate, post.orgId(), projectId);
         for (FrEngPlanNodeDO node : nodes) {
             LocalDate newStart = node.getStartDate();
             LocalDate newEnd = node.getEndDate();
@@ -597,12 +611,18 @@ public class EngPlanService {
                 newEnd = node.getEndDate().plusDays(delta);
                 planNodes.updateById(new FrEngPlanNodeDO().setId(node.getId())
                         .setStartDate(newStart).setEndDate(newEnd));
-                // ◆材料需到场日随移（经典链 :62）
+                // 仅未下单候选材料随节点顺移需到场日；已下单/有流水/已取消/待核原单保持原约定，与预览接口同口径。
                 for (FrEngMaterialDO material : allMaterials) {
                     if (material.getNodeId() != null && material.getNodeId().equals(node.getId())
                             && material.getRequiredDate() != null) {
-                        materials.updateById(new FrEngMaterialDO().setId(material.getId())
-                                .setRequiredDate(material.getRequiredDate().plusDays(delta)));
+                        var disposition = EngReschedulePreviewService.materialChange(material,
+                                supplyByMaterial.getOrDefault(material.getId(), List.of()),
+                                tracedMaterials.contains(material.getId()),
+                                mismatchedMaterials.contains(material.getId()), delta).disposition();
+                        if (disposition == EngReschedulePreviewService.MaterialDisposition.UNORDERED_CANDIDATE) {
+                            materials.updateById(new FrEngMaterialDO().setId(material.getId())
+                                    .setRequiredDate(material.getRequiredDate().plusDays(delta)));
+                        }
                     }
                 }
             }

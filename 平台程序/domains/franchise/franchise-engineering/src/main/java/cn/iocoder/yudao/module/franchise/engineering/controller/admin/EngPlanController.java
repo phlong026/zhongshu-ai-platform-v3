@@ -97,7 +97,8 @@ public class EngPlanController {
     public CommonResult<Map<String, Object>> reschedule(@PathVariable long id, @RequestBody Map<String, Object> body,
                                                         @RequestHeader(value = "Idempotency-Key", required = false) String idem) {
         return success(plans.reschedule(post(), id, new EngPlanService.RescheduleCommand(
-                integer(body.get("nodeIndex")), localDate(body.get("newStart")), str(body.get("note"))),
+                integer(body.get("nodeIndex")), localDate(body.get("newStart")), str(body.get("note")),
+                body.containsKey("expectedPlanToken") ? str(body.get("expectedPlanToken")) : null),
                 requireIdem(idem)));
     }
 

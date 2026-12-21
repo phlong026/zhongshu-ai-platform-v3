@@ -9,10 +9,16 @@ public interface CustomerPaymentPlanDraftPort {
     record Stage(String label, long amountCents, Integer ratioBps, LocalDate dueDate,
                  String trigger, Integer nodeIndex, int sequence,
                  @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                 Long collectedCents) {
+                 Long collectedCents,
+                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                 Boolean afterDelivery) {
+        public Stage(String label, long amountCents, Integer ratioBps, LocalDate dueDate,
+                     String trigger, Integer nodeIndex, int sequence, Long collectedCents) {
+            this(label, amountCents, ratioBps, dueDate, trigger, nodeIndex, sequence, collectedCents, null);
+        }
         public Stage(String label, long amountCents, Integer ratioBps, LocalDate dueDate,
                      String trigger, Integer nodeIndex, int sequence) {
-            this(label, amountCents, ratioBps, dueDate, trigger, nodeIndex, sequence, null);
+            this(label, amountCents, ratioBps, dueDate, trigger, nodeIndex, sequence, null, null);
         }
     }
     record Snapshot(long customerId, long companyId, String source, long revision, long totalCents,

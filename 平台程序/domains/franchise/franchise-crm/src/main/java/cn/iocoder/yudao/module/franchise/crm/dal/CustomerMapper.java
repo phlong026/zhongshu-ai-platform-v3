@@ -85,10 +85,11 @@ public interface CustomerMapper extends BaseMapperX<CustomerDO> {
         query.eqIfPresent(CustomerDO::getOwnerUserId, ownerUserId);
         if (followFilter != null) {
             switch (followFilter) {
-                // 今日待跟进：仅正常跟进客户，尚未跟进过或约定日期已到（含今天）；暂缓和流失均不进入到期催办。
+                // 今日待跟进：仅正常跟进客户，尚未跟进过或约定日期已到（含今天）；未首次跟进的新客置顶，避免沉底。
                 case DUE -> query.apply("NOT " + LOST + " AND NOT " + PAUSED).and(q -> q.isNull(CustomerDO::getLastFollowAt)
-                        .or().le(CustomerDO::getNextVisitDate, today)).orderByAsc(CustomerDO::getNextVisitDate);
-                case APPOINTMENTS -> query.apply("NOT " + LOST).gt(CustomerDO::getNextVisitDate, today).orderByAsc(CustomerDO::getNextVisitDate);
+                        .or().le(CustomerDO::getNextVisitDate, today)).last("ORDER BY (last_follow_at IS NULL) DESC, next_visit_date ASC NULLS LAST, update_time DESC, id DESC");
+                case APPOINTMENTS -> query.apply("NOT " + LOST + " AND (next_visit_date > {0} OR (" + PAUSED + " AND next_visit_date IS NOT NULL))", today)
+                        .orderByAsc(CustomerDO::getNextVisitDate);
                 // 已到店：已确认到店的店面讲解，或有发生日期的历史接待。带日期的暂存不算到店。
                 // 两个“到过店”的条件必须括在一起，否则 OR 后半段会绕过可见范围和“未流失”。
                 case VISITED -> query.apply("NOT " + LOST).and(q -> q
@@ -97,7 +98,9 @@ public interface CustomerMapper extends BaseMapperX<CustomerDO> {
                         .or().apply(VISITED_STEP));
             }
         }
-        query.orderByDesc(CustomerDO::getUpdateTime).orderByDesc(CustomerDO::getId);
+        if (followFilter != FollowFilter.DUE) {
+            query.orderByDesc(CustomerDO::getUpdateTime).orderByDesc(CustomerDO::getId);
+        }
         return query;
     }
 
@@ -119,7 +122,7 @@ public interface CustomerMapper extends BaseMapperX<CustomerDO> {
      */
     @org.apache.ibatis.annotations.Select("SELECT count(*) AS \"total\","
             + " count(*) FILTER (WHERE NOT " + LOST + " AND NOT " + PAUSED + " AND (last_follow_at IS NULL OR next_visit_date <= #{today})) AS \"due\","
-            + " count(*) FILTER (WHERE NOT " + LOST + " AND next_visit_date > #{today}) AS \"appointments\","
+            + " count(*) FILTER (WHERE NOT " + LOST + " AND (next_visit_date > #{today} OR (" + PAUSED + " AND next_visit_date IS NOT NULL))) AS \"appointments\","
             + " count(*) FILTER (WHERE NOT " + LOST + " AND NOT " + PAUSED + " AND next_visit_date < #{today}) AS \"overdue\","
             + " count(*) FILTER (WHERE last_follow_at IS NOT NULL AND NOT " + LOST + " AND NOT " + PAUSED + ") AS \"following\","
             + " count(*) FILTER (WHERE " + LOST + ") AS \"lost\","
