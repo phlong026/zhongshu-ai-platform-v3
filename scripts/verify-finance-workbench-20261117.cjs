@@ -831,8 +831,10 @@ test('finance desk foreground loop catches new work and drops the pre-hide/pre-m
  queue[0].resolve(reply([]));await tick();
  assert.equal(page.data.deskHome.tasks[0].url,item.appPath);
  assert.equal(page.data.deskHome.tasks[0].status,item.status);
- const scheduled=[...active].find(t=>t.ms===30000);assert.ok(scheduled);
- scheduled.run();await tick();assert.equal(queue.length,3);
+ const scheduled=[...active].filter(t=>t.ms===30000);assert.ok(scheduled.length);
+ // Both the ledger and todo fallback loops use 30s; run the active 30s timers so
+ // this test remains deterministic regardless of Set insertion order.
+ scheduled.forEach(timer=>timer.run());await tick();assert.equal(queue.length,3);
  page.refreshFinanceTasks();await tick();assert.equal(queue.length,4);
  queue[3].resolve(reply([]));await tick();
  queue[2].resolve(reply([item]));await tick();
