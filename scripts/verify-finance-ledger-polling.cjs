@@ -6,6 +6,7 @@ const financeDesk = read('miniprogram/pages/admin/finance-desk/index.js');
 const engineeringWorkspace = read('miniprogram/pages/build/workspace-page.js');
 const financeHide = financeDesk.match(/onHide\(\)\{([\s\S]*?)\}\s*,\s*onUnload\(\)/)?.[1] || '';
 const financeUnload = financeDesk.match(/onUnload\(\)\{([\s\S]*)$/)?.[1] || '';
+const financeVisibleBook = financeDesk.match(/canRefreshVisibleBook\(\)\{([\s\S]*?)\}\s*,\s*showFinanceProfile\(/)?.[1] || '';
 const engineeringHide = engineeringWorkspace.match(/onHide\(\)\{([\s\S]*?)\}\s*,\s*onUnload\(\)/)?.[1] || '';
 const engineeringUnload = engineeringWorkspace.match(/onUnload\(\)\{([\s\S]*)$/)?.[1] || '';
 
@@ -23,7 +24,7 @@ if (/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},6000\);/.test(fina
 if (!/onShow\(\)[\s\S]*?loadBookLedger\(false,round\)/.test(financeDesk)) {
   throw new Error('finance desk must keep immediate onShow ledger loading');
 }
-if (!/canRefreshVisibleBook\(\)\{[\s\S]*?!this\.__financeHidden/.test(financeDesk)) {
+if (!/!this\.__financeHidden/.test(financeVisibleBook)) {
   throw new Error('finance desk polling must guard hidden pages');
 }
 if (!/clearInterval\(this\.__bookRefreshTimer\)/.test(financeHide)) {
