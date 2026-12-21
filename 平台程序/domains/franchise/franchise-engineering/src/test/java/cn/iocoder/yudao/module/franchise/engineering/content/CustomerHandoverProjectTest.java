@@ -44,7 +44,7 @@ class CustomerHandoverProjectTest {
             when(projects.lockById(4)).thenReturn(project);
             when(projects.updateByRevision(eq(4L), anyLong(), any())).thenAnswer(invocation ->
                     db.update("UPDATE fr_eng_project SET revision=revision+1,update_time=CURRENT_TIMESTAMP WHERE id=? AND revision=?",
-                            invocation.getArgument(0), invocation.getArgument(1)));
+                            new Object[]{invocation.getArgument(0), invocation.getArgument(1)}));
             var docs=mock(FrEngDocumentMapper.class);
             when(docs.insert(any(FrEngDocumentDO.class))).thenAnswer(invocation -> {
                 FrEngDocumentDO row=invocation.getArgument(0);
