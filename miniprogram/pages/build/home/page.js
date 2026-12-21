@@ -4,18 +4,20 @@ const auth=require('../../../api/auth');
 const http=require('../../../api/http');
 const Job=require('../../../utils/organization');
 const PTPage=require('../../../utils/platform-todos-page');
+const WRPage=require('../../../utils/work-reports-page');
 const scope=require('../workspace-scope');
 const denied=e=>e?.postInvalid||[e?.code,e?.statusCode,e?.status].some(code=>[401,403,1103000002].includes(Number(code)));
 // 工程工作台首页（纯 API 态）：项目统计/最近项目来自 engineering projects 接口，待办走平台待办中心；
 // 本地账簿视图（build/workbench.home）已随生产剔除下线。
 const emptyDesk=()=>({name:(auth.currentApiPost()||{}).name||'工程同事',date:'',
   stats:P.homeStats([],false),loaded:false,recent:null,projectCount:0});
-module.exports={data:{eng:null,homeError:'',platformTodos:null},initHome(){PTPage.init(this);},showHome(){
+module.exports={data:{eng:null,homeError:'',platformTodos:null,engReport:null},initHome(){PTPage.init(this);WRPage.init(this,'engReport','ENG');},showHome(){
   if(!auth.currentApiPost()||!P.online()){wx.switchTab({url:'/pages/profile/index'});return;}
   this.loadOnline();
   PTPage.refresh(this,false);
+  WRPage.load(this,{key:'engReport',line:'ENG',reportType:this.data.engReport?.reportType});
 },
-invalidateHome(){this.loadGen=(this.loadGen||0)+1;},
+invalidateHome(){this.loadGen=(this.loadGen||0)+1;WRPage.invalidate(this,'engReport','ENG');},
 loadOnline(){
   this.syncWorkspaceScope?.();
   const loadGen=(this.loadGen=(this.loadGen||0)+1);
@@ -51,6 +53,8 @@ loadOnline(){
   });
 },
 retryLoad(){this.loadOnline();},retryPlatformTodos(){PTPage.retry(this);},openPlatformTodo(e){PTPage.open(this,e);},
+switchEngReportType(e){WRPage.load(this,{key:'engReport',line:'ENG',reportType:e.detail?.type});},
+retryEngReport(){WRPage.load(this,{key:'engReport',line:'ENG',reportType:this.data.engReport?.reportType});},
 openContractFiling(){
   this.syncWorkspaceScope();
   if(this.data.workspaceView==='home'&&this.data.canCreate)return navigate({url:'/pages/build/projects/index?mode=filing'});

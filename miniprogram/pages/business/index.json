@@ -9,6 +9,7 @@
     "action-panel": "/components/action-panel/index",
     "login-guide": "/components/login-guide/index",
     "todo-preview": "/components/todo-preview/index",
-    "home-overview": "/components/home-overview/index"
+    "home-overview": "/components/home-overview/index",
+    "work-report-card": "/components/work-report-card/index"
   }
 }

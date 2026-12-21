@@ -17,7 +17,7 @@
 <view class="page home-page">
   <view class="home-header"><brand-header home /></view>
   <view class="home-hero">
-    <image class="home-hero-image" src="/assets/home-hero.jpg" mode="aspectFill" />
+    <image class="home-hero-image" src="{{staticBase}}/home-hero.jpg" mode="aspectFill" />
     <view class="home-hero-copy">
       <text class="home-brand-title">众墅之家</text><text class="home-platform-title">AI赋能平台</text>
       <text class="home-hero-description">从内容获客，到项目交付</text>
@@ -32,8 +32,8 @@
     <view class="ai-section">
       <view class="section-heading"><text class="home-title">AI 工具</text></view>
       <view class="ai-cards">
-        <button class="ai-card" bindtap="login" aria-label="登录后使用内容创作"><image class="ai-picture" src="/assets/home-video.jpg" mode="aspectFill" /><view class="ai-caption"><text class="ai-title">内容创作</text><view class="chevron" /></view></button>
-        <button class="ai-card" bindtap="login" aria-label="登录后使用辅助设计"><image class="ai-picture" src="/assets/home-design.jpg" mode="aspectFill" /><view class="ai-caption"><text class="ai-title">辅助设计</text><view class="chevron" /></view></button>
+        <button class="ai-card" bindtap="login" aria-label="登录后使用内容创作"><image class="ai-picture" src="{{staticBase}}/home-video.jpg" mode="aspectFill" /><view class="ai-caption"><text class="ai-title">内容创作</text><view class="chevron" /></view></button>
+        <button class="ai-card" bindtap="login" aria-label="登录后使用辅助设计"><image class="ai-picture" src="{{staticBase}}/home-design.jpg" mode="aspectFill" /><view class="ai-caption"><text class="ai-title">辅助设计</text><view class="chevron" /></view></button>
       </view>
     </view>
     <view class="home-flow"><view class="section-heading"><text class="home-title">业务流程</text></view><view class="home-flow-steps"><view wx:for="{{steps}}" wx:key="name" class="home-flow-step"><view class="home-flow-icon"><image src="/assets/{{item.icon}}.png" mode="aspectFit" /></view><text>{{item.name}}</text><view wx:if="{{index<steps.length-1}}" class="home-flow-arrow">→</view></view></view></view>

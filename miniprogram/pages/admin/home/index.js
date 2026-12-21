@@ -9,6 +9,7 @@ const sourceUrl = require('../../../utils/home-source-url');
 const accounting = require('../accounting/model');
 const Workspace = require('../owner-workspace');
 const todos = require('../../../utils/platform-todos-page');
+const WRPage = require('../../../utils/work-reports-page');
 const denied = e => e?.postInvalid || [e?.code,e?.status,e?.statusCode].some(c => [401,403,1103000002].includes(Number(c)));
 const emptyFinance = () => ({profitReview:null, moreBusy:false, moreError:'', finance:Dashboard.financeSummary(), financeWindow:null, cashError:'', projectError:'', contributions:[], overdueRows:[], cashLoading:false});
 
@@ -53,7 +54,7 @@ function reviewRow(item) {
 
 Page({
   ...base,
-  data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false,
+  data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false, ownerReport:null,
     ownerRange:'month', ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
     ownerRangeCaption:OwnerPeriod.caption('month'),
     ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
@@ -96,6 +97,7 @@ Page({
   onUnload() {
     this.cancelOwnerWorkspaceScroll();
     todos.invalidate(this);
+    WRPage.invalidate(this, 'ownerReport', 'BIZ');
     base.onUnload.call(this);
   },
   ownerWorkspacePostRecovery({phase,status,invalidPostId,visible}) {
@@ -209,6 +211,7 @@ Page({
   pauseOwnerHome() {
     base.onHide.call(this);
     todos.invalidate(this);
+    WRPage.invalidate(this, 'ownerReport', 'BIZ');
     const state=this.data.platformTodos;
     if (state?.status==='loading'||state?.refreshing) this.setData({platformTodos:{...state,
       status:state.status==='loading'?'idle':state.status,refreshing:false}});
@@ -227,7 +230,16 @@ Page({
   showOwnerHome() {
     base.onShow.call(this);
     if(this.data.homeFinanceTab==='ledger')this.reloadFinance();
-    else this.loadOwnerPeriod();
+    else {
+      this.loadOwnerPeriod();
+      WRPage.load(this, { key: 'ownerReport', line: 'BIZ', mode: 'overview', reportType: this.data.ownerReport?.reportType });
+    }
+  },
+  switchOwnerReportType(e) {
+    WRPage.load(this, { key: 'ownerReport', line: 'BIZ', mode: 'overview', reportType: e.detail?.type });
+  },
+  retryOwnerReport() {
+    WRPage.load(this, { key: 'ownerReport', line: 'BIZ', mode: 'overview', reportType: this.data.ownerReport?.reportType });
   },
   cancelOwnerReads() {
     this.cashRequest=this.reviewRequest=this.ownerRangeRequest=null;
@@ -235,6 +247,7 @@ Page({
   },
   resetOwnerScope(key) {
     base.resetOwnerScope.call(this,key);
+    WRPage.invalidate(this, 'ownerReport', 'BIZ', 'DAILY', true);
     this.__ownerToday=this.__ownerResult=this.__ownerDue=null;
     this.financeCurrentReady=false;
     this.platPeriod=Home.currentPeriod();this.__ownerDay=OwnerPeriod.request('month').asOf;

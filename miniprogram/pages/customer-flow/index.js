@@ -526,8 +526,14 @@ Page({
     if (this.data.form.nextFollowOn && this.data.form.nextFollowOn < today()) return this.setData({ error: '下次跟进日期不能早于今天' });
     try {
       const save = model.payload(this.selectedCode, this.data.form, this._formRevision, this.data.workflow);
-      // 客户跟进可独立改约而不改变八步 revision，比较初次显示的日期，不覆盖其他人的改约。
-      if (save.nextFollowOn && this._expectedFollowOn !== undefined) save.expectedNextFollowOn = this._expectedFollowOn;
+      // 客户跟进可独立改约或显式清空而不改变八步 revision，比较初次显示的日期，不覆盖其他人的改约。
+      if (this._expectedFollowOn !== undefined) {
+        if (save.nextFollowOn) save.expectedNextFollowOn = this._expectedFollowOn;
+        else if (this._expectedFollowOn) {
+          save.expectedNextFollowOn = this._expectedFollowOn;
+          save.clearNextFollowOn = true;
+        }
+      }
       const command = { scope: this._scope, code: this.selectedCode, action };
       if (this.data.correcting) {
         const reason = this.data.correctionReason.trim();
@@ -944,7 +950,7 @@ Page({
     if (projectId && nodeId && this.data.step?.finished && this.canReadEngineering()) {
       return navigation.open('/pages/build/record/index?view=node&id=' + encodeURIComponent(projectId) + '&nodeId=' + encodeURIComponent(nodeId));
     }
-    if (projectId && this.canReadEngineering()) navigation.open('/pages/build/index?view=overview&id=' + encodeURIComponent(projectId));
+    if (projectId && this.canReadEngineering()) navigation.open('/pages/build/record/index?view=overview&id=' + encodeURIComponent(projectId));
     else if (this.data.step?.fields?.commissionId && model.id(this.data.step.fields.commissionId)) {
       this.openRelated('/pages/external-handover/index?commissionId=' + encodeURIComponent(this.data.step.fields.commissionId));
     }

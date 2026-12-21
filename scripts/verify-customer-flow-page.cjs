@@ -612,7 +612,7 @@ test('第08步业务岗保留真实开工事实，无工程查询权限时进入
 test('第08步具有工程查询权限的门店岗位可进入真实工程，只有项目编号不代表工程读权', async () => {
   for (const roleCode of ['boss', 'engineer', 'finance']) {
     const h = harness({ step: 'START', post: { roleCode, permissions: ['franchise:engineering:query'] } }); h.state.steps[7].fields.projectId = '77'; await h.open();
-    h.page.openSource(); assert.equal(h.navigations.at(-1).url, '/pages/build/index?view=overview&id=77'); assert.equal(h.page.data.step.canReadEngineering, true);
+    h.page.openSource(); assert.equal(h.navigations.at(-1).url, '/pages/build/record/index?view=overview&id=77'); assert.equal(h.page.data.step.canReadEngineering, true);
     assert.equal(h.callsFor('save').length + h.callsFor('complete').length, 0);
   }
 });

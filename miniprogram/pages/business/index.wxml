@@ -22,6 +22,7 @@
   <view wx:if="{{isSalesHome}}" class="content sales-home-content wb-content">
     <view class="sales-greeting wb-greeting"><text>你好，{{salesName}}</text></view>
     <home-overview id="role-overview" role="business" business-period="{{true}}"/>
+    <work-report-card id="business-work-report" report="{{bizReport}}" bind:typechange="switchBusinessReportType" bind:retry="retryBusinessReport"/>
     <template is="businessTodos" data="{{guest:guest,platformTodos:platformTodos}}"/>
     <view class="section sales-shortcuts wb-tools"><view class="section-heading"><text class="section-title">常用功能</text></view><view class="sales-home-tools"><button wx:for="{{salesShortcuts}}" wx:key="action" data-action="{{item.action}}" data-url="{{item.url}}" bindtap="openSalesShortcut"><image src="/assets/{{item.icon}}.png" mode="aspectFit" /><text>{{item.title}}</text></button></view></view>
     <view class="section sales-recent"><view class="section-heading"><text class="section-title">最近办理</text></view>
@@ -78,17 +79,17 @@
     <view wx:if="{{canCreate}}" class="section video-section">
       <view class="section-heading"><text class="section-title">视频创作</text><button class="text-link" data-action="works" bindtap="openAction">我的作品<view class="chevron" /></button></view>
       <view class="video-content">
-        <button class="video-preview" data-action="works" bindtap="openAction" hover-class="pressed"><image src="/assets/business-video.jpg" mode="aspectFill" /></button>
+        <button class="video-preview" data-action="works" bindtap="openAction" hover-class="pressed"><image src="{{staticBase}}/business-video.jpg" mode="aspectFill" /></button>
         <view class="creation-actions"><button wx:for="{{creation}}" wx:key="action" class="creation-action" data-action="{{item.action}}" bindtap="openAction" hover-class="pressed"><image class="creation-icon" src="/assets/{{item.icon}}.png" mode="aspectFit" /><text>{{item.title}}</text><view class="chevron" /></button></view>
       </view>
     </view>
     <view wx:if="{{canSalesWrite}}" class="section design-section">
       <view class="section-heading"><text class="section-title">方案设计</text><button class="primary" data-action="autonomous" bindtap="openAction" hover-class="pressed"><text class="plus">＋</text>自主设计</button></view>
       <view class="design-cards">
-        <button class="design-card" data-action="planSearch" bindtap="openAction" hover-class="pressed"><image src="/assets/plan-search-cover.jpg" mode="aspectFill" /><view class="design-caption"><text>户型检索</text><view class="chevron" /></view></button>
-        <button class="design-card" data-action="plan" bindtap="openAction" hover-class="pressed"><image src="/assets/floor-plan.png" mode="aspectFill" /><view class="design-caption"><text>平面方案</text><view class="chevron" /></view></button>
-        <button class="design-card" data-action="facade" bindtap="openAction" hover-class="pressed"><image src="/assets/facade.jpg" mode="aspectFill" /><view class="design-caption"><text>立面方案</text><view class="chevron" /></view></button>
-        <button class="design-card" data-action="budget" bindtap="openAction" hover-class="pressed"><image src="/assets/quote-estimate-cover.jpg" mode="aspectFill" /><view class="design-caption"><text>参考预算</text><view class="chevron" /></view></button>
+        <button class="design-card" data-action="planSearch" bindtap="openAction" hover-class="pressed"><image src="{{staticBase}}/plan-search-cover.jpg" mode="aspectFill" /><view class="design-caption"><text>户型检索</text><view class="chevron" /></view></button>
+        <button class="design-card" data-action="plan" bindtap="openAction" hover-class="pressed"><image src="{{staticBase}}/floor-plan.png" mode="aspectFill" /><view class="design-caption"><text>平面方案</text><view class="chevron" /></view></button>
+        <button class="design-card" data-action="facade" bindtap="openAction" hover-class="pressed"><image src="{{staticBase}}/facade.jpg" mode="aspectFill" /><view class="design-caption"><text>立面方案</text><view class="chevron" /></view></button>
+        <button class="design-card" data-action="budget" bindtap="openAction" hover-class="pressed"><image src="{{staticBase}}/quote-estimate-cover.jpg" mode="aspectFill" /><view class="design-caption"><text>参考预算</text><view class="chevron" /></view></button>
       </view>
     </view>
     <button wx:if="{{showServices}}" class="customer-footer" data-action="serviceOrders" bindtap="openAction">门店服务订单 ›</button>

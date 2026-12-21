@@ -7,13 +7,14 @@ const chapters = {
   design: ['设计委托与需求核对', '设计费及资料完整性', '项目分派与成果提交', '版本管理与成果审核', '成果下发与修改反馈', '工程资料移交'],
   management: ['团队分工与成员管理', '月度目标与任务派发', '经营指标与绩效跟进', '费用审批与收支核对', '项目协同与异常跟进', '月度复盘与归档']
 };
+const { STATIC_ASSET_BASE } = require('../config/env');
 const cover = '/assets/account-course.jpg';
 const courses = [
   { id: 'ai-video', name: 'AI短视频获客实战', category: '业务', image: cover, resourceId: 'script' },
   { id: 'sales', name: '客户跟进与业务办理', category: '业务', image: '/pages/account/assets/course-sales.jpg', resourceId: 'sales-guide' },
   { id: 'engineering', name: '乡墅开工与现场交底', category: '工程', image: '/pages/account/assets/course-engineering.jpg', resourceId: 'brief' },
   { id: 'finance', name: '财务收支与项目对账', category: '财务', image: '/assets/management-receipt.jpg', resourceId: 'finance-guide' },
-  { id: 'design', name: '设计委托与成果交付', category: '设计', image: '/assets/floor-plan.png', resourceId: 'requirements' },
+  { id: 'design', name: '设计委托与成果交付', category: '设计', image: STATIC_ASSET_BASE + '/floor-plan.png', resourceId: 'requirements' },
   { id: 'management', name: '门店经营与团队管理', category: '管理', image: '/assets/account-chart.jpg', resourceId: 'management-guide' }
 ].map(course => ({ ...course, lessons: chapters[course.id].length }));
 const resources = [

@@ -223,6 +223,54 @@
       },
       {
         "type": "file",
+        "value": "assets/home-hero.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/floor-plan.png"
+      },
+      {
+        "type": "file",
+        "value": "assets/business-video.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/facade.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/home-video.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/home-design.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/plan-search-cover.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/studio-portrait-wide.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/creation-ai-cover.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/creation-house.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/creation-courtyard.jpg"
+      },
+      {
+        "type": "file",
+        "value": "assets/quote-estimate-cover.jpg"
+      },
+      {
+        "type": "file",
         "value": "pages/workflow/assets/biz-reference-plan.jpg"
       },
       {

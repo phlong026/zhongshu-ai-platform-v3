@@ -93,18 +93,18 @@ test('暂停客户保留原再联系日期，不进入到期催办或逾期统�
   const rows = cases.map((item, index) => customerRow({ ...base, id: String(index + 1), nextVisitDate: item.date }, { today, canWrite: true }));
   rows.forEach((row, index) => {
     assert.equal(row.appointment, cases[index].expected);
-    assert.equal(row.cue, '暂缓');
+    assert.equal(row.cue, index < 2 ? '暂缓到期' : '暂缓');
     assert.equal(row.stageName, '暂缓');
-    assert.match(row.detail, /暂缓/);
+    assert.match(row.detail, index < 2 ? /暂缓到期/ : /暂缓/);
     assert.deepEqual(tabFilter([row], 'due', { today }), []);
-    assert.deepEqual(tabFilter([row], 'appointments', { today }), index === 2 ? [row] : []);
+    assert.deepEqual(tabFilter([row], 'appointments', { today }), index < 3 ? [row] : []);
   });
   const summary = homeSummary(cases.map((item, index) => ({
     ...base, id: String(index + 1), nextVisitDate: item.date
   })), [], { roleCode: 'sales' }, today);
   assert.equal(summary.due.length, 0);
   assert.equal(summary.overdue.length, 0);
-  assert.equal(summary.upcoming.length, 1);
+  assert.equal(summary.upcoming.length, 3);
 
   const activeOverdue = customerRow({ ...base, id: 'active', nextVisitDate: [2026,11,27],
     workflow: { status: 'ACTIVE' } }, { today, canWrite: true });

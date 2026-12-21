@@ -81,7 +81,8 @@
         "purchases/return-settlement/index",
         "operations/index",
         "commission/index",
-        "brief/index"
+        "brief/index",
+        "work-reports/index"
       ],
       "root": "pages/admin",
       "name": "management-workflow"

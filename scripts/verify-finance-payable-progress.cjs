@@ -95,6 +95,7 @@ function financeDeskHarness(data) {
       if (request === '../../../utils/api-scope') return () => 'finance-test-scope';
       if (request === '../../../utils/platform-finance') return platformFinance();
       if (request.endsWith('/platform-todos-page')) return { ...require('../miniprogram/utils/platform-todos-page'), refresh() {} };
+      if (request.endsWith('/work-reports-page')) return { init() {}, invalidate() {}, load() { return Promise.resolve(); } };
       if (request.endsWith('/franchise/performance')) return { operating: {} };
       if (request.endsWith('/fr-web-link')) return {};
       if (request.endsWith('/view-container')) return { routeValue: value => value || '' };

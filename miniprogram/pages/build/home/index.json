@@ -5,6 +5,7 @@
     "brand-header": "/components/brand-header/index",
     "todo-preview": "/components/todo-preview/index",
     "engineering-overview": "/pages/build/overview/index",
-    "engineering-profile-pane": "/pages/build/profile/index"
+    "engineering-profile-pane": "/pages/build/profile/index",
+    "work-report-card": "/components/work-report-card/index"
   }
 }
