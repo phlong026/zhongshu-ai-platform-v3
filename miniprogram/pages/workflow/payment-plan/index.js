@@ -202,7 +202,17 @@ Page({
     const selected = this.data.summary.rows.find(r => r.key === event.currentTarget.dataset.row)?.triggerChoices[Number(event.detail.value)], form = clone(this.data.form);
     const row = form.rows.find(r => r.key === event.currentTarget.dataset.row);
     if (!row || !selected) return;
-    row.trigger = selected.value; if (row.trigger !== 'NODE_COMPLETED') row.nodeIndex = '';
+    row.trigger = selected.value;
+    if (row.trigger !== 'NODE_COMPLETED') row.nodeIndex = '';
+    row.afterDelivery = row.trigger === 'ON_FINISH' || (['DATE', 'MANUAL'].includes(row.trigger) && row.afterDelivery === true);
+    this.setForm(form);
+  },
+  toggleAfterDelivery(event) {
+    if (!this.editable()) return;
+    const form = clone(this.data.form);
+    const row = form.rows.find(r => r.key === event.currentTarget.dataset.row);
+    if (!row || !['DATE', 'MANUAL'].includes(row.trigger)) return;
+    row.afterDelivery = event.detail.value === true;
     this.setForm(form);
   },
   addRow() {

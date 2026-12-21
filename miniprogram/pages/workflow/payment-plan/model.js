@@ -30,7 +30,7 @@ function bps(value) {
 const ratioAmount = (total, ratio) => Math.floor(total / 10000) * ratio + Math.floor(total % 10000 * ratio / 10000);
 const triggerLabel = value => TRIGGERS.find(t => t.value === value)?.label || LEGACY_TRIGGERS[value] || '待核对';
 function emptyRow(key) {
-  return { key, stageId: null, label: '', amount: '', ratio: '', dueDate: '', trigger: 'MANUAL', nodeIndex: '', collectedCents: 0 };
+  return { key, stageId: null, label: '', amount: '', ratio: '', dueDate: '', trigger: 'MANUAL', nodeIndex: '', afterDelivery: false, collectedCents: 0 };
 }
 function initial(totalCents) {
   return { total: money(totalCents), mode: 'AMOUNT', signedDate: '', reason: '',
@@ -44,6 +44,7 @@ function stage(row, index) {
     dueDate: day(row.dueDate ?? row.due_date), trigger: row.trigger || row.trigger_type || '',
     legacyTrigger: LEGACY_TRIGGERS[row.trigger || row.trigger_type] ? row.trigger || row.trigger_type : '',
     nodeIndex: String(row.nodeIndex ?? row.trigger_node_index ?? ''), sequence: row.sequence ?? index + 1,
+    afterDelivery: row.afterDelivery === true || row.after_delivery === true || (row.trigger || row.trigger_type) === 'ON_FINISH',
     ...stageMoney(row), collectedCents: cents(row.collectedCents) || 0, hasRecords: row.hasRecords === true || cents(row.grossCents) > 0,
     planVersion: row.planVersion ?? row.plan_version };
 }
@@ -68,6 +69,7 @@ function draft(response, customerId) {
     if (row.stageId != null || row.id != null || cents(row.amountCents) == null) throw Error('付款草案节点无效，请重新加载');
     return { ...emptyRow('draft-' + index), label: String(row.label || ''), amount: money(row.amountCents),
       ratio: row.ratioBps == null ? '' : money(row.ratioBps), dueDate: day(row.dueDate), trigger: row.trigger || '',
+      afterDelivery: row.afterDelivery === true || row.trigger === 'ON_FINISH',
       nodeIndex: String(row.nodeIndex ?? ''), sequence: row.sequence ?? index + 1 };
   }).sort((a, b) => a.sequence - b.sequence);
   const form = rows.length ? { total: money(response.totalCents), mode: rows.every(r => !!r.ratio) ? 'RATIO' : 'AMOUNT',
@@ -95,8 +97,11 @@ function preview(form) {
     if (row.trigger === 'NODE_COMPLETED' && (!/^\d{1,3}$/.test(String(row.nodeIndex)) || Number(row.nodeIndex) < 1 || Number(row.nodeIndex) > 100)) errors.push('第' + (index + 1) + '期工程节点序号须为1至100');
     if (row.dueDate && !day(row.dueDate)) errors.push('第' + (index + 1) + '期到期日期无效');
     sum += amount || 0; sumBps += ratio || 0;
+    const canAfterDelivery = ['DATE', 'MANUAL'].includes(row.trigger);
+    const afterDelivery = row.trigger === 'ON_FINISH' || (canAfterDelivery && row.afterDelivery === true);
     rows.push({ ...row, number: index + 1, amountText: amount >= 0 ? money(amount) : '', collectedText: money(row.collectedCents || 0),
       triggerLabel: triggerLabel(row.trigger), triggerChoices, triggerIndex: Math.max(0, triggerChoices.findIndex(t => t.value === row.trigger)),
+      canAfterDelivery, afterDelivery,
       amountCents: amount, ratioBps: ratio, removable: form.rows.length > 1 && !row.hasRecords && !row.collectedCents });
   }
   if (ratioMode && sumBps !== 10000) errors.push('付款比例之和须为100%');
@@ -111,7 +116,8 @@ function payload(form, context) {
   if (!summary.valid) throw Error(summary.errors[0]);
   const stages = summary.rows.map(row => ({ stageId: row.stageId || null, label: row.label.trim(),
     ...(form.mode === 'RATIO' ? { ratioBps: row.ratioBps } : { amountCents: row.amountCents }),
-    dueDate: row.dueDate || null, trigger: row.trigger, nodeIndex: row.trigger === 'NODE_COMPLETED' ? Number(row.nodeIndex) : null }));
+    dueDate: row.dueDate || null, trigger: row.trigger, nodeIndex: row.trigger === 'NODE_COMPLETED' ? Number(row.nodeIndex) : null,
+    ...(row.afterDelivery ? { afterDelivery: true } : {}) }));
   if (stages.some(row => row.stageId && !id(row.stageId)) || new Set(stages.filter(r => r.stageId).map(r => r.stageId)).size !== stages.filter(r => r.stageId).length) throw Error('付款节点编号无效或重复，请重新加载');
   if (context.draft) {
     if (!id(context.customerId) || !Number.isSafeInteger(context.revision) || context.revision < 0) throw Error('付款草案版本无效，请重新加载');

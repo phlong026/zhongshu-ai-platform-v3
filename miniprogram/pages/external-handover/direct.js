@@ -10,7 +10,20 @@ const denied = error => error?.postInvalid || [401,403,404,1099000002,1110000000
 const message = error => String(error?.msg||error?.message||'未能读取工程移交，请重试');
 const emptyForm = () => ({directNote:'',directConfirmed:false,directReceiverIndex:-1,directReceiverId:'',dirty:false});
 // A deep native stack can replace the handover page while the salesperson completes a missing item.
+const DRAFT_KEY='zs-direct-handover-draft-v1';
 let supplementDraft=null;
+function saveSupplementDraft(draft){
+  supplementDraft=draft;
+  try{if(typeof wx!=='undefined'&&wx.setStorageSync)wx.setStorageSync(DRAFT_KEY,draft);}catch(_){/* storage optional in tests */}
+}
+function readSupplementDraft(){
+  if(supplementDraft)return supplementDraft;
+  try{return typeof wx!=='undefined'&&wx.getStorageSync?wx.getStorageSync(DRAFT_KEY)||null:null;}catch(_){return null;}
+}
+function clearSupplementDraft(){
+  supplementDraft=null;
+  try{if(typeof wx!=='undefined'&&wx.removeStorageSync)wx.removeStorageSync(DRAFT_KEY);}catch(_){/* storage optional in tests */}
+}
 function viewState(context, tab='current', version=0) {
   const record = tab==='history' ? context.packets.find(row=>row.version===version)||context.packets[0] : null;
   const groups=(record||context).businessMaterials?.sections||[];
@@ -21,7 +34,7 @@ module.exports={
   clearDirect(error='') {
     this._directCommand=null;this._directRead=null;this._directPreview=null;this._directMaterialVersion=null;
     this._directSupersededMaterials=null;
-    if (error && supplementDraft?.customerId===this.directId) supplementDraft=null;
+    if (error && readSupplementDraft()?.customerId===this.directId) clearSupplementDraft();
     this.setData({...emptyForm(),ready:false,loading:false,direct:null,directRecord:null,directVersionIndex:0,directGroups:[],
       directReceivers:[],directReceiverOptions:[],receiverError:'',directPreviewing:false,busy:false,uncertain:false,conflict:false,error});
   },
@@ -43,7 +56,8 @@ module.exports={
     if (!this._visible||this._disposed) return;
     const post=auth.currentApiPost(), savedScope=scope();
     if (!this.alive(savedScope)) return this.clearDirect('请先登录并选择工作身份');
-    if (supplementDraft && (supplementDraft.scope!==savedScope || supplementDraft.customerId!==this.directId)) supplementDraft=null;
+    const savedDraft=readSupplementDraft();
+    if (savedDraft && (savedDraft.scope!==savedScope || savedDraft.customerId!==this.directId)) clearSupplementDraft();
     if (savedScope!==this._scope) {this.clearDirect();this._scope=savedScope;}
     if (this.data.busy||this.data.uncertain) return;
     const previous=this.data.direct, token=this._directRead={};this._directPreview=null;
@@ -71,8 +85,8 @@ module.exports={
         catch(error) {if(denied(error))throw error;receiverError=message(error);}
         if(!active())return;
       }
-      const draft=(!options.replace && context.canPrepare && (this._resumeDirect||this._supplementing))?supplementDraft:null;
-      this._supplementing=false;this._resumeDirect=false;supplementDraft=null;
+      const draft=(!options.replace && context.canPrepare && (this._resumeDirect||this._supplementing))?readSupplementDraft():null;
+      this._supplementing=false;this._resumeDirect=false;clearSupplementDraft();
       const sameAction=samePreparation || context.canDecide && previous?.canDecide;
       const keep=!options.replace && this.data.dirty && sameAction;
       const keepNote=!!samePreparation && this.data.dirty;
@@ -160,8 +174,8 @@ module.exports={
     const destination=item.step==='CONTRACT'?'/pages/workflow/payment-plan/index?customerId='+customer+'&mode=sign'
       +(item.code==='PAYMENT_PLAN'?'&focus=paymentPlan':'')
       :'/pages/customer-flow/index?customerId='+customer+'&step='+item.step;
-    supplementDraft={scope:this._scope,customerId:this.directId,revision:this._directRevision,
-      receiverId:this.data.directReceiverId,note:this.data.directNote,dirty:this.data.dirty};
+    saveSupplementDraft({scope:this._scope,customerId:this.directId,revision:this._directRevision,
+      receiverId:this.data.directReceiverId,note:this.data.directNote,dirty:this.data.dirty});
     this._supplementing=true;
     nav.open(destination+'&fromHandover='+customer);
   },

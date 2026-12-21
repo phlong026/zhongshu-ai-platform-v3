@@ -1,8 +1,4 @@
-/**
- * 平台待办视图模型（纯函数，零 wx/Storage 依赖——隔离验收 AC12 依赖此约束）。
- * 消费 GET /platform/todos 响应，产出工作台"平台待办"区块的状态机视图。
- * 状态机契约见 docs/backend-parity/01-待办中心接入-需求与验收.md §五。
- */
+/** 平台待办视图模型（纯函数）。 */
 const LABELS = {
   'first-follow': '待首次跟进',
   'visit': '约定跟进到期',
@@ -18,6 +14,12 @@ const LABELS = {
   'handover-returned': '移交退回',
   'handover-review': '移交核查',
   'handover-waiting': '移交核查中',
+  'customer-handover': '工程资料待接收',
+  'external-entrust': '外部委托待办',
+  'legacy-convert': '旧委托待转换',
+  'historical-settlement': '历史设计费复核',
+  'delay': '施工节点延期',
+  'returned': '退回待补充',
   'abnormal-link': '异常资金待关联',
   'bank-confirm': '到账待确认'
 };
