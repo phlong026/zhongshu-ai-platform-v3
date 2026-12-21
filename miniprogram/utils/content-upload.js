@@ -6,10 +6,18 @@ const MAX_CONCURRENT_UPLOADS = 1;
 let activeUploads = 0;
 const queuedUploads = [];
 
+function isAlive(alive) {
+  try {
+    return alive();
+  } catch (_) {
+    return false;
+  }
+}
+
 function acquireUploadSlot(alive) {
   return new Promise((resolve, reject) => {
     const start = () => {
-      if (!alive()) {
+      if (!isAlive(alive)) {
         reject({ cancelled: true });
         return;
       }
@@ -25,17 +33,22 @@ function releaseUploadSlot() {
   activeUploads = Math.max(0, activeUploads - 1);
   while (activeUploads < MAX_CONCURRENT_UPLOADS && queuedUploads.length) {
     const next = queuedUploads.shift();
-    if (next.alive()) next.start();
+    if (isAlive(next.alive)) next.start();
     else next.reject({ cancelled: true });
   }
 }
 
 function readFileSize(fileManager, path) {
   if (!fileManager || typeof fileManager.getFileInfo !== 'function') return Promise.resolve(null);
-  return new Promise((resolve, reject) => fileManager.getFileInfo({
+  return new Promise(resolve => fileManager.getFileInfo({
     filePath: path,
-    success: result => resolve(Number(result && result.size) || 0),
-    fail: reject
+    success: result => {
+      const size = result && Number(result.size);
+      resolve(Number.isFinite(size) && size >= 0 ? size : null);
+    },
+    // Older runtimes and test doubles may not expose a usable metadata response.
+    // Fall back to the original readFile path so we do not break valid uploads.
+    fail: () => resolve(null)
   }));
 }
 
@@ -45,7 +58,7 @@ module.exports = async function upload(path, mimeType, alive = () => true, optio
   let bytes = null;
   let ticket = null;
   try {
-    const ensure = () => { if (!alive()) throw { cancelled: true }; };
+    const ensure = () => { if (!isAlive(alive)) throw { cancelled: true }; };
     const contractMax = (mimeType === 'audio/mpeg' ? 20 : 50) * 1024 * 1024;
     const maxBytes = Math.min(Number(options.maxBytes) || contractMax, contractMax);
     const fileManager = wx.getFileSystemManager();
