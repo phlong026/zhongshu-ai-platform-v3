@@ -162,3 +162,12 @@ test('a current list denial removes private rows and stops their polling',async(
   assert.equal(h.page.data.recentCount,0);assert.equal(h.timers.length,1);
  }
 });
+
+
+test('concurrent same-page refresh shares list, detail and cover requests',async()=>{
+ const h=harness({projects:[coveredProject()]});
+ const first=h.api.load(h.page),second=h.api.load(h.page);
+ await Promise.all([first,second]);await flush();
+ assert.equal(h.calls.filter(([url])=>url==='/franchise/design/flow').length,2,'one list plus one detail request is expected');
+ assert.equal(h.downloads.length,1,'one cover signing request is expected');
+});
