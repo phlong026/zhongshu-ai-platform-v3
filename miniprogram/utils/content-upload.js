@@ -2,30 +2,109 @@ const api = require('../api/franchise/content');
 const http = require('../api/http');
 const finance = require('../api/finance');
 
+const MAX_CONCURRENT_UPLOADS = 1;
+let activeUploads = 0;
+const queuedUploads = [];
+
+function acquireUploadSlot(alive) {
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      if (!alive()) {
+        reject({ cancelled: true });
+        return;
+      }
+      activeUploads += 1;
+      resolve();
+    };
+    if (activeUploads < MAX_CONCURRENT_UPLOADS) start();
+    else queuedUploads.push({ alive, start, reject });
+  });
+}
+
+function releaseUploadSlot() {
+  activeUploads = Math.max(0, activeUploads - 1);
+  while (activeUploads < MAX_CONCURRENT_UPLOADS && queuedUploads.length) {
+    const next = queuedUploads.shift();
+    if (next.alive()) next.start();
+    else next.reject({ cancelled: true });
+  }
+}
+
+function readFileSize(fileManager, path) {
+  if (!fileManager || typeof fileManager.getFileInfo !== 'function') return Promise.resolve(null);
+  return new Promise((resolve, reject) => fileManager.getFileInfo({
+    filePath: path,
+    success: result => resolve(Number(result && result.size) || 0),
+    fail: reject
+  }));
+}
+
 /** 内容素材仅传原始字节；B代理请求带会话，COS直传不附带平台令牌。 */
 module.exports = async function upload(path, mimeType, alive = () => true, options = {}) {
-  const ensure = () => { if (!alive()) throw { cancelled: true }; };
-  const bytes = await new Promise((resolve, reject) => wx.getFileSystemManager().readFile({ filePath: path, success: r => resolve(r.data), fail: reject }));
-  ensure();
-  const contractMax = (mimeType === 'audio/mpeg' ? 20 : 50) * 1024 * 1024;
-  const maxBytes = Math.min(Number(options.maxBytes) || contractMax, contractMax);
-  if (!bytes.byteLength || bytes.byteLength > maxBytes) throw Error('素材大小须在' + Math.floor(maxBytes / 1024 / 1024) + 'MB以内');
-  const ticket = await api.assets.uploadTicket({ mimeType, sizeBytes: bytes.byteLength, sha256: finance.sha256Hex(bytes) });
-  ensure();
-  let url = String(ticket.uploadUrl || '');
-  const header = { 'Content-Type': mimeType };
-  if (/^\/admin-api\/franchise\/assets\/\d+\/content\?token=/.test(url)) {
-    const origin = (http.base().match(/^https?:\/\/[^/]+/) || [])[0];
-    if (!origin) throw Error('素材上传通道不可用');
-    url = origin + url;
-    header.Authorization = 'Bearer ' + http.token(); header['X-Post-Id'] = http.currentPostId(); header['tenant-id'] = http.tenantId();
-  } else if (!/^https:\/\//.test(url)) throw Error('素材上传通道不可用');
-  await new Promise((resolve, reject) => wx.request({ url, method: 'PUT', data: bytes, header, timeout: 60000,
-    success: r => r.statusCode >= 200 && r.statusCode < 300 && !(r.data && r.data.code) ? resolve() : reject(Error('素材上传失败，请重试')),
-    fail: reject }));
-  ensure();
-  const result = await api.assets.complete(ticket.assetId);
-  ensure();
-  if (!result || result.status !== 'ACCEPTED') throw Error('素材尚未通过校验，请重新上传');
-  return String(ticket.assetId);
+  await acquireUploadSlot(alive);
+  let bytes = null;
+  let ticket = null;
+  try {
+    const ensure = () => { if (!alive()) throw { cancelled: true }; };
+    const contractMax = (mimeType === 'audio/mpeg' ? 20 : 50) * 1024 * 1024;
+    const maxBytes = Math.min(Number(options.maxBytes) || contractMax, contractMax);
+    const fileManager = wx.getFileSystemManager();
+
+    // Reject oversized files before readFile when the runtime exposes getFileInfo.
+    const fileSize = await readFileSize(fileManager, path);
+    ensure();
+    if (fileSize !== null && (!fileSize || fileSize > maxBytes)) {
+      throw Error('素材大小须在' + Math.floor(maxBytes / 1024 / 1024) + 'MB以内');
+    }
+
+    bytes = await new Promise((resolve, reject) => fileManager.readFile({
+      filePath: path,
+      success: r => resolve(r.data),
+      fail: reject
+    }));
+    ensure();
+    if (!bytes || !bytes.byteLength || bytes.byteLength > maxBytes) {
+      throw Error('素材大小须在' + Math.floor(maxBytes / 1024 / 1024) + 'MB以内');
+    }
+
+    ticket = await api.assets.uploadTicket({
+      mimeType,
+      sizeBytes: bytes.byteLength,
+      sha256: finance.sha256Hex(bytes)
+    });
+    ensure();
+    let url = String(ticket.uploadUrl || '');
+    const header = { 'Content-Type': mimeType };
+    if (/^\/admin-api\/franchise\/assets\/\d+\/content\?token=/.test(url)) {
+      const origin = (http.base().match(/^https?:\/\/[^/]+/) || [])[0];
+      if (!origin) throw Error('素材上传通道不可用');
+      url = origin + url;
+      header.Authorization = 'Bearer ' + http.token();
+      header['X-Post-Id'] = http.currentPostId();
+      header['tenant-id'] = http.tenantId();
+    } else if (!/^https:\/\//.test(url)) throw Error('素材上传通道不可用');
+
+    await new Promise((resolve, reject) => wx.request({
+      url,
+      method: 'PUT',
+      data: bytes,
+      header,
+      timeout: 60000,
+      success: r => r.statusCode >= 200 && r.statusCode < 300 && !(r.data && r.data.code)
+        ? resolve()
+        : reject(Error('素材上传失败，请重试')),
+      fail: reject
+    }));
+    ensure();
+
+    const result = await api.assets.complete(ticket.assetId);
+    ensure();
+    if (!result || result.status !== 'ACCEPTED') throw Error('素材尚未通过校验，请重新上传');
+    return String(ticket.assetId);
+  } finally {
+    // Drop the large ArrayBuffer and release the slot on success, failure or cancellation.
+    bytes = null;
+    ticket = null;
+    releaseUploadSlot();
+  }
 };
