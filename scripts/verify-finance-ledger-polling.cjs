@@ -4,9 +4,9 @@ const path = require('path');
 const read = relative => fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
 const financeDesk = read('miniprogram/pages/admin/finance-desk/index.js');
 const engineeringWorkspace = read('miniprogram/pages/build/workspace-page.js');
-const financeHide = financeDesk.match(/onHide\(\)\{([\s\S]*?)\n \},\n onUnload\(\)/)?.[1] || '';
+const financeHide = financeDesk.match(/onHide\(\)\{([\s\S]*?)\}\s*,\s*onUnload\(\)/)?.[1] || '';
 const financeUnload = financeDesk.match(/onUnload\(\)\{([\s\S]*)$/)?.[1] || '';
-const engineeringHide = engineeringWorkspace.match(/onHide\(\)\{([\s\S]*?)\n \},\n onUnload\(\)/)?.[1] || '';
+const engineeringHide = engineeringWorkspace.match(/onHide\(\)\{([\s\S]*?)\}\s*,\s*onUnload\(\)/)?.[1] || '';
 const engineeringUnload = engineeringWorkspace.match(/onUnload\(\)\{([\s\S]*)$/)?.[1] || '';
 
 // Finance ledger: keep the immediate onShow/write-after refresh, but cap the
