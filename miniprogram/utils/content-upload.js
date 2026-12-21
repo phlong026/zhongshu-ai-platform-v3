@@ -55,12 +55,13 @@ function putBytes(url, data, header, alive) {
     };
     const cancel = () => {
       if (isAlive(alive)) return;
+      // Settle first so an abort-triggered fail callback cannot mask cancellation.
+      finish(reject, { cancelled: true });
       try {
         if (requestTask && typeof requestTask.abort === 'function') requestTask.abort();
       } catch (_) {
-        // Aborting is best effort; the promise still settles as canceled.
+        // Aborting is best effort; the promise is already settled as canceled.
       }
-      finish(reject, { cancelled: true });
     };
     try {
       requestTask = wx.request({
