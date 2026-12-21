@@ -15,7 +15,16 @@ function row(p,j={}){
   action:['SELECT_FLAT','SELECT_ELEVATION'].includes(p.resumeAction)?'查看候选图':active.includes(status)?'查看进度':status==='FAILED'?'查看原因':['SUCCEEDED','PARTIALLY_SUCCEEDED'].includes(status)?'查看结果':'查看详情',
   resultVersionId:p.resultVersionId?String(p.resultVersionId):'',coverAssetId:p.coverAssetId||p.selectedElevationAssetId||p.selectedFlatAssetId||'',coverUrl:'',icon:stage==='ELEVATION'?'/assets/house.png':'/assets/plan-file.png'};
 }
-function stop(page){page.__recentHidden=true;page.__recentSequence=(page.__recentSequence||0)+1;if(page.__recentTimer)clearTimeout(page.__recentTimer);page.__recentTimer=null;}
+function stop(page){
+ page.__recentHidden=true;
+ page.__recentSequence=(page.__recentSequence||0)+1;
+ if(page.__recentTimer)clearTimeout(page.__recentTimer);
+ page.__recentTimer=null;
+ // Drop only this page's in-flight handle. The request guard/sequence still makes its late response inert,
+ // while the next onShow is allowed to start a fresh request instead of reusing the hidden page's promise.
+ page.__recentLoadPromise=null;
+ page.__recentLoadScope='';
+}
 function scope(){const p=http.token()&&auth.currentApiPost();return p?JSON.stringify([http.sessionGeneration(),http.currentUserId(),http.tenantId(),p.userId,p.tenantId,p.orgId,p.postId,p.roleCode,p.orgType]):'';}
 const unusable=e=>e&&(e.postInvalid||[401,403,404,410].includes(Number(e.code)));
 const same=(a,b)=>a.id===b.id&&String(a.coverAssetId)===String(b.coverAssetId)&&a.resultVersionId===b.resultVersionId;
@@ -72,10 +81,20 @@ async function loadInternal(page){
  finally{if(valid()&&page.data.recentTasks.some(r=>r.running))page.__recentTimer=setTimeout(()=>load(page),15000);}
 }
 async function load(page){
- if(page.__recentLoadPromise)return page.__recentLoadPromise;
+ const currentScope=scope();
+ if(page.__recentLoadPromise){
+  if(page.__recentLoadScope===currentScope&&!page.__recentHidden)return page.__recentLoadPromise;
+  // stop/account/context changes invalidate the old chain but must not wait for it before refetching.
+  page.__recentSequence=(page.__recentSequence||0)+1;
+  page.__recentLoadPromise=null;
+ }
+ if(page.__recentHidden)return Promise.resolve();
  const run=loadInternal(page);
  page.__recentLoadPromise=run;
- try{return await run;}finally{if(page.__recentLoadPromise===run)page.__recentLoadPromise=null;}
+ page.__recentLoadScope=currentScope;
+ try{return await run;}finally{
+  if(page.__recentLoadPromise===run){page.__recentLoadPromise=null;page.__recentLoadScope='';}
+ }
 }
 function open(page,e){
  const r=page.data.recentTasks.find(r=>r.id===String(e.currentTarget.dataset.id));if(!r||!http.token())return;
