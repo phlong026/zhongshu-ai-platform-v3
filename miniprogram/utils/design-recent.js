@@ -1,5 +1,7 @@
 const http=require('../api/http'),api=require('../api/franchise/design'),auth=require('../api/auth');
 const active=['QUEUED','RUNNING','VALIDATING','CANCEL_REQUESTED'];
+// De-duplicate same-page reloads and cover downloads without persisting signed URLs.
+const coverFlights=new Map();
 const labels={QUEUED:'排队中',RUNNING:'生成中',VALIDATING:'校验中',CANCEL_REQUESTED:'取消中',SUCCEEDED:'已完成',PARTIALLY_SUCCEEDED:'部分完成',FAILED:'生成失败',CANCELLED:'已取消'};
 const read=(path,query={})=>http.post('/franchise/design/flow',{method:'GET',path,query,body:{}});
 function time(value){if(!value)return '';const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';const pad=n=>String(n).padStart(2,'0');return (d.getMonth()+1)+'月'+d.getDate()+'日 '+pad(d.getHours())+':'+pad(d.getMinutes());}
@@ -19,13 +21,24 @@ const unusable=e=>e&&(e.postInvalid||[401,403,404,410].includes(Number(e.code)))
 const same=(a,b)=>a.id===b.id&&String(a.coverAssetId)===String(b.coverAssetId)&&a.resultVersionId===b.resultVersionId;
 function clear(page){page.setData({recentTasks:[],recentCount:0,recentRunning:0,recentLoading:false,recentError:''});}
 function cover(page,row,url){page.setData({recentTasks:page.data.recentTasks.map(t=>same(t,row)?{...t,coverUrl:url}:t)});}
+function coverKey(page,row){return [page.__recentScope,row.id,row.coverAssetId,row.resultVersionId].join(':');}
+function fetchCover(row,key){
+ if(coverFlights.has(key))return coverFlights.get(key);
+ const task=api.assets.downloadUrl(row.coverAssetId).then(async ticket=>{
+  if(!ticket||!ticket.downloadUrl)return '';
+  const image=await new Promise((resolve,reject)=>wx.getImageInfo({src:ticket.downloadUrl,success:resolve,fail:reject}));
+  return image&&image.path||'';
+ }).finally(()=>coverFlights.delete(key));
+ coverFlights.set(key,task);
+ return task;
+}
 function coverError(page,e){
  if(page.__recentHidden)return;
  if(page.__recentScope!==scope()){clear(page);return;}
  const {id,cover:failed}=e.currentTarget.dataset,row=page.data.recentTasks.find(t=>t.id===String(id)&&t.coverUrl===failed);
  if(row)cover(page,row,'');
 }
-async function load(page){
+async function loadInternal(page){
  if(page.__recentHidden)return;
  const key=scope();if(page.__recentScope!==key){clear(page);page.__recentScope=key;}if(!key)return;
  if(page.__recentTimer)clearTimeout(page.__recentTimer);
@@ -50,14 +63,19 @@ async function load(page){
   // Only the same authorized resource/version may keep its already displayed preview.
   recentTasks.forEach(r=>{const previous=page.data.recentTasks.find(t=>same(t,r));if(r.coverAssetId&&previous)r.coverUrl=previous.coverUrl;});
   page.setData({recentTasks,recentCount:recentTasks.length,recentRunning:recentTasks.filter(r=>r.running).length,recentLoading:false,recentError:detailError});
-  recentTasks.filter(r=>r.coverAssetId).forEach(r=>api.assets.downloadUrl(r.coverAssetId).then(async ticket=>{
-   if(!valid()||!ticket||!ticket.downloadUrl)return;
-   // Pre-read the replacement so signing/downloading never removes a usable cover.
-   const image=await new Promise((resolve,reject)=>wx.getImageInfo({src:ticket.downloadUrl,success:resolve,fail:reject}));
-   if(valid()&&image.path)cover(page,r,image.path);
-  }).catch(e=>{if(valid()&&unusable(e)){if(e.postInvalid||Number(e.code)===401)clear(page);else cover(page,r,'');}}));
+  recentTasks.filter(r=>r.coverAssetId).forEach(r=>{
+   const key=coverKey(page,r);
+   fetchCover(r,key).then(path=>{if(valid()&&path)cover(page,r,path);})
+    .catch(e=>{if(valid()&&unusable(e)){if(e.postInvalid||Number(e.code)===401)clear(page);else cover(page,r,'');}});
+  });
  }catch(e){if(valid()){if(unusable(e))clear(page);page.setData({recentLoading:false,recentError:e.message||'最近任务读取失败，请重试'});}}
  finally{if(valid()&&page.data.recentTasks.some(r=>r.running))page.__recentTimer=setTimeout(()=>load(page),15000);}
+}
+async function load(page){
+ if(page.__recentLoadPromise)return page.__recentLoadPromise;
+ const run=loadInternal(page);
+ page.__recentLoadPromise=run;
+ try{return await run;}finally{if(page.__recentLoadPromise===run)page.__recentLoadPromise=null;}
 }
 function open(page,e){
  const r=page.data.recentTasks.find(r=>r.id===String(e.currentTarget.dataset.id));if(!r||!http.token())return;
