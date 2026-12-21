@@ -488,21 +488,7 @@ public class SaleContractService {
                 """,Boolean.class,post.orgId(),contractId))) {
             throw exception(CONTRACT_PENDING_DECLARATION);
         }
-        String contractIdText = Long.toString(contractId);
-        if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
-                SELECT EXISTS (
-                    SELECT 1 FROM fr_eng_project p
-                    WHERE p.company_id=? AND p.sale_contract_id=?
-                ) OR EXISTS (
-                    SELECT 1 FROM fr_customer_engineering_handover h
-                    WHERE h.company_id=? AND h.status IN ('PENDING','ACCEPTED')
-                      AND h.frozen->'paymentPlan'->>'contractId'=?
-                ) OR EXISTS (
-                    SELECT 1 FROM fr_commission_handover ch
-                    WHERE ch.company_id=? AND ch.status IN ('PENDING','ACCEPTED')
-                      AND ch.payment_plan_snapshot->>'contractId'=?
-                )
-                """, Boolean.class, post.orgId(), contractId, post.orgId(), contractIdText, post.orgId(), contractIdText))) {
+        if (hasPendingHandover(post.orgId(), contractId)) {
             throw exception(CONTRACT_LINKED_PROJECT);
         }
         contract.setStatus(STATUS_VOIDED);
@@ -514,6 +500,34 @@ public class SaleContractService {
         commands.record(post, "fr-sale-contract", contract.getId(), contract.getRevision(),
                 "sale-contract-void", input, idempotencyKey);
         return contract;
+    }
+
+    private boolean hasPendingHandover(long companyId, long contractId) {
+        String contractIdText = Long.toString(contractId);
+        // Only block PENDING handovers; already-accepted/settled projects retain the existing void-with-warning contract.
+        if (tableExists("fr_customer_engineering_handover")
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM fr_customer_engineering_handover h
+                        WHERE h.company_id=? AND h.status='PENDING'
+                          AND h.frozen->'paymentPlan'->>'contractId'=?
+                    )
+                    """, Boolean.class, companyId, contractIdText))) {
+            return true;
+        }
+        return tableExists("fr_commission_handover")
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM fr_commission_handover ch
+                        WHERE ch.company_id=? AND ch.status='PENDING'
+                          AND ch.payment_plan_snapshot->>'contractId'=?
+                    )
+                    """, Boolean.class, companyId, contractIdText));
+    }
+
+    private boolean tableExists(String tableName) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT to_regclass(?) IS NOT NULL", Boolean.class, tableName));
     }
 
     // ========== 回款办理（collect，写通 B1） ==========
