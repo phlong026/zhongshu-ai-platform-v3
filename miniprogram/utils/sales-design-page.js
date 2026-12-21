@@ -92,14 +92,21 @@ module.exports=()=>({
     images.watch(this,'.case-cover-watch',this.data.catalogCases,row => this.loadCatalogCover(row));
   },
   loadCatalogCover(row, force = false) {
-    if (!row || !row.coverAssetId || (this.__coverFlights && this.__coverFlights.has(row.id)) || (row.coverUrl && Date.now() - row.coverLoadedAt < images.FRESH_MS && !force)) return;
+    const asset = String(row && row.coverAssetId || ''), version = String(row && row.versionId || '');
+    if (!row || !asset) return;
     const post = currentPost(); if (!allowed(post)) return;
     const generation = this.__catalogGeneration, session = http.sessionGeneration(), postId = String(post.postId);
-    const alive = () => this.catalogAlive(generation,session,postId);
+    // Flight identity includes page generation + asset version so an old tenant/account response cannot block or overwrite the new cover.
+    const flightKey = [generation, String(row.id), asset, version].join(':');
+    if ((this.__coverFlights && this.__coverFlights.has(flightKey)) ||
+      (row.coverUrl && Date.now() - row.coverLoadedAt < images.FRESH_MS && !force)) return;
+    const alive = () => this.catalogAlive(generation,session,postId) &&
+      this.data.catalogCases.some(item => String(item.id) === String(row.id) &&
+        String(item.coverAssetId || '') === asset && String(item.versionId || '') === version);
     const patch = value => { if(alive()) this.setData({catalogCases:this.data.catalogCases.map(item=>item.id===row.id?Object.assign({},item,value):item)}); };
-    this.__coverFlights = this.__coverFlights || new Set(); this.__coverFlights.add(row.id); patch({coverLoading:true,coverError:false});
+    this.__coverFlights = this.__coverFlights || new Set(); this.__coverFlights.add(flightKey); patch({coverLoading:true,coverError:false});
     return images.load(row.id,row.coverAssetId,{version:row.versionId,force}).then(url=>patch({coverUrl:url,coverLoading:false,coverError:false,coverLoadedAt:Date.now()}))
-      .catch(error=>{patch({coverUrl:'',coverLoading:false,coverError:true});if(alive()&&Number(error.code||error.statusCode)===401)this.setData({catalogError:PF.errorMessageDesign(error)});}).finally(()=>{this.__coverFlights.delete(row.id);});
+      .catch(error=>{patch({coverUrl:'',coverLoading:false,coverError:true});if(alive()&&Number(error.code||error.statusCode)===401)this.setData({catalogError:PF.errorMessageDesign(error)});}).finally(()=>{this.__coverFlights.delete(flightKey);});
   },
   catalogImageError(e) {
     const row = this.data.catalogCases.find(item=>String(item.id)===String(e.currentTarget.dataset.id));
