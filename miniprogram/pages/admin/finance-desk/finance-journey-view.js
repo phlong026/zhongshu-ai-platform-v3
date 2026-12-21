@@ -6,10 +6,13 @@ const scopeOf=r=>r.projectId||r.project_id?'project:'+String(r.projectId||r.proj
 function context(row,books,stages=[]){
  let scope=scopeOf(row);
  const contract=String(row.sourceRef||'').match(/^(?:sale(?:-allocation)?|perf-commission:contract):([^:]+)/);
+ if(contract&&row.requires_method_confirmation===true&&!scope.startsWith('project:'))return {scope:'contract:'+contract[1],projectName:'原工程待核实'};
  const stage=contract&&stages.find(s=>String(s.contract_id)===contract[1]);
- if(contract){const matched=books.find(b=>String(b.sale_contract_id)===contract[1]);scope=matched?matched.scope:stage?.project_id?'project:'+stage.project_id:'contract:'+contract[1];}
+ if(contract&&!scope.startsWith('project:')){const matched=books.find(b=>String(b.sale_contract_id)===contract[1]);scope=matched?matched.scope:stage?.project_id?'project:'+stage.project_id:'contract:'+contract[1];}
  const book=books.find(b=>b.scope===scope);
- return {scope,projectName:book?book.name:stage?stage.customer_name+' · 合同款':scope.startsWith('contract:')?'客户合同款':scope==='company'?'公司日常账':'待补充归属'};
+ const projectName=scope.startsWith('project:')&&(row.project_name||row.projectName);
+ const fallback=stage?stage.customer_name+' · 合同款':scope.startsWith('contract:')?'客户合同款':scope==='company'?'公司日常账':'待补充归属';
+ return {scope,projectName:book?.name||projectName||fallback};
 }
 function payableRows(facts,books,stages,reimbursements=[]){
  const byId=new Map(reimbursements.map(row=>[String(row.id),row]));

@@ -54,7 +54,20 @@ test('home opens start registration and the original tail installment',()=>{
  assert.match(route(legacyTopping,'owner','receivable','2026-11','boss'),/view=collection&stage=topping&installmentId=80$/);
  const row={project_id:'7',source_type:'project-receivable',stage_code:'tail',stage_id:'81'};
  assert.match(route(row,'owner','projectDue','2026-11','boss'),/view=collection&stage=tail&installmentId=81$/);
- assert.match(route(row,'finance','projectDue','2026-11','finance'),/homeStage=81$/);
+ assert.match(route(row,'finance','projectDue','2026-11','finance'),/homeStage=81&projectId=7$/);
+ assert.equal(route(row,'finance','projectDue','2026-11','finance',true),'/pages/build/record/index?id=7&view=payments');
+ assert.equal(route({...row,agreement_term_id:'91'},'finance','projectDue','2026-11','finance'),'/pages/build/record/index?id=7&view=payments');
+});
+
+test('财务明细跳转保留原工程与期次版本，未关联工程的旧合同不附加项目',()=>{
+ const route=require('../miniprogram/utils/home-source-url');
+ const project='9223372036854775807',stage='9223372036854775806';
+ const base='/pages/admin/finance-desk/index?view=flows&tab=receivables&homeStage='+stage;
+ const row={source_type:'receivable',source_id:'89',id:stage,project_id:project};
+ assert.equal(route(row,'finance'),base+'&projectId='+project);
+ assert.equal(route({...row,plan_version:3},'finance'),base+'&projectId='+project+'&homeStageVersion=3');
+ assert.equal(route({...row,project_id:null},'finance'),base);
+ assert.equal(route({...row,source_type:'project-receivable',stage_code:'tail',stage_id:stage,id:project},'finance','projectDue','2026-11','finance-lead'),base+'&projectId='+project);
 });
 
 // Run the real component handlers and view mapper; only identity and API I/O are simulated.
