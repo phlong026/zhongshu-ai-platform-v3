@@ -81,6 +81,7 @@ function checkImages(file, sources, expectedOwner) {
   assert.ok(sources.length, file + ': the tested branch must render images');
   return sources.map(src => {
     assert.equal(typeof src, 'string', file + ': image source is present');
+    if (/^https:\/\//.test(src)) return src;
     const target = src.startsWith('/') ? src.slice(1) : path.posix.normalize(path.posix.join(path.posix.dirname(file), src));
     assert.ok(fs.existsSync(path.join(MINI, target)), file + ': missing ' + target);
     assert.ok(included(target), file + ': excluded from upload ' + target);

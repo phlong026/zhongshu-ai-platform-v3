@@ -40,6 +40,7 @@ function harness({strictDate=false,orgId='81549321'}={}){
   if(request.endsWith('/profile/profile-page'))return()=>({onHide(){},onUnload(){}});
   if(request.endsWith('/finance-keyboard'))return{stop(){}};
   if(request.endsWith('/platform-todos-page'))return require('../miniprogram/utils/platform-todos-page');
+  if(request.endsWith('/work-reports-page'))return{init(){},invalidate(){},load(){return Promise.resolve();}};
   if(request==='./month-reconciliation-export')return require('../miniprogram/pages/admin/finance-desk/month-reconciliation-export');
  if(request.endsWith('/platform-finance'))return {errorMessage:error=>error.message||'读取失败'};
   if(request.endsWith('/franchise/performance'))return {operating:{reconciliation:period=>{calls.reads.push(period);return state.read(period);},reconcile:(...args)=>{calls.writes.push(args);return state.write(...args);}}};

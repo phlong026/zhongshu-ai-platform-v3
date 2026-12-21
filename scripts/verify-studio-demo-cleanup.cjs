@@ -11,6 +11,7 @@ function read(raw){
       if(name==='./clone')return value=>JSON.parse(JSON.stringify(value));
       if(name==='../api/http')return {token:()=>true};
       if(name==='../api/auth')return {currentApiPost:()=>({postId:'one',roleCode:'sales'})};
+      if(name==='../config/env')return require('../miniprogram/config/env');
       throw Error(name);
     }
   });return module.exports.read();

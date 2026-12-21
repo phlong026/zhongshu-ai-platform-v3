@@ -1,11 +1,13 @@
 const { createDashboard } = require('../../utils/dashboard');
 const PTPage = require('../../utils/platform-todos-page');
+const WRPage = require('../../utils/work-reports-page');
 const http = require('../../api/http');
 const CRM = require('../../utils/platform-crm');
 const crmApi = require('../../api/franchise/crm');
 const commissionApi = require('../../api/franchise/commission');
 const contentApi = require('../../api/franchise/content');
 const apiScope = require('../../utils/api-scope');
+const { STATIC_ASSET_BASE } = require('../../config/env');
 
 const count = value => {
   if ((typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value)) &&
@@ -42,12 +44,12 @@ function recentWork(works) {
   const id = work?.workId ?? work?.id;
   if (work && (!validWorkId(id) || work.trashed)) throw Error('作品预览暂不可用');
   return work ? { id: 'work:' + id, workId: String(id), taskId: work.taskId ?? '', title: String(work.title || '我的作品'),
-    badge: '我的作品', image: '/assets/business-video.jpg' } : null;
+    badge: '我的作品', image: STATIC_ASSET_BASE + '/business-video.jpg' } : null;
 }
 
 const definition=createDashboard(1, {
-data: { panel: null, keyword: '', customers: [], filteredCustomers: [],
-...emptyHome, platformStatus: 'loading', platformTodos: null,
+data: { staticBase: STATIC_ASSET_BASE, panel: null, keyword: '', customers: [], filteredCustomers: [],
+...emptyHome, platformStatus: 'loading', platformTodos: null, bizReport: null,
 salesShortcuts: [
   { title: '登记客户', icon: 'person-filled', action: 'customer' },
   { title: '视频创作', icon: 'video-filled', action: 'remix' },
@@ -56,7 +58,7 @@ salesShortcuts: [
 ],
 creation: [{ title: '爆款二创', icon: 'fire', action: 'remix' }, { title: '数字人口播', icon: 'person-filled', action: 'digital' }, { title: 'AI视频', icon: 'video-filled', action: 'video' }]
 },
-onLoad() { PTPage.init(this); },
+onLoad() { PTPage.init(this); WRPage.init(this, 'bizReport', 'BIZ'); },
 search(e) {
 const keyword = e.detail.value.trim();
 this.setData({keyword});this.filterCustomers();
@@ -90,6 +92,8 @@ definition.loadPlatformHome = function () {
       salesName: post.name || post.nickname || '同事', bossBiz: isBossBiz ? emptyBoss() : null });
   }
   PTPage.refresh(this, this.__resumeHome === true);
+  if (isSalesHome) WRPage.load(this, { key: 'bizReport', line: 'BIZ', reportType: this.data.bizReport?.reportType });
+  else WRPage.invalidate(this, 'bizReport', 'BIZ', 'DAILY', true);
   this.__resumeHome = false;
 
   const active = () => {
@@ -185,11 +189,13 @@ definition.onHide = definition.onUnload = function () {
   this.__homeFlight = null;
   this.__resumeHome = true;
   PTPage.invalidate(this);
+  WRPage.invalidate(this, 'bizReport', 'BIZ');
 };
 definition.guestHome = function () {
   this.__homeScope = '';
   this.__homeFlight = null;
   PTPage.invalidate(this, true);
+  WRPage.invalidate(this, 'bizReport', 'BIZ', 'DAILY', true);
   this.setData({ ...emptyHome, canBusiness: false });
 };
 definition.filterRows=function(rows){const keyword=this.data.keyword||'';if(!keyword)return rows;return rows.filter(c=>((c.name||'')+(c.searchText||'')+(c.desc||'')).includes(keyword));};
@@ -221,4 +227,6 @@ definition.continueSalesCreation=async function(event){
 definition.openBossLink=function(e){const url=e.currentTarget.dataset.url;if(url)require('../../utils/page-navigation').open(url);};
 definition.retryPlatformTodos=function(){PTPage.retry(this);};
 definition.openPlatformTodo=function(e){PTPage.open(this,e);};
+definition.switchBusinessReportType=function(e){WRPage.load(this,{key:'bizReport',line:'BIZ',reportType:e.detail?.type});};
+definition.retryBusinessReport=function(){WRPage.load(this,{key:'bizReport',line:'BIZ',reportType:this.data.bizReport?.reportType});};
 Page(definition);

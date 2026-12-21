@@ -1,0 +1,125 @@
+<view class="wr-page">
+  <brand-header back fixed divider account-font title="{{title}}" />
+  <view class="wr-body">
+    <view class="wr-controls">
+      <view class="wr-tabs" role="tablist">
+        <button wx:for="{{tabs}}" wx:key="key" class="wr-tab {{reportType===item.key?'active':''}}" data-type="{{item.key}}" bindtap="switchType" role="tab" aria-selected="{{reportType===item.key}}">{{item.label}}</button>
+      </view>
+      <picker wx:if="{{periods.length}}" range="{{periods}}" range-key="label" value="{{periodIndex}}" bindchange="pickPeriod">
+        <view class="wr-picker zs-select-trigger zs-select-compact"><text>{{periods[periodIndex].label||periodKey}}</text></view>
+      </picker>
+      <picker wx:else mode="date" fields="{{reportType==='MONTHLY'?'month':'day'}}" value="{{pickerDate}}" bindchange="pickDate">
+        <view class="wr-picker zs-select-trigger zs-select-compact"><text>{{detail?detail.periodLabel:periodKey}}</text></view>
+      </picker>
+    </view>
+
+    <view wx:if="{{status==='loading'}}" class="wr-card wr-state">正在读取报告…</view>
+    <view wx:elif="{{status==='denied'||status==='unavailable'||status==='empty'||status==='error'}}" class="wr-card wr-state">
+      <text class="wr-state-text">{{message||'暂无报告数据'}}</text>
+      <button wx:if="{{status==='error'||status==='empty'}}" class="wr-btn ghost" bindtap="retry">重新加载</button>
+    </view>
+
+    <block wx:elif="{{detail}}">
+      <view class="wr-card wr-hero">
+        <view class="wr-hero-top">
+          <text class="wr-hero-title">{{detail.periodLabel}} · {{detail.title}}</text>
+          <text class="wr-badge {{detail.health.tone}}">{{detail.statusText}}</text>
+        </view>
+        <text class="wr-cutoff">{{detail.cutoffNote}}</text>
+        <view wx:if="{{detail.versions.length>1}}" class="wr-version">
+          <picker range="{{versionLabels}}" value="{{versionIndex}}" bindchange="pickVersion">
+            <view class="wr-version-pill zs-select-trigger zs-select-compact"><text>版本：{{versionLabels[versionIndex]}}</text></view>
+          </picker>
+        </view>
+        <view wx:if="{{detail.summaryText}}" class="wr-summary">
+          <text class="wr-summary-tag">{{detail.summaryTag}}</text>
+          <text class="wr-summary-text">{{detail.summaryText}}</text>
+        </view>
+        <view class="wr-metrics">
+          <view wx:for="{{detail.metrics}}" wx:key="key" class="wr-metric">
+            <text class="wr-metric-label">{{item.label}}</text>
+            <view class="wr-metric-val {{item.tone}}">{{item.value}}<text wx:if="{{item.unit}}" class="wr-metric-unit">{{item.unit}}</text></view>
+            <text wx:if="{{item.deltaText||item.caption}}" class="wr-metric-sub {{item.deltaTone}}">{{item.deltaText||item.caption}}</text>
+          </view>
+        </view>
+      </view>
+
+      <view wx:for="{{detail.sections}}" wx:key="key" class="wr-card">
+        <view class="wr-sec-head">
+          <view class="wr-bar" aria-hidden="true" />
+          <text class="wr-sec-title">{{item.title}}</text>
+          <text wx:if="{{item.note}}" class="wr-sec-note">{{item.note}}</text>
+        </view>
+
+        <block wx:if="{{item.kind==='grid'}}">
+          <view class="wr-kv4">
+            <view wx:for="{{item.rows}}" wx:for-item="r" wx:key="key" class="wr-kv4-item">
+              <text class="wr-kv4-val">{{r.value}}</text>
+              <text class="wr-kv4-label">{{r.label}}</text>
+            </view>
+          </view>
+        </block>
+
+        <block wx:elif="{{item.kind==='funnel'}}">
+          <view wx:for="{{item.rows}}" wx:for-item="r" wx:key="key" class="wr-funnel-row">
+            <text class="wr-funnel-label">{{r.label}}</text>
+            <view class="wr-funnel-track"><view class="wr-funnel-fill {{index===item.rows.length-1?'strong':''}}" style="width:{{r.width}}%" /></view>
+            <text class="wr-funnel-val">{{r.value}}</text>
+            <text wx:if="{{r.rate}}" class="wr-funnel-rate">{{r.rate}}</text>
+          </view>
+        </block>
+
+        <block wx:elif="{{item.kind==='bars'}}">
+          <view wx:for="{{item.rows}}" wx:for-item="r" wx:key="key" class="wr-bar-row">
+            <text class="wr-bar-label">{{r.label}}</text>
+            <view class="wr-bar-lines">
+              <view class="wr-bar-line"><view class="wr-bar-track"><view class="wr-bar-fill income" style="width:{{r.incomeWidth}}%" /></view><text class="wr-bar-text">{{r.incomeText}}</text></view>
+              <view class="wr-bar-line"><view class="wr-bar-track"><view class="wr-bar-fill paid" style="width:{{r.paidWidth}}%" /></view><text class="wr-bar-text">{{r.paidText}}</text></view>
+            </view>
+          </view>
+        </block>
+
+        <block wx:elif="{{item.kind==='table'}}">
+          <view wx:for="{{item.rows}}" wx:for-item="r" wx:key="key" class="wr-table-row">
+            <text class="wr-table-label">{{r.label}}</text>
+            <text class="wr-table-val">{{r.value}}</text>
+            <text wx:if="{{r.secondary}}" class="wr-table-sub">{{r.secondary}}</text>
+          </view>
+        </block>
+
+        <block wx:else>
+          <button wx:for="{{item.rows}}" wx:for-item="r" wx:key="key" class="wr-list-row" data-url="{{r.url}}" bindtap="openSource" disabled="{{!r.url}}">
+            <view class="wr-list-copy">
+              <text class="wr-list-title">{{r.label}}</text>
+              <text wx:if="{{r.secondary}}" class="wr-list-sub">{{r.secondary}}</text>
+            </view>
+            <text class="wr-list-val">{{r.value}}</text>
+            <view wx:if="{{r.url}}" class="wr-chev" aria-hidden="true" />
+          </button>
+        </block>
+        <text wx:if="{{item.isEmpty}}" class="wr-empty">本周期暂无记录</text>
+      </view>
+
+      <view wx:if="{{detail.alerts.length}}" class="wr-card">
+        <view class="wr-sec-head">
+          <view class="wr-bar" aria-hidden="true" />
+          <text class="wr-sec-title">异常与需关注项</text>
+          <text class="wr-sec-note">{{detail.alerts.length}} 项</text>
+        </view>
+        <button wx:for="{{detail.alerts}}" wx:key="key" class="wr-alert-row" data-url="{{item.url}}" bindtap="openSource" disabled="{{!item.url}}">
+          <view class="wr-dot {{item.severity}}" aria-hidden="true" />
+          <view class="wr-list-copy">
+            <text class="wr-list-title">{{item.title}}</text>
+            <text wx:if="{{item.subtitle}}" class="wr-list-sub">{{item.subtitle}}</text>
+          </view>
+          <view wx:if="{{item.url}}" class="wr-chev" aria-hidden="true" />
+        </button>
+      </view>
+    </block>
+  </view>
+
+  <view class="wr-footer">
+    <button class="wr-btn ghost" bindtap="retry">刷新快照</button>
+    <button class="wr-btn solid" bindtap="goBack">返回工作台</button>
+  </view>
+</view>

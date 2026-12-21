@@ -1,0 +1,58 @@
+<view wx:if="{{report&&report.status!=='idle'}}" class="wrc-card" aria-label="{{title||report.title}}">
+  <view class="wrc-head">
+    <view class="wrc-title-wrap">
+      <view class="wrc-bar" aria-hidden="true" />
+      <text class="wrc-title">{{title||report.title}}</text>
+      <text class="wrc-tag">自动</text>
+    </view>
+    <text wx:if="{{report.card&&report.card.badge}}" class="wrc-badge {{report.card.badge.tone}}">{{report.card.badge.text}}</text>
+    <text wx:elif="{{report.status==='loading'}}" class="wrc-badge muted">读取中</text>
+    <text wx:elif="{{report.status==='unavailable'}}" class="wrc-badge muted">待开通</text>
+    <text wx:elif="{{report.status==='empty'}}" class="wrc-badge muted">待生成</text>
+  </view>
+
+  <view class="wrc-tabs" role="tablist">
+    <button wx:for="{{tabs}}" wx:key="key" class="wrc-tab {{report.reportType===item.key?'active':''}}" data-type="{{item.key}}" bindtap="switchType" role="tab" aria-selected="{{report.reportType===item.key}}">{{item.label}}</button>
+  </view>
+
+  <block wx:if="{{report.card}}">
+    <view class="wrc-summary">
+      <text class="wrc-summary-tag">{{report.card.summaryTag}}</text>
+      <text class="wrc-summary-text">{{report.card.summaryText}}</text>
+    </view>
+
+    <view class="wrc-grid">
+      <view wx:for="{{report.card.highlights}}" wx:key="key" class="wrc-cell {{index===2?'accent':''}}">
+        <text class="wrc-label">{{item.label}}</text>
+        <view class="wrc-value {{index===2?'brand':''}}">{{item.value}}<text wx:if="{{item.unit}}" class="wrc-unit">{{item.unit}}</text></view>
+        <text wx:if="{{item.deltaText||item.caption}}" class="wrc-sub {{item.deltaTone}}">{{item.deltaText||item.caption}}</text>
+      </view>
+    </view>
+
+    <button wx:if="{{report.card.topAlert}}" class="wrc-alert {{report.card.topAlert.severity}}" bindtap="openAlert">
+      <view class="wrc-alert-left">
+        <view class="wrc-dot {{report.card.topAlert.severity}}" aria-hidden="true" />
+        <text class="wrc-alert-text">{{report.card.topAlert.text}}</text>
+      </view>
+      <view class="wrc-chev" aria-hidden="true" />
+    </button>
+
+    <view class="wrc-foot">
+      <text class="wrc-receipt {{report.card.pushReceipt.bossRead?'read':''}}">{{report.card.pushReceipt.visible?report.card.pushReceipt.statusText:'系统自动汇总'}}</text>
+      <button class="wrc-more" bindtap="openDetail">完整{{report.reportType==='WEEKLY'?'周报':report.reportType==='MONTHLY'?'月报':'日报'}}<view class="wrc-chev" aria-hidden="true" /></button>
+    </view>
+    <view wx:if="{{report.status==='stale'&&report.message}}" class="wrc-notice">
+      <text>{{report.message}}</text>
+      <button class="wrc-retry" bindtap="retry">重试</button>
+    </view>
+  </block>
+
+  <view wx:elif="{{report.status==='loading'}}" class="wrc-state">
+    <view class="wrc-skel" />
+    <view class="wrc-skel-row"><view class="wrc-skel-box" /><view class="wrc-skel-box" /><view class="wrc-skel-box" /></view>
+  </view>
+  <view wx:else class="wrc-state wrc-empty">
+    <text class="wrc-empty-text">{{report.message||'暂无本周期报告'}}</text>
+    <button wx:if="{{report.status==='error'||report.status==='empty'}}" class="wrc-retry" bindtap="retry">重新加载</button>
+  </view>
+</view>

@@ -33,7 +33,7 @@
  </block>
  <block wx:elif="{{view==='desk'&&ready}}">
   <template is="financeHome" data="{{desk:deskHome,platformFinance:platformFinance,platformTodos:platformTodos,financeRefreshing:financeRefreshing,
-   progressReady:deskHome.focusUrl&&platformFinance&&platformFinance.status==='ready'&&!platformFinance.message&&!financeRefreshing&&workbenchReady&&!bookEmployeeFactsLoading&&!workbenchError}}"/>
+   progressReady:deskHome.focusUrl&&platformFinance&&platformFinance.status==='ready'&&!platformFinance.message&&!financeRefreshing&&workbenchReady&&!bookEmployeeFactsLoading&&!workbenchError,finReport:deskHome&&deskHome.finReport||null}}"/>
  </block>
  <block wx:else>
  <brand-header wx:if="{{journeyEnabled&&(ledgerFundsForm||ledgerSplit||ledgerCategoryOpen||ledgerSpending&&(wbForm||registerType)||wbForm.type==='allocation')}}" class="{{ledgerSplit?'ledger-split-header':''}}" action inline-action="{{!!ledgerSplit}}" account-font bind:return="returnLedgerSubpage" busy="{{wbBusy||registerBusy||paymentPending}}" return-label="{{ledgerSplit?'公司日常账':ledgerCategoryOpen?'返回记支出':wbForm.type==='allocation'?journeyReturnLabel:'返回账本'}}" title="{{ledgerFundsForm?ledgerFundsForm.title:ledgerSplit?'费用分摊':ledgerCategoryOpen?'选择类目':wbForm.type==='allocation'?'前期账接续':'记支出'}}"/>

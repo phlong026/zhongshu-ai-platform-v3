@@ -1,0 +1,56 @@
+<view wx:if="{{report&&report.status!=='idle'}}" class="orb-card" aria-label="经营报告三线汇总">
+  <view class="orb-head">
+    <view class="orb-title-wrap">
+      <view class="orb-bar" aria-hidden="true" />
+      <text class="orb-title">经营报告</text>
+      <text class="orb-tag">三线汇总</text>
+    </view>
+    <text class="orb-meta">{{report.overview&&report.overview.mergedText?report.overview.mergedText:report.periodKey}}</text>
+  </view>
+
+  <view class="orb-tabs" role="tablist">
+    <button wx:for="{{tabs}}" wx:key="key" class="orb-tab {{report.reportType===item.key?'active':''}}" data-type="{{item.key}}" bindtap="switchType" role="tab" aria-selected="{{report.reportType===item.key}}">{{item.label}}</button>
+  </view>
+
+  <block wx:if="{{report.overview}}">
+    <view class="orb-pills">
+      <view wx:for="{{report.overview.pills}}" wx:key="line" class="orb-pill {{item.tone}}">
+        <view class="orb-dot {{item.tone}}" aria-hidden="true" />
+        <text>{{item.text}}</text>
+      </view>
+    </view>
+
+    <view wx:for="{{report.overview.lines}}" wx:key="line" class="orb-line {{item.cardTone}}">
+      <view class="orb-line-top">
+        <view class="orb-line-name">
+          <text class="orb-mark {{item.line}}">{{item.mark}}</text>
+          <text>{{item.title}}</text>
+        </view>
+        <text class="orb-line-meta">{{item.metaText}}</text>
+      </view>
+
+      <view wx:if="{{item.hasMetrics}}" class="orb-line-grid">
+        <view wx:for="{{item.metrics}}" wx:for-item="m" wx:key="key" class="orb-lm">
+          <text class="orb-lm-k">{{m.label}}</text>
+          <text class="orb-lm-v {{m.tone}}">{{m.value}}{{m.unit}}</text>
+        </view>
+      </view>
+
+      <view class="orb-line-foot">
+        <text class="orb-alert {{item.health.tone}}">{{item.alertText}}</text>
+        <button class="orb-action {{item.health.tone}}" data-url="{{item.url}}" bindtap="openLine">{{item.actionLabel}}<view class="orb-chev" aria-hidden="true" /></button>
+      </view>
+    </view>
+
+    <view class="orb-foot">
+      <text class="orb-foot-note">业务 18:00 · 工程 18:30 · 财务 19:00 自动合稿</text>
+      <button wx:if="{{report.status==='stale'}}" class="orb-retry" bindtap="retry">重试</button>
+    </view>
+  </block>
+
+  <view wx:elif="{{report.status==='loading'}}" class="orb-loading">正在读取三线汇总报告…</view>
+  <view wx:else class="orb-empty">
+    <text class="orb-empty-text">{{report.message||'暂无本周期三线汇总报告'}}</text>
+    <button wx:if="{{report.status==='error'||report.status==='empty'}}" class="orb-retry" bindtap="retry">重新加载</button>
+  </view>
+</view>

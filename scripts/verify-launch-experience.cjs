@@ -119,8 +119,9 @@ test('续期故障：普通入口和业务原生 Tab 都只出现一条可选完
 });
 
 test('未登录访客仍然看到带图的平台首页和登录入口', () => {
-  const nodes = render(home, guest);
-  assert.ok(images(nodes).some(image => image.src === '/assets/home-hero.jpg'));
+  const { STATIC_ASSET_BASE } = require('../miniprogram/config/env');
+  const nodes = render(home, { ...guest, staticBase: STATIC_ASSET_BASE });
+  assert.ok(images(nodes).some(image => image.src === STATIC_ASSET_BASE + '/home-hero.jpg'));
   assert.ok(text(nodes).includes('立即登录'));
 });
 

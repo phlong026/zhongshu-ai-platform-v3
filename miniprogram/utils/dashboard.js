@@ -1,5 +1,6 @@
+const { STATIC_ASSET_BASE } = require('../config/env');
 const panels = {
-plan: { title: '户型设计', kind: 'detail', image: '/assets/floor-plan.png', description: '平面 → 立面 → 保存方案', fields: [{ key: 'width', label: '宅基地面宽（米）', placeholder: '12', type: 'digit' }, { key: 'depth', label: '宅基地进深（米）', placeholder: '15', type: 'digit' }, { key: 'need', label: '家庭需求', placeholder: '卧室数量、层数、老人房等' }], confirm: '保存设计需求' },
+plan: { title: '户型设计', kind: 'detail', image: STATIC_ASSET_BASE + '/floor-plan.png', description: '平面 → 立面 → 保存方案', fields: [{ key: 'width', label: '宅基地面宽（米）', placeholder: '12', type: 'digit' }, { key: 'depth', label: '宅基地进深（米）', placeholder: '15', type: 'digit' }, { key: 'need', label: '家庭需求', placeholder: '卧室数量、层数、老人房等' }], confirm: '保存设计需求' },
 partnership: { title: '加盟咨询', kind: 'form', description: '与众墅之家一起，共建更好的乡墅事业。', fields: [{ key: 'name', label: '您的称呼', placeholder: '请输入姓名' }, { key: 'phone', label: '联系电话', placeholder: '请输入联系电话', type: 'number' }, { key: 'village', label: '意向区域', placeholder: '请输入意向加盟区域' }], confirm: '保存咨询意向' }
 };
 function createDashboard(index, extra) {
