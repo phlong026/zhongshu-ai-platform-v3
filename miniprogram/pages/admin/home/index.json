@@ -6,6 +6,7 @@
     "home-overview": "/components/home-overview/index",
     "owner-department-pane": "../department/workspace",
     "owner-profile-pane": "./workspace-profile",
-    "period-switch": "/components/period-switch/index"
+    "period-switch": "/components/period-switch/index",
+    "owner-report-board": "../components/owner-report-board/index"
   }
 }

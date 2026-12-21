@@ -18,6 +18,7 @@
   <home-overview id="role-overview" wx:if="{{!desk.hq}}" role="finance" period="{{desk.period}}"
    finance-selection="{{desk.financeSelection}}" bind:rangechange="financeRange" bind:monthchange="financeMonth"/>
   <view wx:else class="fin-card fin-home-summary"><view class="fin-home-metrics"><button wx:for="{{desk.metrics}}" wx:key="label" class="fin-home-metric {{item.tone}}" data-url="{{item.url}}" bindtap="go"><text>{{item.label}}</text><text>{{platformFinance&&!item.taskMetric?'¥':''}}{{item.value}}</text></button></view></view>
+  <work-report-card wx:if="{{!desk.hq&&finReport}}" id="finance-work-report" report="{{finReport}}" bind:typechange="switchFinReportType" bind:retry="retryFinReport"/>
   <template is="refundCorrectionQueue" data="{{items:platformFinance.refundCorrections}}"/>
   <view class="fin-card fin-home-list home-todo-shell">
    <text wx:if="{{!desk.tasks.length&&!(desk.todoState&&desk.todoState.empty)}}" class="fin-title">今日待办</text>

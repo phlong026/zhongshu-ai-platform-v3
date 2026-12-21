@@ -8,7 +8,8 @@ const publicationPlatforms = [{ platform: 'douyin', name: '抖音' }, { platform
 let sequence = 0;
 const clone = require('./clone');
 const uid = prefix => prefix + '-' + Date.now() + '-' + (++sequence);
-function imageFor(item) { return item.image || (item.kind === 'ai' ? '/assets/creation-house.jpg' : '/assets/studio-portrait-wide.jpg'); }
+const { STATIC_ASSET_BASE } = require('../config/env');
+function imageFor(item) { return item.image || STATIC_ASSET_BASE + (item.kind === 'ai' ? '/creation-house.jpg' : '/studio-portrait-wide.jpg'); }
 function kindLabel(kind) { return kind === 'ai' ? 'AI视频' : kind === 'digital' ? '数字人口播' : '参考作品'; }
 function formatTime(value) {
 if (!value) return '时间未记录';
@@ -116,12 +117,12 @@ function normalizePublishedUrl(value){const url=String(value||'').trim();if(!url
 function recentItems(state) {
 const list = [];
 const draft = wx.getStorageSync(scopedKey(require('./storage-keys').creationDraft));
-if (draft && (draft.workingText || draft.text)) list.push({ id: 'draft', title: draft.title||(draft.workingText || draft.text).split('\n')[0].slice(0, 28), badge: '文案草稿', image: '/assets/creation-house.jpg', action: '继续编辑', updatedAt: draft.updatedAt || 0 });
+if (draft && (draft.workingText || draft.text)) list.push({ id: 'draft', title: draft.title||(draft.workingText || draft.text).split('\n')[0].slice(0, 28), badge: '文案草稿', image: STATIC_ASSET_BASE + '/creation-house.jpg', action: '继续编辑', updatedAt: draft.updatedAt || 0 });
 const video = wx.getStorageSync(scopedKey(require('./storage-keys').videoDraft));
-if (video && video.description) list.push({ id: 'video-draft', title: video.description.slice(0, 28), badge: 'AI视频草稿', image: video.firstFrame || '/assets/creation-house.jpg', action: '继续编辑', updatedAt: video.updatedAt || 0 });
+if (video && video.description) list.push({ id: 'video-draft', title: video.description.slice(0, 28), badge: 'AI视频草稿', image: video.firstFrame || STATIC_ASSET_BASE + '/creation-house.jpg', action: '继续编辑', updatedAt: video.updatedAt || 0 });
 Object.keys(state.videoTaskDrafts || {}).forEach(taskId => {
 const draft = state.videoTaskDrafts[taskId];
-if (draft.description && state.tasks.some(task => task.id === taskId)) list.push({ id: 'video-edit-' + taskId, editTask: taskId, title: draft.description.slice(0, 28), badge: '历史任务草稿', image: draft.firstFrame || '/assets/creation-house.jpg', action: '继续编辑', updatedAt: draft.updatedAt || 0 });
+if (draft.description && state.tasks.some(task => task.id === taskId)) list.push({ id: 'video-edit-' + taskId, editTask: taskId, title: draft.description.slice(0, 28), badge: '历史任务草稿', image: draft.firstFrame || STATIC_ASSET_BASE + '/creation-house.jpg', action: '继续编辑', updatedAt: draft.updatedAt || 0 });
 });
 state.works.forEach(work => list.push({ id: work.id, taskId: work.taskId, title: work.title, badge: '已保存', image: work.image, action: '查看结果', updatedAt: work.savedAt || 0 }));
 list.sort((a, b) => b.updatedAt - a.updatedAt);

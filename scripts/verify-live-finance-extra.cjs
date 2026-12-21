@@ -61,6 +61,7 @@ function loadFinanceDesk({ profile = { nickname: '王财务' }, orgName = '武�
       if(request==='../../../utils/business-home-period')return require('../miniprogram/utils/business-home-period');
       if (request === '../../../utils/view-container') return { routeValue: value => value || '' };
       if (request.includes('platform-todos-page')) return { ...require('../miniprogram/utils/platform-todos-page'), refresh() {} };
+      if (request.endsWith('/work-reports-page')) return { init() {}, invalidate() {}, load() { return Promise.resolve(); } };
       if (request.includes('franchise/performance')) return { operating: {} };
       if (request.includes('fr-web-link')) return {};
       throw new Error('unexpected require: ' + request);

@@ -36,6 +36,7 @@ function fixture({ submit = async () => ({ taskId: '9007199254740993', status: '
       if (name === './clone') return plain;
       if (name === '../api/http') return http;
       if (name === '../api/auth') return { currentApiPost: () => ({ ...actor }) };
+      if (name === '../config/env') return require('../miniprogram/config/env');
       throw Error(name);
     }
   });

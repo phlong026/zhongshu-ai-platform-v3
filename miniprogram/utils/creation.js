@@ -1,7 +1,8 @@
+const { STATIC_ASSET_BASE } = require('../config/env');
 const assets = [
-{ id: 'house', name: '二层乡墅', type: 'image', path: '/assets/creation-house.jpg' },
-{ id: 'courtyard', name: '庭院生活', type: 'image', path: '/assets/creation-courtyard.jpg' },
-{ id: 'villa', name: '山间别墅', type: 'image', path: '/assets/creation-ai-cover.jpg' }
+{ id: 'house', name: '二层乡墅', type: 'image', path: STATIC_ASSET_BASE + '/creation-house.jpg' },
+{ id: 'courtyard', name: '庭院生活', type: 'image', path: STATIC_ASSET_BASE + '/creation-courtyard.jpg' },
+{ id: 'villa', name: '山间别墅', type: 'image', path: STATIC_ASSET_BASE + '/creation-ai-cover.jpg' }
 ];
 function unavailable(title) {
 wx.showModal({ title, content: '生成服务暂未开通，当前可编辑内容、选择素材并保存草稿。', showCancel: false, confirmColor: '#824019' });

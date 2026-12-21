@@ -513,6 +513,8 @@ function home() {
   const loaded = load('miniprogram/pages/business/index.js', {
     '../../utils/dashboard': { createDashboard: (_index, config) => config },
     '../../utils/platform-todos-page': { init() {}, refresh() {} }, '../../api/http': http,
+    '../../utils/work-reports-page': { init() {}, invalidate() {}, load() { return Promise.resolve(); } },
+    '../../config/env': require('../miniprogram/config/env'),
     '../../utils/platform-crm': CRM,
     '../../utils/api-scope': () => JSON.stringify([session.generation,session.post]),
     '../../api/franchise/crm': { customers: {

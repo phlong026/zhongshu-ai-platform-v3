@@ -46,17 +46,24 @@
 .finance-period-card .monthly-grid .metric-number{min-height:56rpx}
 
 /* Only the sales home opts into the compact two-row overview. */
-.business-period-card .overview-heading{margin-bottom:0;min-height:54rpx}
-.business-period-card .primary-grid{padding:0 0 12rpx}
-.business-period-card .primary-grid .metric{padding:4rpx 15rpx 8rpx}
-.business-period-card .secondary-grid .metric{padding:12rpx 15rpx 8rpx}
-.business-period-card .metric-number{margin-top:2rpx}
-.business-period-card .overview-status,.business-period-card .overview-status.active{height:40rpx;min-height:40rpx;margin-bottom:0}
-.business-period-card .metric-caption{min-height:34rpx;margin-top:3rpx;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.business-period-card .follow-strip{margin-top:10rpx}
-.business-period-card .metric-number{min-height:53rpx;height:53rpx;align-items:center}
-.business-period-card .large .metric-number{min-height:78rpx;height:78rpx}
-.business-period-card .metric-value{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.business-period-card .metric-unit{flex:none}
-.business-period-card .metric-pending{width:54%;height:18rpx;border-radius:6rpx;background:#f3ede7}
-.business-period-card .heading-title{white-space:nowrap}
+.business-period-card{padding:14rpx 20rpx 14rpx;margin-bottom:14rpx}
+.business-period-card .overview-heading{margin-bottom:4rpx;min-height:44rpx}
+.business-period-card .heading-title{font-size:30rpx;white-space:nowrap}
+.business-period-card .primary-grid{padding:0 0 8rpx}
+.business-period-card .primary-grid .metric{padding:2rpx 12rpx 4rpx}
+.business-period-card .secondary-grid .metric{padding:8rpx 12rpx 4rpx}
+.business-period-card .metric-label{font-size:22rpx;line-height:1.3}
+.business-period-card .metric-number{margin-top:2rpx;min-height:38rpx;height:38rpx;align-items:center}
+.business-period-card .large .metric-number{min-height:50rpx;height:50rpx}
+.business-period-card .large .metric-value{font-size:44rpx;letter-spacing:-.8rpx}
+.business-period-card .large .metric-unit{font-size:24rpx}
+.business-period-card .metric-value{font-size:32rpx;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.business-period-card .metric-unit{font-size:21rpx;flex:none}
+.business-period-card .overview-status{height:0;min-height:0;margin:0}
+.business-period-card .overview-status.active{height:38rpx;min-height:38rpx;margin-bottom:4rpx}
+.business-period-card .metric-caption{min-height:0;font-size:20rpx;line-height:1.25;margin-top:1rpx;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.business-period-card .follow-strip{margin-top:8rpx;padding:7rpx 6rpx}
+.business-period-card .follow-strip .follow-button{min-height:42rpx;font-size:23rpx}
+.business-period-card .strip-number{font-size:30rpx}
+.business-period-card .follow-icon{width:28rpx;height:28rpx;margin-right:4rpx}
+.business-period-card .metric-pending{width:54%;height:16rpx;border-radius:6rpx;background:#f3ede7}

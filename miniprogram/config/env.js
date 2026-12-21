@@ -19,4 +19,6 @@ module.exports = {
   ADMIN_WEB_BASE: 'https://platform.zszhj.com/admin',
   // /fr Web 门户根地址（如 'https://fr.zszhj.com'）；留空时小程序只提示未配置，不内置任何生产域名
   FR_HOST: '',
+  // 公开只读静态资源前缀（仅 public/miniapp-assets/* 开放 GetObject，整桶仍保持私有读写）
+  STATIC_ASSET_BASE: 'https://zhongshu-platform-b-assets-1397776231.cos.ap-shanghai.myqcloud.com/public/miniapp-assets/v1',
 };

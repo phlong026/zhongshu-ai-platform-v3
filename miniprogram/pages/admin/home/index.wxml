@@ -79,6 +79,7 @@
   </view>
  </block>
  <block wx:else>
+  <owner-report-board id="owner-work-report" report="{{ownerReport}}" bind:typechange="switchOwnerReportType" bind:retry="retryOwnerReport"/>
   <view class="panel alerts">
    <view class="heading">经营预警</view>
    <button class="line" data-key="dueReceipt" bindtap="metric" disabled="{{!board.overdue.known}}">
