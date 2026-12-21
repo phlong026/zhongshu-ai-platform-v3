@@ -13,7 +13,8 @@ function uploadHarness({
   bytes = 32,
   fileInfo = 'success',
   fileInfoSize = bytes,
-  put = 'success'
+  put = 'success',
+  abortFails = false
 } = {}) {
   const events = [];
   const pending = [];
@@ -84,6 +85,7 @@ function uploadHarness({
             options,
             abort() {
               events.push('abort');
+              if (abortFails) options.fail(Error('request:fail abort'));
             }
           });
           return pending[pending.length - 1];
@@ -151,7 +153,7 @@ test('invalid custom limits fall back to contract limits while positive limits r
 });
 
 test('in-flight cancellation aborts the request and releases the upload slot', async () => {
-  const harness = uploadHarness({ put: 'pending' });
+  const harness = uploadHarness({ put: 'pending', abortFails: true });
   let alive = true;
   const canceled = harness.run(() => alive);
   await waitFor(() => harness.pending.length === 1);
