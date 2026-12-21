@@ -28,6 +28,8 @@ function bankMatchRows(flows, receipts){
 }
 const todoViews=new Set(['desk','tasks','progress']);
 const TODO_REFRESH_MS=30000;
+// Batch A：项目账本仅在可见页低频兜底刷新；写后事件与 onShow 仍负责即时一致性。
+const BOOK_REFRESH_MS=30000;
 const PTPage=require('../../../utils/platform-todos-page'); // M+：API 态 tasks 视图/工作台待办接平台待办
 const perfApi=require('../../../api/franchise/performance'); // M+：月末对账改走平台 operating.reconcile
 const FrLink=require('../../../utils/fr-web-link'); // P1 §5.4：/fr Web 协同链接（复制不携凭据）
@@ -107,7 +109,7 @@ Page({
   this.__bookRefreshTimer=setInterval(()=>{
    if(this.data.view!=='book'||this.syncFinanceIdentity(apiScope()))return;
    if(this.canRefreshVisibleBook())return this.loadBookLedger(true);
-  },6000);
+  },BOOK_REFRESH_MS);
   this.__bookRefreshTimer?.unref?.();
   clearInterval(this.__financeTodoTimer);
   this.__financeTodoTimer=setInterval(()=>{if(this.data.platformApiMode&&todoViews.has(this.data.view))this.loadFinanceTasks(false);},TODO_REFRESH_MS);

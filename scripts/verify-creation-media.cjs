@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 function uploadHarness({size=32,url='/admin-api/franchise/assets/101/content?token=fixture',status='ACCEPTED',alive=()=>true}={}){
   const calls=[];const api={assets:{uploadTicket:async body=>{calls.push(['ticket',body]);return {assetId:'101',uploadUrl:url};},complete:async id=>{calls.push(['complete',id]);return {status};}}};
   const context={module:{exports:{}},require:name=>name.includes('/franchise/content')?api:name.includes('/http')?{base:()=> 'https://platform.example/admin-api',token:()=> 'private-test-token',currentPostId:()=> '21',tenantId:()=> '11'}:{sha256Hex:()=> 'a'.repeat(64)},wx:{getFileSystemManager:()=>({readFile:o=>o.success({data:new ArrayBuffer(size)})}),request:o=>{calls.push(['put',o]);o.success({statusCode:200});}}};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram/utils/content-upload.js'),'utf8'),context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram/pages/studio/utils/content-upload.js'),'utf8'),context);
   return {calls,run:(mime='audio/mpeg')=>context.module.exports('/local/sample',mime,alive)};
 }
 test('content upload sends raw bytes, signed B headers and completes before exposing an asset ID',async()=>{

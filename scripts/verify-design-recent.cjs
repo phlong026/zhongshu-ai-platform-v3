@@ -8,7 +8,7 @@ function harness({projects=[],details={},jobs={},deferred,read,download,imageInf
   requestGuard:()=>{const generation=session.generation;return ()=>valid&&generation===session.generation;},
   post:async(url,body)=>{calls.push([url,body]);return read?read(body):body.path==='/design-projects'?(deferred||{list:projects}):details[body.path.split('/').pop()]||{};},get:async url=>jobs[url.split('/').pop()]};
  const auth={currentApiPost:()=>session.post};
- vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/utils/design-recent'),'utf8'),{module,exports:module.exports,require:p=>p.endsWith('/http')?http:p.endsWith('/auth')?auth:{assets:{downloadUrl:async id=>{downloads.push(id);return download?download(id):{downloadUrl:'https://assets.test/real.png'};}}},wx:{navigateTo:o=>routes.push(o.url),getImageInfo:o=>{images.push(o.src);if(imageInfo)imageInfo(o);else o.success({path:'wxfile://'+o.src.split('/').pop()});}},setTimeout:(f,ms)=>{assert.equal(ms,15000);timers.push(f);return timers.length;},clearTimeout(){}});
+ vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/design/utils/design-recent'),'utf8'),{module,exports:module.exports,require:p=>p.endsWith('/http')?http:p.endsWith('/auth')?auth:{assets:{downloadUrl:async id=>{downloads.push(id);return download?download(id):{downloadUrl:'https://assets.test/real.png'};}}},wx:{navigateTo:o=>routes.push(o.url),getImageInfo:o=>{images.push(o.src);if(imageInfo)imageInfo(o);else o.success({path:'wxfile://'+o.src.split('/').pop()});}},setTimeout:(f,ms)=>{assert.equal(ms,15000);timers.push(f);return timers.length;},clearTimeout(){}});
  const page={data:{recentTasks:[],recentCount:0},setData(p){patches.push(JSON.parse(JSON.stringify(p)));Object.assign(this.data,p);}};
  return {api:module.exports,page,calls,routes,timers,downloads,images,patches,session,invalidate:()=>valid=false};
 }
@@ -111,14 +111,14 @@ test('a project-detail denial cannot silently preserve a cover from the list sna
 test('superseded signing failures and hidden-page image callbacks cannot erase or refill a newer cover',async()=>{
  const ticket=pending();let requests=0;const h=harness({projects:[coveredProject()],download:()=>++requests===2?ticket.promise:{downloadUrl:'https://assets.test/'+requests+'.png'}});
  await h.api.load(h.page);await flush();await h.api.load(h.page);await h.api.load(h.page);await flush();
- assert.equal(h.page.data.recentTasks[0].coverUrl,'wxfile://3.png');ticket.reject({code:403});await flush();
- assert.equal(h.page.data.recentTasks[0].coverUrl,'wxfile://3.png');
+ assert.equal(requests,2);assert.equal(h.page.data.recentTasks[0].coverUrl,'wxfile://1.png');ticket.reject({code:403});await flush();
+ assert.equal(h.page.data.recentTasks[0].coverUrl,'');
  let image;const hidden=harness({projects:[coveredProject()],imageInfo:o=>image=o});await hidden.api.load(hidden.page);await flush();hidden.api.stop(hidden.page);
  image.success({path:'wxfile://late.png'});await flush();assert.equal(hidden.page.data.recentTasks[0].coverUrl,'');
 });
 test('both rendered entry points handle actual image failure without clearing a newer replacement',async()=>{
  const h=harness({projects:[coveredProject()]});await h.api.load(h.page);await flush();
- const module={exports:{}};vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/utils/sales-design-page'),'utf8'),{module,require:p=>p==='./design-recent'?h.api:{}});
+ const module={exports:{}};vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/design/utils/sales-design-page'),'utf8'),{module,require:p=>p==='./design-recent'?h.api:{}});
  const definition=module.exports();
  // [2026-12-01] templates/sales-design.wxml（退役着陆模板）已删除（审计 raw/06 B-6），
  // 近期设计卡的渲染入口仅剩 pages/design/index.wxml。
@@ -161,4 +161,23 @@ test('a current list denial removes private rows and stops their polling',async(
   await h.api.load(h.page);await flush();deny=true;await h.timers[0]();await flush();
   assert.equal(h.page.data.recentCount,0);assert.equal(h.timers.length,1);
  }
+});
+
+
+test('concurrent same-page refresh shares list, detail and cover requests',async()=>{
+ const h=harness({projects:[coveredProject()]});
+ const first=h.api.load(h.page),second=h.api.load(h.page);
+ await Promise.all([first,second]);await flush();
+ assert.equal(h.calls.filter(([url])=>url==='/franchise/design/flow').length,2,'one list plus one detail request is expected');
+ assert.equal(h.downloads.length,1,'one cover signing request is expected');
+});
+
+
+test('a stopped pending load is not reused by the next visible load',async()=>{
+ let resolve;const pending=new Promise(ok=>resolve=ok),h=harness({deferred:pending});
+ const first=h.api.load(h.page);h.api.stop(h.page);h.page.__recentHidden=false;
+ const second=h.api.load(h.page);
+ assert.equal(h.calls.length,2,'the next visible lifecycle must start a fresh list request');
+ resolve({list:[{projectId:'77'}]});await Promise.all([first,second]);
+ assert.equal(h.page.data.recentCount,1);
 });
