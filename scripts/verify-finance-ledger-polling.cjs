@@ -23,7 +23,7 @@ if (/this\.__bookRefreshTimer=setInterval\(\(\)=>\{[\s\S]*?\},6000\);/.test(fina
 if (!/onShow\(\)[\s\S]*?loadBookLedger\(false,round\)/.test(financeDesk)) {
   throw new Error('finance desk must keep immediate onShow ledger loading');
 }
-if (!/canRefreshVisibleBook\(\)[\s\S]*?__financeHidden/.test(financeDesk)) {
+if (!/canRefreshVisibleBook\(\)\{[\s\S]*?!this\.__financeHidden/.test(financeDesk)) {
   throw new Error('finance desk polling must guard hidden pages');
 }
 if (!/clearInterval\(this\.__bookRefreshTimer\)/.test(financeHide)) {
