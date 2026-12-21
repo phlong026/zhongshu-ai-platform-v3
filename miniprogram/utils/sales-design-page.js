@@ -11,6 +11,25 @@ const currentPost = () => {
   try { return http.token() ? auth.currentApiPost() : null; } catch (e) { return null; }
 };
 const allowed = post => !!post && ENTRY_ROLES.includes(post.roleCode);
+function workContext(post) {
+  return {
+    userId: String(http.currentUserId() || ''),
+    postUserId: String(post && post.userId || ''),
+    tenantId: String(http.tenantId() || ''),
+    postTenantId: String(post && post.tenantId || ''),
+    postId: String(post && post.postId || ''),
+    roleCode: String(post && post.roleCode || ''),
+    orgId: String(post && post.orgId || ''),
+    orgType: String(post && post.orgType || '')
+  };
+}
+function sameWorkContext(a, b) {
+  return ['userId','postUserId','tenantId','postTenantId','postId','roleCode','orgId','orgType']
+    .every(key => String(a && a[key] || '') === String(b && b[key] || ''));
+}
+function contextKey(context) {
+  return JSON.stringify(['design-catalog', context]);
+}
 
 module.exports=()=>({
   data: {
@@ -29,7 +48,8 @@ module.exports=()=>({
   onShow() {
     const post = currentPost();
     const enabled = allowed(post);
-    const key = enabled ? [http.sessionGeneration(), post.postId].join(':') : '';
+    const context = enabled ? workContext(post) : null;
+    const key = enabled ? [http.sessionGeneration(), contextKey(context)].join(':') : '';
     if (!enabled) {
       recent.stop(this);this.setData({recentTasks:[],recentCount:0,recentRunning:0,recentLoading:false,recentError:''});
       this.__catalogGeneration = (this.__catalogGeneration || 0) + 1;
@@ -54,10 +74,10 @@ module.exports=()=>({
     this.__caseImageObserver?.disconnect();
     this.__catalogGeneration = (this.__catalogGeneration || 0) + 1;
   },
-  catalogAlive(generation, sessionGeneration, postId) {
+  catalogAlive(generation, sessionGeneration, context) {
     const post = currentPost();
     return !this.__catalogUnloaded && generation === this.__catalogGeneration &&
-      sessionGeneration === http.sessionGeneration() && !!post && String(post.postId) === String(postId);
+      sessionGeneration === http.sessionGeneration() && !!post && sameWorkContext(workContext(post), context);
   },
   loadCatalog(reset = true) {
     const post = currentPost();
@@ -67,8 +87,8 @@ module.exports=()=>({
     const generation = this.__catalogGeneration;
     const request = this.__catalogRequest = (this.__catalogRequest || 0) + 1;
     const sessionGeneration = http.sessionGeneration();
-    const postId = String(post.postId);
-    const alive = () => this.catalogAlive(generation, sessionGeneration, postId);
+    const context = workContext(post);
+    const alive = () => this.catalogAlive(generation, sessionGeneration, context);
     this.setData(Object.assign({ catalogLoading: true, catalogError: '' }, reset ? { catalogLoaded: false, catalogCases: [], catalogCount: 0, catalogCursor: '' } : {}));
     const params = { limit: 4 };
     if (!reset) params.cursor = this.data.catalogCursor;
@@ -92,18 +112,28 @@ module.exports=()=>({
     images.watch(this,'.case-cover-watch',this.data.catalogCases,row => this.loadCatalogCover(row));
   },
   loadCatalogCover(row, force = false) {
-    if (!row || !row.coverAssetId || (this.__coverFlights && this.__coverFlights.has(row.id)) || (row.coverUrl && Date.now() - row.coverLoadedAt < images.FRESH_MS && !force)) return;
+    const asset = String(row && row.coverAssetId || ''), version = String(row && row.versionId || '');
+    if (!row || !asset) return;
     const post = currentPost(); if (!allowed(post)) return;
-    const generation = this.__catalogGeneration, session = http.sessionGeneration(), postId = String(post.postId);
-    const alive = () => this.catalogAlive(generation,session,postId);
+    const generation = this.__catalogGeneration, session = http.sessionGeneration(), context = workContext(post);
+    // Flight identity includes the full auth/tenant context + asset version so an old response cannot block or overwrite a new cover.
+    const flightKey = [generation, contextKey(context), String(row.id), asset, version].join(':');
+    if ((this.__coverFlights && this.__coverFlights.has(flightKey)) ||
+      (row.coverUrl && Date.now() - row.coverLoadedAt < images.FRESH_MS && !force)) return;
+    const alive = () => this.catalogAlive(generation,session,context) &&
+      this.data.catalogCases.some(item => String(item.id) === String(row.id) &&
+        String(item.coverAssetId || '') === asset && String(item.versionId || '') === version);
     const patch = value => { if(alive()) this.setData({catalogCases:this.data.catalogCases.map(item=>item.id===row.id?Object.assign({},item,value):item)}); };
-    this.__coverFlights = this.__coverFlights || new Set(); this.__coverFlights.add(row.id); patch({coverLoading:true,coverError:false});
+    this.__coverFlights = this.__coverFlights || new Set(); this.__coverFlights.add(flightKey); patch({coverLoading:true,coverError:false});
     return images.load(row.id,row.coverAssetId,{version:row.versionId,force}).then(url=>patch({coverUrl:url,coverLoading:false,coverError:false,coverLoadedAt:Date.now()}))
-      .catch(error=>{patch({coverUrl:'',coverLoading:false,coverError:true});if(alive()&&Number(error.code||error.statusCode)===401)this.setData({catalogError:PF.errorMessageDesign(error)});}).finally(()=>{this.__coverFlights.delete(row.id);});
+      .catch(error=>{patch({coverUrl:'',coverLoading:false,coverError:true});if(alive()&&Number(error.code||error.statusCode)===401)this.setData({catalogError:PF.errorMessageDesign(error)});}).finally(()=>{this.__coverFlights.delete(flightKey);});
   },
   catalogImageError(e) {
-    const row = this.data.catalogCases.find(item=>String(item.id)===String(e.currentTarget.dataset.id));
+    const data = e.currentTarget.dataset || {}, row = this.data.catalogCases.find(item=>String(item.id)===String(data.id));
     if(!row)return;
+    // Ignore an image error emitted by a stale src after the row asset/version changed.
+    if(String(row.coverAssetId || '') !== String(data.asset || '') ||
+      String(row.versionId || '') !== String(data.version || '')) return;
     this.setData({catalogCases:this.data.catalogCases.map(item=>item.id===row.id?Object.assign({},item,{coverUrl:'',coverError:true,coverLoading:false,_imageRetried:true}):item)});
     if (!row._imageRetried) { row._imageRetried=true; return this.loadCatalogCover(row,true); }
   },
