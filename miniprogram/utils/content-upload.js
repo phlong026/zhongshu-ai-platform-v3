@@ -156,6 +156,8 @@ module.exports = async function upload(path, mimeType, alive = () => true, optio
     } else if (!/^https:\/\//.test(url)) throw Error('素材上传通道不可用');
 
     await putBytes(url, bytes, header, alive);
+    // The PUT has consumed the buffer; do not retain large bytes while complete settles.
+    bytes = null;
     ensure();
 
     const result = await api.assets.complete(ticket.assetId);
