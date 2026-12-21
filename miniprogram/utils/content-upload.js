@@ -60,7 +60,10 @@ module.exports = async function upload(path, mimeType, alive = () => true, optio
   try {
     const ensure = () => { if (!isAlive(alive)) throw { cancelled: true }; };
     const contractMax = (mimeType === 'audio/mpeg' ? 20 : 50) * 1024 * 1024;
-    const requestedMax = Number(options.maxBytes);\n    const maxBytes = Number.isFinite(requestedMax) && requestedMax > 0\n      ? Math.min(requestedMax, contractMax)\n      : contractMax;
+    const requestedMax = Number(options.maxBytes);
+    const maxBytes = Number.isFinite(requestedMax) && requestedMax > 0
+      ? Math.min(requestedMax, contractMax)
+      : contractMax;
     const fileManager = wx.getFileSystemManager();
 
     // Reject oversized files before readFile when the runtime exposes getFileInfo.
