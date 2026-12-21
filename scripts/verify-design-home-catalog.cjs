@@ -205,3 +205,18 @@ test('a slow cover does not hold back another card that is already ready', async
 
 
 test('an image component error retries only once automatically',async()=>{const h=harness();h.page.onShow();await flush();h.page.data.catalogCases=[{id:'9',coverAssetId:'109',coverUrl:'wxfile://bad',coverLoading:false}];const event={currentTarget:{dataset:{id:'9'}}};h.page.catalogImageError(event);await flush();h.page.catalogImageError(event);await flush();assert.equal(h.downloads.length,1);assert.equal(h.page.data.catalogCases[0].coverError,true);});
+
+
+test('a stale catalog cover flight cannot overwrite a changed asset version', async () => {
+  const first=deferred(), second=deferred(); let calls=0;
+  const h=harness({pageResult:Promise.resolve({list:rows.slice(0,1)}),download:()=>++calls===1?first.promise:second.promise});
+  h.page.onShow(); await flush(); await flush();
+  assert.equal(h.downloads.length,1);
+  h.page.data.catalogCases=[{...h.page.data.catalogCases[0],coverAssetId:'999',versionId:'v2',coverUrl:'',coverLoading:false}];
+  h.page.loadCatalogCover(h.page.data.catalogCases[0],true);
+  assert.equal(h.downloads.length,2);
+  first.resolve({downloadUrl:'wxfile://old-cover'}); await flush();
+  assert.equal(h.page.data.catalogCases[0].coverUrl,'');
+  second.resolve({downloadUrl:'wxfile://new-cover'}); await flush();
+  assert.equal(h.page.data.catalogCases[0].coverUrl,'wxfile://new-cover');
+});
