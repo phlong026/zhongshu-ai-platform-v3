@@ -7,6 +7,8 @@ import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql;
 import cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import cn.iocoder.yudao.module.platform.org.SystemDirectory;
+import jakarta.annotation.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -47,6 +49,8 @@ public class WorkReportAggregator {
 
     private final JdbcTemplate jdbc;
     private final PerfOperatingService operating;
+    @Resource
+    private SystemDirectory directory;
 
     public WorkReportAggregator(JdbcTemplate jdbc, PerfOperatingService operating) {
         this.jdbc = jdbc;
@@ -536,22 +540,34 @@ public class WorkReportAggregator {
                 projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)%s)
                 SELECT n.id::text AS id, p.id::text AS project_id, p.name AS project_name, n.name AS node_name,
                        %s AS baseline_end, n.delay_reason, n.recovery_date::text AS recovery_date,
-                       u.nickname AS delay_owner_name
+                       n.delay_owner_user_id
                 FROM fr_eng_plan_node n
                 JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id
-                LEFT JOIN system_users u ON u.id=n.delay_owner_user_id AND u.deleted=0
                 WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND n.status<>'DONE'
                   AND %s < (SELECT today FROM cfg)
                 ORDER BY baseline_end ASC, n.id ASC LIMIT 10
                 """.formatted(projectFilter, BASELINE_END, BASELINE_END);
         List<Map<String, Object>> rows = jdbc.queryForList(sql, orgId, today);
+        List<Long> ownerIds = rows.stream()
+                .map(r -> toLong(r.get("delay_owner_user_id")))
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, String> names = new LinkedHashMap<>();
+        if (directory != null && !ownerIds.isEmpty()) {
+            for (var u : directory.usersByIds(ownerIds)) {
+                if (StrUtil.isNotBlank(u.name())) names.put(u.userId(), u.name());
+            }
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             Date d = (Date) r.get("baseline_end");
             long days = d == null ? 0 : Math.max(0, ChronoUnit.DAYS.between(d.toLocalDate(), today));
             List<String> sub = new ArrayList<>();
             if (StrUtil.isNotBlank((String) r.get("delay_reason"))) sub.add("原因：" + r.get("delay_reason"));
-            if (StrUtil.isNotBlank((String) r.get("delay_owner_name"))) sub.add("责任人：" + r.get("delay_owner_name"));
+            Long ownerId = toLong(r.get("delay_owner_user_id"));
+            String ownerName = ownerId == null ? "" : names.getOrDefault(ownerId, "员工 " + ownerId);
+            if (StrUtil.isNotBlank(ownerName)) sub.add("责任人：" + ownerName);
             if (StrUtil.isNotBlank((String) r.get("recovery_date"))) sub.add("预计恢复：" + r.get("recovery_date"));
             String pid = String.valueOf(r.get("project_id"));
             Map<String, Object> row = new LinkedHashMap<>();
