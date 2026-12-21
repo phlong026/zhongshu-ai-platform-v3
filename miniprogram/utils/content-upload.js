@@ -40,16 +40,23 @@ function releaseUploadSlot() {
 
 function readFileSize(fileManager, path) {
   if (!fileManager || typeof fileManager.getFileInfo !== 'function') return Promise.resolve(null);
-  return new Promise(resolve => fileManager.getFileInfo({
-    filePath: path,
-    success: result => {
-      const size = result && Number(result.size);
-      resolve(Number.isFinite(size) && size >= 0 ? size : null);
-    },
-    // Older runtimes and test doubles may not expose a usable metadata response.
-    // Fall back to the original readFile path so we do not break valid uploads.
-    fail: () => resolve(null)
-  }));
+  return new Promise(resolve => {
+    try {
+      fileManager.getFileInfo({
+        filePath: path,
+        success: result => {
+          const size = result && Number(result.size);
+          resolve(Number.isFinite(size) && size >= 0 ? size : null);
+        },
+        // Older runtimes and test doubles may not expose a usable metadata response.
+        // Fall back to the original readFile path so we do not break valid uploads.
+        fail: () => resolve(null)
+      });
+    } catch (_) {
+      // Some test doubles and old runtimes throw instead of invoking fail.
+      resolve(null);
+    }
+  });
 }
 
 /** 内容素材仅传原始字节；B代理请求带会话，COS直传不附带平台令牌。 */
