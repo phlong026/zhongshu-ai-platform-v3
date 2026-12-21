@@ -95,7 +95,11 @@ test('财务项目账本留在当前页同步收据，保留筛选并暂停表�
  assert.equal(env.page.data.bookNet,'0.00');
  const initial=count();
  received=250;
+ // onShow already performed the immediate read; the visible fallback must not fire before 30s.
  t.mock.timers.tick(6000);
+ await flush();
+ assert.equal(count(),initial);
+ t.mock.timers.tick(24000);
  await flush();
  assert.equal(count(),initial+1);
  assert.equal(env.page.data.bookNet,'2.50');
