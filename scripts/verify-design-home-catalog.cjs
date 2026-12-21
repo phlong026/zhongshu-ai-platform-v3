@@ -63,13 +63,13 @@ function harness(options = {}) {
     tenantId: () => post && post.tenantId || 'tenant-1',
     sessionGeneration: () => sessionGeneration
   };
-  const source = fs.readFileSync(path.join(ROOT, 'miniprogram/utils/sales-design-page.js'), 'utf8').replace('module.exports=()=>({','Page({');
+  const source = fs.readFileSync(path.join(ROOT, 'miniprogram/pages/design/utils/sales-design-page.js'), 'utf8').replace('module.exports=()=>({','Page({');
   vm.runInNewContext(source, {
     Page(value) { definition = value; },
     Promise,
     require(name) {
       if(name==='./design-recent')return {load(){},stop(){},open(){}};
-      if (name==='./design-case-images') return {FRESH_MS:300000, watch:(_page,_selector,rows,visit)=>rows.slice(0,4).forEach(visit), load:(caseId,assetId)=>api.cases.downloadUrl(caseId,assetId).then(r=>r.downloadUrl)};
+      if (name==='./design-case-images'||name.endsWith('/utils/design-case-images')) return {FRESH_MS:300000, watch:(_page,_selector,rows,visit)=>rows.slice(0,4).forEach(visit), load:(caseId,assetId)=>api.cases.downloadUrl(caseId,assetId).then(r=>r.downloadUrl)};
       if (name.endsWith('/api/auth')) return { currentApiPost: () => post };
       if (name.endsWith('/api/http')) return http;
       if (name.endsWith('/api/franchise/design')) return api;

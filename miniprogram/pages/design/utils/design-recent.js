@@ -1,4 +1,4 @@
-const http=require('../api/http'),api=require('../api/franchise/design'),auth=require('../api/auth');
+const http=require('../../../api/http'),api=require('../../../api/franchise/design'),auth=require('../../../api/auth');
 const active=['QUEUED','RUNNING','VALIDATING','CANCEL_REQUESTED'];
 // De-duplicate same-page reloads and cover downloads without persisting signed URLs.
 const coverFlights=new Map();

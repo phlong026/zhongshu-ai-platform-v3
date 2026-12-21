@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(
-  path.join(__dirname, '../miniprogram/utils/content-upload.js'),
+  path.join(__dirname, '../miniprogram/pages/studio/utils/content-upload.js'),
   'utf8'
 );
 

@@ -1,6 +1,6 @@
-const api = require('../api/franchise/content');
-const http = require('../api/http');
-const finance = require('../api/finance');
+const api = require('../../../api/franchise/content');
+const http = require('../../../api/http');
+const finance = require('../../../api/finance');
 
 const MAX_CONCURRENT_UPLOADS = 1;
 let activeUploads = 0;

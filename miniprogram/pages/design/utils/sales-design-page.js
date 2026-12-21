@@ -1,10 +1,10 @@
 // 历史设计入口：保留公开户型、快速预算和历史成果读取。
 const ENTRY_ROLES = ['sales', 'sales-lead', 'hq-design-admin'];
-const auth = require('../api/auth');
-const http = require('../api/http');
-const api = require('../api/franchise/design');
-const PF = require('./platform-design');
-const images = require('./design-case-images');
+const auth = require('../../../api/auth');
+const http = require('../../../api/http');
+const api = require('../../../api/franchise/design');
+const PF = require('../../../utils/platform-design');
+const images = require('../../../utils/design-case-images');
 const recent = require('./design-recent');
 
 const currentPost = () => {

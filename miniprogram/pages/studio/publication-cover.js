@@ -72,7 +72,7 @@ async function upload(page, env) {
     if (!current()) return;
     const mime = info.type === 'png' ? 'image/png' : ['jpeg', 'jpg'].includes(info.type) ? 'image/jpeg' : '';
     if (!mime) throw Error('请选择 JPG 或 PNG 图片作为封面');
-    const uploader = env.uploadContent || require('../../utils/content-upload');
+    const uploader = env.uploadContent || require('./utils/content-upload');
     const assetId = validAssetId(await uploader(selected, mime, current, { maxBytes: 10 * 1024 * 1024 }));
     if (!current()) return;
     if (!assetId) throw Error('封面保存结果无效，请重新上传');
