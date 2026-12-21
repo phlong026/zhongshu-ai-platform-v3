@@ -38,6 +38,53 @@ function releaseUploadSlot() {
   }
 }
 
+function putBytes(url, data, header, alive) {
+  return new Promise((resolve, reject) => {
+    let requestTask = null;
+    let monitor = null;
+    let settled = false;
+    const stopMonitor = () => {
+      if (monitor !== null && typeof clearInterval === 'function') clearInterval(monitor);
+      monitor = null;
+    };
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      stopMonitor();
+      fn(value);
+    };
+    const cancel = () => {
+      if (isAlive(alive)) return;
+      try {
+        if (requestTask && typeof requestTask.abort === 'function') requestTask.abort();
+      } catch (_) {
+        // Aborting is best effort; the promise still settles as canceled.
+      }
+      finish(reject, { cancelled: true });
+    };
+    try {
+      requestTask = wx.request({
+        url,
+        method: 'PUT',
+        data,
+        header,
+        timeout: 60000,
+        success: r => {
+          if (!isAlive(alive)) return cancel();
+          return r.statusCode >= 200 && r.statusCode < 300 && !(r.data && r.data.code)
+            ? finish(resolve)
+            : finish(reject, Error('素材上传失败，请重试'));
+        },
+        fail: error => finish(reject, error)
+      });
+    } catch (error) {
+      finish(reject, error);
+      return;
+    }
+    if (!settled && typeof setInterval === 'function') monitor = setInterval(cancel, 200);
+    cancel();
+  });
+}
 function readFileSize(fileManager, path) {
   if (!fileManager || typeof fileManager.getFileInfo !== 'function') return Promise.resolve(null);
   return new Promise(resolve => {
@@ -107,17 +154,7 @@ module.exports = async function upload(path, mimeType, alive = () => true, optio
       header['tenant-id'] = http.tenantId();
     } else if (!/^https:\/\//.test(url)) throw Error('素材上传通道不可用');
 
-    await new Promise((resolve, reject) => wx.request({
-      url,
-      method: 'PUT',
-      data: bytes,
-      header,
-      timeout: 60000,
-      success: r => r.statusCode >= 200 && r.statusCode < 300 && !(r.data && r.data.code)
-        ? resolve()
-        : reject(Error('素材上传失败，请重试')),
-      fail: reject
-    }));
+    await putBytes(url, bytes, header, alive);
     ensure();
 
     const result = await api.assets.complete(ticket.assetId);
