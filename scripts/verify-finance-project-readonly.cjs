@@ -107,12 +107,14 @@ test('财务项目账本留在当前页同步收据，保留筛选并暂停表�
  assert.equal(env.page.data.bookLoading,false);
  const draft={type:'receipt',amount:'9.00'};
  env.page.setData({wbForm:draft});
- t.mock.timers.tick(6000);
+ // The next 30s interval must be suppressed while the ledger form is active.
+ t.mock.timers.tick(30000);
  await flush();
  assert.equal(count(),initial+1);
  assert.deepEqual(env.page.data.wbForm,draft);
  env.page.onHide();
- t.mock.timers.tick(6000);
+ // Hiding the page must clear the interval, so another 30s never requests.
+ t.mock.timers.tick(30000);
  await flush();
  assert.equal(count(),initial+1);
 });
