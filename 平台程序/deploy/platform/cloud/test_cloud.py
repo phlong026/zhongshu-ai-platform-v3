@@ -145,3 +145,17 @@ class CloudTest(unittest.TestCase):
             run.assert_called_once_with(root,"preflight")
             self.assertFalse(root.exists())
             self.api.copy.assert_not_called()
+
+    def test_new_skipped_control_run_cannot_fall_back_to_prior_approval(self):
+        now = 1797940810
+        earlier = dict(path=src.CONTROL, id=11, created_at="2026-12-22T12:00:00Z", event="workflow_dispatch",
+                       head_repository={"id":src.REPO_ID}, head_branch="main", head_sha=FRONT, status="completed",
+                       conclusion="success", actor={"id":src.OWNER}, triggering_actor={"id":src.OWNER},
+                       run_attempt=1, display_title=f"V3 deploy 77 {FRONT} {BACK}")
+        newer = dict(earlier, id=12, conclusion="skipped")
+        self.api.get.side_effect = [
+            {"workflow_runs":[earlier, newer]},
+            [dict(user={"id":src.OWNER}, state="approved", environments=[{"name":"production","id":src.PRODUCTION}])],
+            {"updated_at":"2026-12-22T11:59:59Z"}]
+        self.assertIsNone(cloud.intent(self.api,PAIR,now,set()))
+        self.assertEqual(self.api.get.call_count, 1)

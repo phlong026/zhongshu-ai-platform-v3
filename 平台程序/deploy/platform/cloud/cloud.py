@@ -185,7 +185,7 @@ def intent(api, pair, now, consumed, since=0):
     # Only the newest relevant request may run. Never fall back to an older approval.
     runs = api.get("actions/runs?branch=main&head_sha=" + pair[0] + "&per_page=50")["workflow_runs"]
     for row in sorted(runs, key=lambda r: r["id"], reverse=True):
-        if row["path"] != src.CONTROL or row.get("conclusion") == "skipped":
+        if row["path"] != src.CONTROL:
             continue
         created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp()
         if created < since or not 0 <= now - created <= 7200 or row["id"] in consumed:
