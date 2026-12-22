@@ -1,0 +1,30 @@
+[Unit]
+Description=Zhongshu V3 verified mainline release
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/opt/zhongshu-v3-cloud/cloud.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -B /opt/zhongshu-v3-cloud/cloud.py
+StateDirectory=zhongshu-v3-cloud
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=45min
+TimeoutStopSec=8min
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/mnt/datadisk0/zhongshu-platform-b-releases
+ReadWritePaths=/opt/zhongshu-platform-b-integration/release /run/lock
+ReadWritePaths=/etc/systemd/system/zhongshu-platform-b-integration.service.d
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+NoNewPrivileges=yes
+LimitCORE=0
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

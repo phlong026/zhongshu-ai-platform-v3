@@ -1,0 +1,332 @@
+"""Pull-only V3 deployment controller. Run with python3 -I -B from a trusted install."""
+from argparse import Namespace
+from datetime import datetime, timezone
+from pathlib import Path
+import fcntl
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE))
+import github_source as src
+from github_source import need
+import mini_source
+import prepare
+import trust
+
+STATE = Path("/var/lib/zhongshu-v3-cloud")
+RELEASES = Path("/mnt/datadisk0/zhongshu-platform-b-releases")
+GH = Path("/etc/credstore.encrypted/zhongshu-v3-github.cred")
+WX = GH.with_name("zhongshu-v3-wechat.cred")
+UPLOAD = BASE / "allow-wechat"
+EXECUTOR = BASE / "release_executor.py"
+POSTGRES = "zhongshu-platform-b-integration-postgres-b-1"
+
+
+def command(argv, timeout=60, **options):
+    return subprocess.run(argv, check=True, timeout=timeout, stderr=subprocess.PIPE,
+                          stdout=options.pop("stdout", subprocess.PIPE), **options).stdout
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def save(path, record):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
+        json.dump(record, out, ensure_ascii=False, indent=2)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+    sync_directory(path.parent)
+
+
+def once(key):
+    # Never replay an ambiguous cutover or upload after losing the acknowledgement.
+    path = STATE / (key + ".started")
+    with path.open("x") as file:
+        file.write(timestamp())
+        file.flush()
+        os.fsync(file.fileno())
+    sync_directory(STATE)
+    save(STATE / "inflight.json", dict(request=key, at=timestamp()))
+
+
+def live():
+    import release_executor as ex
+    process, jar = ex.active_api()
+    need(jar.parent.parent == RELEASES and jar.name == "platform.jar", "unexpected_live_jar")
+    record = json.loads((jar.parent / "deployment.json").read_bytes())
+    manifest = json.loads((jar.parent / "manifest.json").read_bytes())
+    ex.validate_manifest(manifest)
+    web = ex.live_web_predecessor()
+    need(record["active_jar"] == str(jar) and record["pid"] == process
+         and record["source"] == manifest["commit"]
+         and record["main_merge_commit"] == manifest["main_merge_commit"]
+         and record["jar_sha256"] == manifest["jar_sha256"] == ex.digest(jar)
+         and record["web"]["path"] == str(web["path"])
+         and manifest["web_index_sha256"] == web["index_sha256"], "production_drift")
+    return dict(frontend=manifest["main_merge_commit"], backend=manifest["commit"],
+                old_jar=manifest["jar_sha256"], old_web=manifest["web_index_sha256"],
+                flyway=record["flyway_signature"], pid=process)
+
+
+def stage(pkg, archive, tree, web_tree, previous):
+    need(shutil.disk_usage(RELEASES).free >= 4 * 1024**3, "insufficient_disk")
+    prefix = datetime.now(timezone.utc).strftime("%Y%m%d-cloud")
+    root = RELEASES / (prefix + "-" + pkg["backend"][:8] + "-" + uuid.uuid4().hex[:12])
+    args = Namespace(zip=archive, digest=pkg["digest"], output=root,
+                     frontend=pkg["frontend"], backend=pkg["backend"], tree=tree, web_tree=web_tree,
+                     old_jar=previous["old_jar"], old_web=previous["old_web"],
+                     flyway=previous["flyway"], prefix=prefix)
+    prepare.prepare(args)
+    shutil.copyfile(EXECUTOR, root / "release_executor.py")
+    save(root / "cloud-source.json", pkg)
+    return root
+
+
+def run_executor(root, action):
+    raw = command(["/usr/bin/python3", "-I", "-B", str(root / "release_executor.py"), action], timeout=420)
+    return json.loads(raw)
+
+
+def backup(root):
+    private = root / "private"
+    private.mkdir(mode=0o700)
+    path = private / "pre-deploy.dump"
+    with path.open("xb") as stream:
+        command(["docker", "exec", "-u", "postgres", POSTGRES, "pg_dump", "-Fc",
+                 "--lock-wait-timeout=10s", "-d", "zhongshu_platform_b"], stdout=stream, timeout=240)
+        stream.flush()
+        os.fsync(stream.fileno())
+    with path.open("rb") as stream:
+        listing = command(["docker", "exec", "-i", "-u", "postgres", POSTGRES, "pg_restore", "-l"],
+                          stdin=stream, timeout=90)
+    need(b"TABLE DATA" in listing, "backup_content_missing")
+
+
+def confirm(api, pkg, key, mode):
+    pair = (pkg["frontend"], pkg["backend"])
+    need(src.heads(api) == pair, "stale_after_preflight")
+    need(src.candidate(api, *pair, number=pkg["run"]) == pkg, "replaced_candidate")
+    need(intent(api, pair, time.time(), set(), GH.stat().st_mtime) == (mode, pkg["run"], key),
+         "obsolete_approval")
+
+
+def activate(api, pkg, root, key, mode="deploy"):
+    run_executor(root, "preflight")
+    pair = (pkg["frontend"], pkg["backend"])
+    need(src.heads(api) == pair, "stale_heads")
+    backup(root)
+    confirm(api, pkg, key, mode)
+    once(key)
+    result = run_executor(root, "deploy")
+    need(result["source"] == pkg["backend"] and result["main_merge_commit"] == pkg["frontend"]
+         and result["health"]["readiness"] == "UP", "cutover_unconfirmed")
+    need(live()["backend"] == pkg["backend"], "runtime_mismatch")
+    return {"status": "deployed", "release": root.name}
+
+
+def upload(api, pkg, lite, key, mode="wechat"):
+    if not WX.is_file():
+        return {"status": "wechat_pending", "reason": "wechat_credentials_missing"}
+    if not UPLOAD.is_file():
+        return {"status": "wechat_pending", "reason": "isolated_sdk_review_required"}
+    # The worker is a separate, unprivileged service. Its credentials and dependencies
+    # are never loaded into the GitHub client, nor is project code run by this service.
+    spool = STATE / "wechat"
+    spool.mkdir(mode=0o700, exist_ok=True)
+    frontend = pkg["frontend"]
+    with tempfile.TemporaryDirectory(dir=spool) as temp:
+        archive = Path(temp) / "project.tar.gz"
+        api.copy("https://codeload.github.com/" + src.REPO + "/tar.gz/" + frontend,
+                 archive, mini_source.MAX_SOURCE)
+        project = Path(temp) / "project"
+        count = mini_source.extract(archive, lite, frontend, project)
+        for entry in project.rglob("*"):
+            entry.chmod(0o755 if entry.is_dir() else 0o644)
+        project.chmod(0o755)
+        need(src.heads(api) == (frontend, pkg["backend"]), "stale_wechat")
+        need(classification(api, "backend-main", live()["backend"], pkg["backend"]) in ("none", "control"),
+             "wechat_backend_mismatch")
+        version = datetime.now(timezone.utc).strftime("1.0.%Y%m%d.%H%M%S")
+        confirm(api, pkg, key, mode)
+        once(key + "-wechat")
+        output = command(["systemd-run", "--quiet", "--collect", "--wait", "--pipe",
+            "--property=DynamicUser=yes", "--property=PrivateTmp=yes", "--property=ProtectSystem=strict",
+            "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes",
+            "--property=InaccessiblePaths=/etc/zhongshu-platform-b-integration /mnt/datadisk0",
+            "--property=LoadCredentialEncrypted=wechat:" + str(WX),
+            "--property=MemoryMax=1G",
+            "--property=RuntimeMaxSec=215", "--property=UMask=0077",
+            "--property=BindReadOnlyPaths=" + str(project) + ":/run/zs-project",
+            "/usr/bin/python3", "-I", "-B", str(BASE / "wx_worker.py"), frontend, version],
+            timeout=230)
+        result = json.loads(output)
+        need(result["status"] == "uploaded" and result["frontend"] == frontend, "wechat_unconfirmed")
+        return {"status": "wechat_uploaded", "version": version, "files": count}
+
+
+def intent(api, pair, now, consumed, since=0):
+    # Only the newest relevant request may run. Never fall back to an older approval.
+    runs = api.get("actions/runs?branch=main&head_sha=" + pair[0] + "&per_page=50")["workflow_runs"]
+    for row in sorted(runs, key=lambda r: r["id"], reverse=True):
+        if row["path"] != src.CONTROL or row.get("conclusion") == "skipped":
+            continue
+        created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp()
+        if created < since or not 0 <= now - created <= 7200 or row["id"] in consumed:
+            return None
+        chosen = src.request(row, *pair)
+        if not chosen:
+            return None
+        mode, run = chosen
+        if mode != "preflight":
+            reviews = api.get("actions/runs/%d/approvals" % row["id"])
+            if not reviews and row.get("event") == "workflow_run":
+                return None  # A documentation or infrastructure change has no approval job.
+            need(src.approved(reviews), "owner_approval_missing")
+            source = api.get("actions/runs/%d" % run)
+            completed = datetime.fromisoformat(source["updated_at"].replace("Z", "+00:00")).timestamp()
+            need(completed <= created, "candidate_rebuilt_after_request")
+            if row["event"] == "workflow_run":
+                need([source["head_branch"], source["head_sha"]] == row["display_title"].split()[3:],
+                     "wrong_queue_source")
+        return mode, run, "request-" + str(row["id"])
+    return None
+
+
+def classification(api, branch, before, after):
+    if before == after:
+        return "none"
+    compare = api.get("compare/" + before + "..." + after)
+    need(compare["status"] == "ahead", "not_descendant")
+    files = compare["files"]
+    if not files or len(files) >= 300 or any(x["status"] not in ("added", "modified") for x in files):
+        return "manual"
+    paths = {x["filename"] for x in files}
+    # First install changes the deployment tools without changing the live API.
+    if branch == "backend-main" and paths != {"README.md"} and all(
+            p in ("README.md", ".github/workflows/backend-ci.yml") or p.startswith("平台程序/deploy/platform/cloud/")
+            for p in paths):
+        return "control"
+    import policy
+    result = policy.classify(branch, paths)
+    if result == "manual":
+        return result
+    for revision in (before, after):
+        tree = api.get("git/trees/" + revision + "?recursive=1")
+        if tree["truncated"]:
+            return "manual"
+        modes = {x["path"]: x["mode"] for x in tree["tree"]}
+        if any(modes.get(p) != "100644" for p in paths if revision == after or p in modes):
+            return "manual"
+    return result
+
+
+def choose(mini, backend):
+    # Path classification may skip a build. It never grants production permission.
+    return "unchanged" if mini == backend == "none" else "preflight"
+
+
+def poll():
+    if not GH.is_file():
+        return {"status": "github_credentials_pending"}
+    token = command(["/usr/bin/systemd-creds", "decrypt", "--name=github", str(GH), "-"], timeout=12)
+    client = src.GitHub(token.decode("ascii"))
+    return reconcile(client)
+
+
+def reconcile(api):
+    inflight = STATE / "inflight.json"
+    need(not inflight.exists(), "manual_reconciliation_required")
+    pair = src.heads(api)
+    pair_key = "pair-" + "-".join(pair)
+    pair_path = STATE / (pair_key + ".json")
+    prior = json.loads(pair_path.read_bytes()) if pair_path.exists() else None
+    consumed = set()
+    if prior and prior["request"].startswith("request-"):
+        consumed.add(int(prior["request"].split("-")[1]))
+    selected = intent(api, pair, time.time(), consumed, GH.stat().st_mtime)
+    if prior and (not selected or selected[2] == prior["request"]):
+        return prior
+    pkg = src.candidate(api, *pair, number=selected[1] if selected else None)
+    if selected and selected[0] != "preflight":
+        trust.check_control(api, pair)
+    previous = live()
+    mini = classification(api, "main", previous["frontend"], pair[0])
+    backend = classification(api, "backend-main", previous["backend"], pair[1])
+    mode, _, key = selected or (choose(mini, backend), pkg["run"], pair_key)
+    meta = dict(pkg, mode=mode, request=key, at=timestamp(), mini_risk=mini, backend_risk=backend)
+    if mode == "unchanged":
+        save(pair_path, dict(meta, status="unchanged"))
+        return dict(meta, status="unchanged")
+    need(not (STATE / (key + ".started")).exists() and not (STATE / (key + "-wechat.started")).exists(),
+         "manual_reconciliation_required")
+    if mode == "wechat":
+        need(backend in ("none", "control"), "production_backend_differs")
+    if mode in ("deploy", "combined"):
+        need(previous["backend"] != pair[1], "backend_already_active")
+    with tempfile.TemporaryDirectory(dir=STATE) as temp:
+        archive = Path(temp) / "delivery.zip"
+        api.download(pkg, archive)
+        trust.verify(api, pkg, archive)
+        tree, web_tree = src.trees(api, pair[1])
+        root = stage(pkg, archive, tree, web_tree, previous)
+        try:
+            result = {"status": "preflight_passed"}
+            if mode in ("deploy", "combined"):
+                result = activate(api, pkg, root, key, mode)
+                result["backend_status"] = result["status"]
+            else:
+                run_executor(root, "preflight")
+            if mode in ("combined", "wechat"):
+                if mode == "combined":
+                    save(STATE / (key + ".backend.json"), dict(meta, **result))
+                result.update(upload(api, pkg, archive, key, mode))
+                result["wechat_status"] = result["status"]
+        finally:
+            # Never clean a directory once an actual cutover might have started.
+            if not (STATE / (key + ".started")).exists():
+                shutil.rmtree(root)
+    record = dict(meta, **result)
+    save(pair_path, record)
+    if selected:
+        save(STATE / (key + ".json"), record)
+    if inflight.exists():
+        inflight.unlink()
+        sync_directory(STATE)
+    return record
+
+
+def main():
+    os.umask(0o077)
+    need(sys.flags.isolated and __debug__ and os.geteuid() == 0, "isolated_root_service_required")
+    with (STATE / "service.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            result = poll()
+        except Exception as error:
+            # Never persist HTTP headers, signed URLs, credential buffers or subprocess output.
+            reason = str(error) if isinstance(error, (src.Block, prepare.Rejected)) else type(error).__name__
+            result = {"status": "blocked", "reason": reason}
+        save(STATE / "status.json", dict(result, checked=timestamp()))
+        print(result["status"], result.get("reason", ""))
+        return int(result["status"] == "blocked")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
