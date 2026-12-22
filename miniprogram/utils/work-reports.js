@@ -70,10 +70,12 @@ const isMoneyUnit = u => u === '元' || u === '万元' || u === '万';
 
 function formatMetric(raw) {
   if (!raw || typeof raw !== 'object') return { key: '', label: '—', value: '—', unit: '', known: false, caption: '', deltaText: '' };
-  const known = raw.known === true;
   let value = '—', unit = String(raw.unit || '');
+  // 金额缺失时 total 仍可能是笔数，不可附上金额单位。
+  const money = isMoneyUnit(unit);
+  const known = raw.known === true && (!money || typeof raw.centsExact === 'string' && /^-?\d+$/.test(raw.centsExact));
   if (known) {
-    if (isMoneyUnit(unit) && typeof raw.centsExact === 'string' && /^-?\d+$/.test(raw.centsExact)) {
+    if (money) {
       const m = Home.money(raw.centsExact, true);
       value = m.value;
       unit = m.unit;
@@ -83,7 +85,7 @@ function formatMetric(raw) {
       value = String(raw.value);
     }
   }
-  const deltaText = typeof raw.deltaText === 'string' ? raw.deltaText : '';
+  const deltaText = known && typeof raw.deltaText === 'string' ? raw.deltaText : '';
   const deltaTone = deltaText.startsWith('↑') || deltaText.startsWith('+') ? 'up' : deltaText.startsWith('↓') || deltaText.startsWith('-') ? 'down' : '';
   return {
     key: String(raw.key || ''),
@@ -91,7 +93,7 @@ function formatMetric(raw) {
     value,
     unit: known ? unit : '',
     known,
-    caption: typeof raw.caption === 'string' ? raw.caption : '',
+    caption: typeof raw.caption === 'string' && raw.caption ? raw.caption : known ? '' : '待核实',
     deltaText,
     deltaTone,
     tone: ['red', 'amber', 'green', 'brand'].includes(raw.tone) ? raw.tone : ''

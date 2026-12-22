@@ -49,7 +49,7 @@
         <view class="wr-sec-head">
           <view class="wr-bar" aria-hidden="true" />
           <text class="wr-sec-title">{{item.title}}</text>
-          <text wx:if="{{item.note}}" class="wr-sec-note">{{item.note}}</text>
+          <text wx:if="{{item.note&&!item.isEmpty}}" class="wr-sec-note">{{item.note}}</text>
         </view>
 
         <block wx:if="{{item.kind==='grid'}}">
@@ -98,7 +98,7 @@
             <view wx:if="{{r.url}}" class="wr-chev" aria-hidden="true" />
           </button>
         </block>
-        <text wx:if="{{item.isEmpty}}" class="wr-empty">本周期暂无记录</text>
+        <text wx:if="{{item.isEmpty}}" class="wr-empty">{{item.note||'本周期暂无记录'}}</text>
       </view>
 
       <view wx:if="{{detail.alerts.length}}" class="wr-card">

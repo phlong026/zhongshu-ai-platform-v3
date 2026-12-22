@@ -352,3 +352,26 @@ test('同岗位变更团队后，断网不保留原团队卡片，详情不复�
   assert.equal(get.mock.callCount(), 1);
   assert.match(detail.data.detail.statusText, /实时/);
 });
+
+test('三线报告呈现新增指标和时间口径，待核实账龄不显示为无记录，笔数不冒充金额', () => {
+  const { render } = require('./role-page-runtime.cjs');
+  const file = path.resolve(__dirname, '../miniprogram/pages/admin/work-reports/index.wxml');
+  const nodeText = node => String(node.text ?? '') + node.children.map(nodeText).join('');
+  const display = raw => {
+    const detail = WR.normalizeDetail({reportType:'MONTHLY', periodKey:'2026-11', ...raw});
+    return render(file, {status:'ready',detail,periods:[],tabs:WR.TYPE_TABS}).map(nodeText).join('');
+  };
+  const biz = display({line:'BIZ',sections:[{key:'steps',kind:'table',title:'八步跟进分布',
+    note:'按生成时存量',rows:[{label:'客户邀约',value:3}]}]});
+  for (const label of ['八步跟进分布','按生成时存量','客户邀约','3']) assert.ok(biz.includes(label));
+  const eng = display({line:'ENG',cutoffNote:'按计划结束日计算',metrics:[
+    {key:'projectDue',label:'到期未收',unit:'元',known:true,centsExact:'78900'},
+    {key:'materialPayableReview',label:'材料取消待核实',unit:'元',known:true,total:2,centsExact:'8000',caption:'2 笔待核实 · 未付余额'}]});
+  for (const label of ['到期未收','789元','材料取消待核实','80元','2 笔待核实 · 未付余额','按计划结束日计算']) assert.ok(eng.includes(label),label);
+  const fin = display({line:'FIN',metrics:[{key:'overdueDue',label:'逾期待收',unit:'元',known:true,total:3,centsExact:null}],
+    sections:[{key:'payableAging',kind:'table',title:'应付账龄分布',note:'历史期次待核实，暂不展示合计',rows:[]}]});
+  assert.match(fin, /应付账龄分布/);
+  assert.match(fin, /历史期次待核实/);
+  assert.doesNotMatch(fin, /本周期暂无记录|3元/);
+  assert.match(fin, /—/);
+});
