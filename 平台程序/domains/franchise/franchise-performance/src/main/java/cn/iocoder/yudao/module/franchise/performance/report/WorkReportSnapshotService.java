@@ -131,6 +131,12 @@ public class WorkReportSnapshotService {
     @Transactional(rollbackFor = Exception.class)
     public int deliverBossDigest(long tenantId, long orgId, String reportType, String periodKey) {
         WorkReportPeriod period = WorkReportPeriod.resolve(reportType, periodKey, WorkReportPeriod.today());
+        Integer ready = jdbc.queryForObject("""
+                SELECT count(DISTINCT line) FROM fr_work_report_snapshot
+                WHERE tenant_id=? AND company_id=? AND report_type=? AND period_key=?
+                  AND scope_type='ORG' AND is_latest=TRUE
+                """, Integer.class, tenantId, orgId, period.reportType(), period.periodKey());
+        if (ready == null || ready != LINES.size()) return 0;
         List<StaffOwner> bosses = findUsersByRoles(tenantId, orgId, List.of(FranchiseRoles.BOSS, FranchiseRoles.OWNER));
         if (bosses.isEmpty()) return 0;
         String batchKey = orgId + ":" + period.reportType() + ":" + period.periodKey() + ":BOSS";
@@ -194,6 +200,7 @@ public class WorkReportSnapshotService {
 
         List<Map<String, Object>> lineCards = new ArrayList<>();
         OffsetDateTime latestMerged = null;
+        boolean complete = true;
         for (String line : LINES) {
             SnapshotRow snap = findLatestSnapshot(tenantId, post.orgId(), line, period.reportType(), period.periodKey());
             if (snap != null) {
@@ -203,13 +210,15 @@ public class WorkReportSnapshotService {
                 lineCards.add(overviewLineFromSnapshot(snap));
             } else {
                 WorkReportAggregator.AggregatedReport live = aggregator.aggregateOrg(post.orgId(), line, period);
+                complete = false;
                 lineCards.add(overviewLineFromLive(live));
             }
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("reportType", period.reportType());
         out.put("periodKey", period.periodKey());
-        out.put("mergedAt", latestMerged == null ? null : latestMerged.withOffsetSameInstant(SHANGHAI_OFFSET).toString());
+        out.put("complete", complete);
+        out.put("mergedAt", !complete || latestMerged == null ? null : latestMerged.withOffsetSameInstant(SHANGHAI_OFFSET).toString());
         out.put("lines", lineCards);
         return out;
     }
@@ -289,34 +298,30 @@ public class WorkReportSnapshotService {
                 || !canReadLine(post, snap.line()) || isPersonalOnly(post, snap.line())) {
             throw new ServiceException(403, "无权标记该报告已读");
         }
+        // 旧版本仍能查看，但不能把按周期复用的投递记录标记为新版已读。
+        // 与修订事务按同一顺序锁定快照、再更新投递，避免读到一半切版。
+        boolean latest = jdbc.queryForObject(
+                "SELECT is_latest FROM fr_work_report_snapshot WHERE id=? FOR SHARE", Boolean.class, snap.id());
+        if (!latest) return Map.of("id", String.valueOf(snap.id()), "superseded", true);
         String batchKey = snap.companyId() + ":" + snap.line() + ":" + snap.reportType() + ":" + snap.periodKey();
         OffsetDateTime now = OffsetDateTime.now(SHANGHAI_OFFSET);
-        List<Map<String, Object>> existing = jdbc.queryForList("""
-                SELECT id, read_at FROM fr_work_report_delivery
-                WHERE company_id=? AND receiver_user_id=? AND channel='WORKBENCH'
-                  AND (report_id=? OR batch_key=?)
-                ORDER BY (report_id=?) DESC LIMIT 1
-                """, snap.companyId(), post.userId(), snap.id(), batchKey, snap.id());
-        if (!existing.isEmpty()) {
-            Object readAt = existing.get(0).get("read_at");
-            if (readAt != null) {
-                return Map.of("id", String.valueOf(snap.id()), "readAt", readAt.toString(), "alreadyRead", true);
-            }
-            jdbc.update("UPDATE fr_work_report_delivery SET read_at=?, delivery_status='SENT', delivered_at=COALESCE(delivered_at,?) WHERE id=?",
-                    now, now, ((Number) existing.get(0).get("id")).longValue());
-            return Map.of("id", String.valueOf(snap.id()), "readAt", now.toString(), "alreadyRead", false);
-        }
-        jdbc.update("""
+        int updated = jdbc.update("""
                 INSERT INTO fr_work_report_delivery (
                   id, tenant_id, company_id, report_id, batch_key, report_type, period_key,
                   receiver_user_id, receiver_role, channel, delivery_status, delivered_at, read_at, created_at
                 ) VALUES (?,?,?,?,?,?,?,?,?,'WORKBENCH','SENT',?,?,now())
                 ON CONFLICT (batch_key, receiver_user_id, channel) DO UPDATE
-                  SET read_at=COALESCE(fr_work_report_delivery.read_at, EXCLUDED.read_at)
-                """,
-                IdUtil.getSnowflakeNextId(), tenantId, snap.companyId(), snap.id(), batchKey,
+                  SET read_at=EXCLUDED.read_at, receiver_role=EXCLUDED.receiver_role
+                  WHERE fr_work_report_delivery.report_id=EXCLUDED.report_id
+                    AND fr_work_report_delivery.tenant_id=EXCLUDED.tenant_id
+                    AND fr_work_report_delivery.read_at IS NULL
+                """, IdUtil.getSnowflakeNextId(), tenantId, snap.companyId(), snap.id(), batchKey,
                 snap.reportType(), snap.periodKey(), post.userId(), post.roleCode(), now, now);
-        return Map.of("id", String.valueOf(snap.id()), "readAt", now.toString(), "alreadyRead", false);
+        OffsetDateTime readAt = updated > 0 ? now : jdbc.queryForObject("""
+                SELECT read_at FROM fr_work_report_delivery
+                WHERE tenant_id=? AND company_id=? AND receiver_user_id=? AND report_id=? AND channel='WORKBENCH'
+                """, OffsetDateTime.class, tenantId, snap.companyId(), post.userId(), snap.id());
+        return Map.of("id", String.valueOf(snap.id()), "readAt", readAt.toString(), "alreadyRead", updated == 0);
     }
 
     public List<StoreTarget> listActiveStores() {
@@ -374,7 +379,7 @@ public class WorkReportSnapshotService {
         out.put("healthStatus", live.healthStatus());
         out.put("summarySource", live.summarySource());
         out.put("summaryText", live.summaryText());
-        out.put("generatedAt", OffsetDateTime.now(SHANGHAI_OFFSET).toString());
+        out.put("generatedAt", null);
         out.put("highlights", live.highlights());
         out.put("topAlert", topAlertOf(live.alerts()));
         out.put("pushReceipt", buildReceipt(false, bossRead));
@@ -407,8 +412,8 @@ public class WorkReportSnapshotService {
         out.put("periodKey", live.period().periodKey());
         out.put("status", "LIVE");
         out.put("healthStatus", live.healthStatus());
-        out.put("ownerName", "实时预览");
-        out.put("generatedAt", OffsetDateTime.now(SHANGHAI_OFFSET).toString());
+        out.put("ownerName", "");
+        out.put("generatedAt", null);
         out.put("metrics", live.highlights());
         out.put("alertText", top != null ? top.get("text") : (HEALTH_GREEN.equals(live.healthStatus()) ? "当前运行正常" : "点击查看详情"));
         out.put("actionLabel", HEALTH_GREEN.equals(live.healthStatus()) ? "详情" : (LINE_ENG.equals(live.line()) ? "催办" : LINE_FIN.equals(live.line()) ? "催收" : "详情"));
@@ -472,7 +477,8 @@ public class WorkReportSnapshotService {
                       receiver_user_id, receiver_role, channel, delivery_status, delivered_at, created_at
                     ) VALUES (?,?,?,?,?,?,?,?,?,'WORKBENCH','SENT',?,now())
                     ON CONFLICT (batch_key, receiver_user_id, channel) DO UPDATE
-                      SET report_id=EXCLUDED.report_id, receiver_role=EXCLUDED.receiver_role, delivered_at=EXCLUDED.delivered_at
+                      SET report_id=EXCLUDED.report_id, receiver_role=EXCLUDED.receiver_role,
+                          delivered_at=EXCLUDED.delivered_at, read_at=NULL
                     """,
                     IdUtil.getSnowflakeNextId(), tenantId, orgId, visibleId, batchKey,
                     reportType, periodKey, r.userId(), r.roleCode(), now);

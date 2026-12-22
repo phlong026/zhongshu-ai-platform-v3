@@ -49,6 +49,63 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test
     @Transactional
+    void digestRequiresThreeSnapshotsAndReconciliationDoesNotDuplicateDeliveries() {
+        tempSourceSchema();
+        var store = fixture.store();
+        var boss = fixture.post(store.orgId(), "boss", null);
+        long org = store.orgId();
+        TenantContextHolder.setTenantId(1L);
+        String day = WorkReportPeriod.today().toString();
+        jdbc.update("INSERT INTO system_dept(id,tenant_id) VALUES (?,1)", org);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试老板')", boss.userId());
+        reports.generateSnapshot(1, org, "ENG", "DAILY", day);
+        reports.generateSnapshot(1, org, "FIN", "DAILY", day);
+        assertThat(reports.deliverBossDigest(1, org, "DAILY", day)).isZero();
+        var preview = reports.overview(boss, "DAILY", day);
+        assertThat(preview).containsEntry("complete", false).containsEntry("mergedAt", null);
+        var firstLine = (Map<?,?>) ((List<?>) preview.get("lines")).get(0);
+        assertThat(firstLine.get("status")).isEqualTo("LIVE");
+        assertThat(firstLine.get("generatedAt")).isNull();
+        var scheduler = new WorkReportScheduler(reports);
+        scheduler.reconcileDailyNightly();
+        scheduler.reconcileDailyNightly();
+        assertThat(reports.overview(boss, "DAILY", day)).containsEntry("complete", true)
+                .hasEntrySatisfying("mergedAt", value -> assertThat(value).isNotNull());
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM fr_work_report_delivery
+                WHERE company_id=? AND channel='WORKBENCH' AND batch_key LIKE '%:BOSS'
+                """, Integer.class, org)).isOne();
+    }
+
+    @Test
+    @Transactional
+    void oldVersionReadDoesNotAcknowledgeTheRevisedSnapshot() {
+        tempSourceSchema();
+        var store = fixture.store();
+        var boss = fixture.post(store.orgId(), "boss", null);
+        long org = store.orgId();
+        TenantContextHolder.setTenantId(1L);
+        String day = WorkReportPeriod.today().toString();
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试老板')", boss.userId());
+        long first = Long.parseLong((String) reports.generateSnapshot(1, org, "BIZ", "DAILY", day).get("id"));
+        reports.markRead(boss, first);
+        jdbc.update("INSERT INTO fr_customer(id,company_id,name,owner_user_id,create_time) VALUES (988,?,'样本',?,now())", org, boss.userId());
+        long second = Long.parseLong((String) reports.generateSnapshot(1, org, "BIZ", "DAILY", day).get("id"));
+        assertThat(second).isNotEqualTo(first);
+        assertThat(bossHasRead(boss, day)).isFalse();
+        reports.markRead(boss, first);
+        assertThat(bossHasRead(boss, day)).isFalse();
+        assertThat(reports.markRead(boss, second)).containsEntry("alreadyRead", false);
+        assertThat(reports.markRead(boss, second)).containsEntry("alreadyRead", true);
+        assertThat(bossHasRead(boss, day)).isTrue();
+    }
+
+    private boolean bossHasRead(PostSnapshot post, String day) {
+        return Boolean.TRUE.equals(((Map<?,?>) reports.card(post, "BIZ", "DAILY", day).get("pushReceipt")).get("bossRead"));
+    }
+
+    @Test
+    @Transactional
     void restrictedLeadsCannotUseStoreSnapshotsEvenWithAnOldLink() {
         tempSourceSchema();
         var store = fixture.store();
