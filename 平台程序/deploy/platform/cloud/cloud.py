@@ -74,7 +74,8 @@ def live():
     manifest = json.loads((jar.parent / "manifest.json").read_bytes())
     ex.validate_manifest(manifest)
     web = ex.live_web_predecessor()
-    need(record["active_jar"] == str(jar) and record["pid"] == process
+    # A normal systemd restart changes the PID while keeping the same release.
+    need(process > 1 and record["active_jar"] == str(jar)
          and record["source"] == manifest["commit"]
          and record["main_merge_commit"] == manifest["main_merge_commit"]
          and record["jar_sha256"] == manifest["jar_sha256"] == ex.digest(jar)

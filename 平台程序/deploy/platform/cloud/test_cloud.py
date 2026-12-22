@@ -173,3 +173,23 @@ class CloudTest(unittest.TestCase):
             verify.side_effect = src.Block("artifact_digest_changed")
             with self.assertRaises(src.Block):
                 cloud.delivery(self.api,PKG,self.home,PKG)
+
+    def test_restart_accepts_new_pid_only_for_identical_live_artifacts(self):
+        folder = cloud.RELEASES/"current"
+        folder.mkdir(parents=True)
+        jar = folder/"platform.jar"
+        web = folder/"web"
+        record = dict(active_jar=str(jar),pid=101,source=BACK,main_merge_commit=FRONT,
+                      jar_sha256="1"*64,web={"path":str(web)},flyway_signature="ok")
+        manifest = dict(commit=BACK,main_merge_commit=FRONT,jar_sha256="1"*64,web_index_sha256="2"*64)
+        cloud.save(folder/"deployment.json",record)
+        cloud.save(folder/"manifest.json",manifest)
+        ex = Mock()
+        ex.active_api.return_value = (205,jar)
+        ex.live_web_predecessor.return_value = dict(path=web,index_sha256="2"*64)
+        ex.digest.return_value = "1"*64
+        with patch.dict("sys.modules",release_executor=ex):
+            self.assertEqual(cloud.live()["pid"],205)
+            ex.digest.return_value = "3"*64
+            with self.assertRaisesRegex(src.Block,"production_drift"):
+                cloud.live()
