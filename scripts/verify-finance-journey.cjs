@@ -483,6 +483,59 @@ function dueReceipt(projectId=dueProject) {
     p.data.view='flows';p.data.flowTab='receivables';p.__messageWorkbenchReady=true;p.refreshJourney();};
   return {...h,row,appPath};
 }
+test('首页合同期次链接核实原工程和版本，错误归属或过期版本不能打开登记',()=>{
+ const route=require('../miniprogram/utils/home-source-url');
+ for(const change of ['same','project','version']){
+  const h=dueReceipt(),p=h.page;
+  const url=route({source_type:'receivable',id:dueStage,project_id:change==='project'?'99':dueProject,plan_version:change==='version'?2:3},'finance');
+  p.options=Object.fromEntries(new URLSearchParams(url.split('?')[1]));
+  p.data.view='flows';p.data.flowTab='receivables';p.__messageWorkbenchReady=true;p.refreshJourney();
+  if(change==='same'){
+   assert.equal(p.data.wbForm.stageId,dueStage);
+   assert.equal(p.data.wbForm.scope,'project:'+dueProject);
+  }else{
+   assert.ok(!p.data.wbForm,change);assert.ok(p.data.homeStageNotice,change);
+  }
+  assert.deepEqual(h.calls,[]);
+ }
+});
+test('工程申报和确认收款沿用原工程，旧合同账本不能改写归属',()=>{
+ const h=dueReceipt(),p=h.page,project='9223372036854775807';
+ const row={id:'301',stage_id:dueStage,contract_id:dueContract,project_id:project,project_name:'原申报工程',amount_cents:10000};
+ p.data.collectionDeclarations=[row];p.data.view='flows';p.data.flowTab='receivables';
+ p.refreshJourney();
+ assert.equal(p.data.journeyDeclarations[0].scope,'project:'+project);
+ assert.ok(qText(qTree(p)).includes('原申报工程'));
+ const receipt={...facts.receipts[0],projectId:project,projectName:'原申报工程',sourceRef:'sale:'+dueContract+':SIGN_AFTER:r'};
+ const [cash]=J.cashRows({receipts:[receipt]},p.data.workbenchBooks,p.data.financialStages,'finance');
+ assert.equal(cash.scope,'project:'+project);assert.equal(cash.projectName,'原申报工程');
+ p.data.collectionDeclarations=[{...row,project_id:null,project_name:null}];p.refreshJourney();
+ assert.equal(p.data.journeyDeclarations[0].projectName,books[1].name);
+ p.data.collectionDeclarations=[{...row,project_id:null,project_name:null,requires_method_confirmation:true}];p.refreshJourney();
+ assert.equal(p.data.journeyDeclarations[0].projectName,'原工程待核实');
+ assert.equal(p.data.journeyDeclarations[0].scope,'contract:'+dueContract);
+});
+test('申报深链按编号和原工程唯一匹配，保留缺少工程参数的旧入口',()=>{
+ const route=require('../miniprogram/utils/home-source-url');
+ for(const change of ['same','project','missing','duplicate','unsafe','switched','readonly','legacy']){
+  const h=dueReceipt(),p=h.page;
+  const id='9007199254740992';
+  const url=route({source_type:'declaration',source_id:id,project_id:change==='legacy'?null:dueProject},'finance');
+  p.options=Object.fromEntries(new URLSearchParams(url.split('?')[1]));
+  assert.equal(p.options.projectId,change==='legacy'?undefined:dueProject);
+  const row={id,stage_id:dueStage,contract_id:dueContract,project_id:dueProject,amount_cents:10000};
+  if(change==='project')row.project_id='99';
+  if(change==='switched')p.__ledgerRouteIdentity='999';
+  if(change==='readonly')p.data.projectLedgerReadOnly=true;
+  if(change==='missing'||change==='legacy')row.project_id=null;
+  p.data.collectionDeclarations=change==='duplicate'?[{...row,project_id:'99'},row]:[row];
+  if(change==='unsafe')p.data.collectionDeclarations.unshift({...row,id:Number(id),project_id:'99'});
+  p.data.view='flows';p.data.flowTab='receivables';p.__messageWorkbenchReady=true;p.refreshJourney();
+  if(change==='same'||change==='legacy')assert.equal(p.data.journeyDeclaration.id,id);
+  else {assert.ok(!p.data.journeyDeclaration,change);assert.ok(p.data.workbenchError,change);}
+  assert.deepEqual(h.calls,[]);
+ }
+});
 test('门店财务首页及待办列表跳转到本项目首期收款，重新核对后只打开原表单',()=>{
   const h=dueReceipt(),p=h.page,card=p.presentFinanceTask(h.row);
   assert.equal(card.actionLabel,'去确认');assert.equal(card.status,'待确认收款');
