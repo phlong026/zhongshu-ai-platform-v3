@@ -458,7 +458,7 @@ public class HomeMetricsService {
         )
         """;
     }
-    private static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS
+    public static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS
             + balances(ContractCashSql.STAGE_NET_AT_CUTOFF);
     private static final String COMMON_COMPAT = COMMON_FACTS + COMPAT_AGREEMENTS + balances(UnifiedStageAccountPort.STAGE_NET);
 

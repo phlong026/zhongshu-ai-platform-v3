@@ -150,4 +150,27 @@ class WorkReportMetricsPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(rows(report,"payableAging").get(1).get("value")).isEqualTo(WorkReportEngine.formatMoney(500L));
         assertThat(metric(aggregator.aggregateOrg(1,"FIN",day),"payable").get("centsExact")).isEqualTo("0");
     }
+
+    @Test
+    void nodeScheduleAndDrillDownFollowEngineeringPermissions() {
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status,manager_user_id) VALUES (1,1,'工程','IN_PROGRESS',8),(2,1,'别组','IN_PROGRESS',9)");
+        jdbc.update("INSERT INTO fr_eng_plan_node(id,company_id,project_id,node_index,name,status,end_date,baseline_end_date,completed_at) VALUES (1,1,1,1,'完成节点','DONE',?,?,?),(2,1,1,2,'延期节点','IN_PROGRESS',?,?,NULL)",
+                today,today.minusDays(3),today.minusDays(1),today.minusDays(1),today.minusDays(1));
+        jdbc.update("INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents,create_time) VALUES (1,1,1,'START',200,now()),(2,1,2,'START',100,now())");
+        jdbc.update("UPDATE fr_eng_plan_node SET start_date=? WHERE id=1",today.minusDays(5));
+        jdbc.update("INSERT INTO fr_fin_payable(id,company_id,project_id,source_type,total_cents,stage) VALUES (10,1,1,'engineering',900,'engineering'),(11,1,2,'engineering',700,'engineering')");
+        jdbc.update("INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,status,payable_id,quantity) VALUES (30,1,1,41,'CANCELLED',10,0),(31,1,2,42,'CANCELLED',11,0)");
+        jdbc.execute("""
+                INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,org_id,revision,command,payload) VALUES
+                (100,'franchise','fr-eng-project',1,1,1,'eng-material-adjust','{"materialId":41,"quantity":0}'),
+                (101,'franchise','fr-eng-project',2,1,1,'eng-material-adjust','{"materialId":42,"quantity":0}')
+                """);
+        var manager = new PostSnapshot(1,8,1,"store","project-manager",null,true, Set.of());
+        var report = aggregator.aggregatePersonal(manager,"ENG",day);
+        assertThat(metric(report,"completedNodes").get("total")).isEqualTo(1L);
+        assertThat(metric(report,"onTimeNodes").get("total")).isEqualTo(1L);
+        assertThat(metric(report,"projectDue").get("centsExact")).isEqualTo("200");
+        assertThat(metric(report,"materialPayableReview")).containsEntry("total",1L).containsEntry("centsExact","900");
+        assertThat(rows(report,"overdue").get(0).get("targetUrl")).isEqualTo("/pages/build/record/index?id=1&view=node&nodeId=2");
+    }
 }

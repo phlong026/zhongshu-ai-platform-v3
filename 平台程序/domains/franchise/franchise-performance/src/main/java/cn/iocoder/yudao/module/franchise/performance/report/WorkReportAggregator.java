@@ -452,7 +452,11 @@ public class WorkReportAggregator {
         Long materials = longOrNull(facts, "materials");
         Long rectifications = longOrNull(facts, "rectifications");
 
+        Map<String, Object> balances = engineeringBalances(orgId, projectFilter);
+        Long projectDue = toLong(balances.get("project_due"));
+        Long materialReviews = toLong(balances.get("reviews"));
         String health = healthEng(overdueNodes, maxOverdueDays, rectifications, materials);
+        if (HEALTH_GREEN.equals(health) && projectDue == null) health = HEALTH_UNKNOWN;
         String summary = summarizeEng(period.reportType(), building, preparing, completedNodes, onTimeNodes,
                 overdueNodes, maxOverdueDays, materials);
 
@@ -480,11 +484,15 @@ public class WorkReportAggregator {
                         overdueNodes != null && overdueNodes > 0 ? "red" : "green"),
                 countMetric("materials", "待到货材料", materials, "单", "", "当前存量",
                         materials != null && materials > 0 ? "amber" : ""),
+                moneyMetric("projectDue", "工程到期款未收", projectDue, "",
+                        projectDue == null ? "存在待核实期次" : "含工程节点推算日期", "", null),
+                moneyMetric("materialPayableReview", "材料取消待核实", toLong(balances.get("review_cents")),
+                        "", materialReviews + " 笔待核实 · 未付余额", materialReviews > 0 ? "amber" : "", materialReviews),
                 countMetric("rectifications", "待整改", rectifications, "项", "", "未闭环",
                         rectifications != null && rectifications > 0 ? "red" : "green")
         );
 
-        List<Map<String, Object>> overdueList = engOverdueNodesList(orgId, period.asOf(), projectFilter);
+        List<Map<String, Object>> overdueList = engOverdueNodesList(orgId, WorkReportPeriod.today(), projectFilter);
         List<Map<String, Object>> alerts = new ArrayList<>();
         for (Map<String, Object> r : overdueList) {
             Map<String, Object> a = new LinkedHashMap<>();
@@ -494,7 +502,7 @@ public class WorkReportAggregator {
             a.put("severity", "RED");
             a.put("title", r.get("label"));
             a.put("subtitle", r.get("secondary"));
-            a.put("targetUrl", r.get("url"));
+            a.put("targetUrl", r.get("targetUrl"));
             alerts.add(a);
         }
 
@@ -510,11 +518,30 @@ public class WorkReportAggregator {
         );
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
-                + "（不含末日）· 节点逾期按基线结束日计算";
+                + "（不含末日）· 完工及按期按计划结束日归期。项目和风险按生成时存量，逾期看原基线";
         String sig = signature(JsonUtils.toJsonString(Map.of(
                 "line", LINE_ENG, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
         return new AggregatedReport(LINE_ENG, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
                 cutoffNote, highlights, metrics, alerts, sections, Map.of(), sig);
+    }
+
+    private Map<String, Object> engineeringBalances(long orgId, String projectFilter) {
+        // 与工作台共享约定和项目归属。取消采购只统计可查看的项目，避免通过财务汇总跨项目读数。
+        String sql = """
+                WITH cfg AS (SELECT ?::bigint org, ?::date today, true verified_receivable),
+                customers AS (SELECT * FROM fr_customer WHERE company_id=(SELECT org FROM cfg)),
+                projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)%s),
+                %s,
+                reviews AS (
+                  SELECT o.amount FROM obligations o JOIN fr_fin_payable q ON q.id::text=o.id
+                  JOIN projects p ON p.id=q.project_id AND p.company_id=q.company_id
+                  WHERE %s IS NOT NULL
+                )
+                SELECT (SELECT CASE WHEN count(*)=count(amount) THEN COALESCE(sum(amount),0) END
+                        FROM project_debt_dates WHERE due<=(SELECT today FROM cfg)) AS project_due,
+                       count(*) AS reviews,COALESCE(sum(GREATEST(amount,0)),0) AS review_cents FROM reviews
+                """.formatted(projectFilter, HomeMetricsService.COMMON_VERIFIED, MATERIAL_REVIEW_ID);
+        return jdbc.queryForMap(sql, orgId, WorkReportPeriod.today());
     }
 
     private Map<String, Object> engFacts(long orgId, WorkReportPeriod p, String projectFilter,
@@ -535,10 +562,10 @@ public class WorkReportAggregator {
                         AND NOT EXISTS (SELECT 1 FROM fr_customer_engineering_handover n2
                           WHERE n2.tenant_id=h.tenant_id AND n2.company_id=h.company_id AND n2.customer_id=h.customer_id AND n2.version>h.version))) AS receiving,
                   (SELECT count(*) FROM fr_eng_plan_node n JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id
-                      WHERE n.status='DONE' AND n.completed_at>=(SELECT begin_date FROM cfg) AND n.completed_at<(SELECT end_date FROM cfg)) AS completed_nodes,
+                      WHERE n.status='DONE' AND n.end_date>=(SELECT begin_date FROM cfg) AND n.end_date<(SELECT end_date FROM cfg)) AS completed_nodes,
                   (SELECT count(*) FROM fr_eng_plan_node n JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id
-                      WHERE n.status='DONE' AND n.completed_at>=(SELECT begin_date FROM cfg) AND n.completed_at<(SELECT end_date FROM cfg)
-                        AND n.completed_at <= %s) AS on_time_nodes,
+                      WHERE n.status='DONE' AND n.end_date>=(SELECT begin_date FROM cfg) AND n.end_date<(SELECT end_date FROM cfg)
+                        AND n.completed_at <= n.end_date) AS on_time_nodes,
                   (SELECT count(*) FROM fr_eng_plan_node n JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id
                       WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND n.status<>'DONE'
                         AND n.end_date BETWEEN (SELECT today FROM cfg) AND (SELECT today+6 FROM cfg)) AS next_nodes,
@@ -563,9 +590,9 @@ public class WorkReportAggregator {
                       WHERE r.quality='REJECTED' AND r.quality_resolution->>'result' IS DISTINCT FROM '更换后合格')
                    + (SELECT count(*) FROM fr_eng_rectification r JOIN projects p ON p.id=r.project_id AND p.company_id=r.company_id
                       %s WHERE r.state<>'CLOSED'%s)) AS rectifications
-                """.formatted(projectFilter, handFilter, handFilter, BASELINE_END, BASELINE_END, BASELINE_END, BASELINE_END,
+                """.formatted(projectFilter, handFilter, handFilter, BASELINE_END, BASELINE_END, BASELINE_END,
                 ROUTING, issueFilter);
-        Map<String, Object> row = jdbc.queryForMap(sql, orgId, p.startDate(), p.endDateExclusive(), p.asOf());
+        Map<String, Object> row = jdbc.queryForMap(sql, orgId, p.startDate(), p.endDateExclusive(), WorkReportPeriod.today());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("building", toLong(row.get("building")));
         out.put("preparing", toLong(row.get("preparing")));
@@ -586,7 +613,7 @@ public class WorkReportAggregator {
         String sql = """
                 WITH cfg AS (SELECT ?::bigint org, ?::date today),
                 projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)%s)
-                SELECT n.id::text AS id, p.id::text AS project_id, p.name AS project_name, n.name AS node_name,
+                SELECT n.id::text AS id, p.id::text AS project_id, p.name AS project_name, n.name AS node_name, n.milestone,
                        %s AS baseline_end, n.delay_reason, n.recovery_date::text AS recovery_date,
                        n.delay_owner_user_id
                 FROM fr_eng_plan_node n
@@ -624,7 +651,8 @@ public class WorkReportAggregator {
             row.put("label", r.get("project_name") + " · " + r.get("node_name"));
             row.put("value", "逾期 " + days + " 天");
             row.put("secondary", sub.isEmpty() ? "未填写延期说明" : String.join(" · ", sub));
-            row.put("url", "/pages/build/project/index?id=" + pid);
+            String view = "START".equals(r.get("milestone")) ? "start" : "node";
+            row.put("targetUrl", "/pages/build/record/index?id=" + pid + "&view=" + view + "&nodeId=" + r.get("id"));
             out.add(row);
         }
         return out;
