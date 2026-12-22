@@ -311,10 +311,14 @@ public class WorkReportSnapshotService {
                   receiver_user_id, receiver_role, channel, delivery_status, delivered_at, read_at, created_at
                 ) VALUES (?,?,?,?,?,?,?,?,?,'WORKBENCH','SENT',?,?,now())
                 ON CONFLICT (batch_key, receiver_user_id, channel) DO UPDATE
-                  SET read_at=EXCLUDED.read_at, receiver_role=EXCLUDED.receiver_role
-                  WHERE fr_work_report_delivery.report_id=EXCLUDED.report_id
-                    AND fr_work_report_delivery.tenant_id=EXCLUDED.tenant_id
-                    AND fr_work_report_delivery.read_at IS NULL
+                  SET report_id=EXCLUDED.report_id, read_at=EXCLUDED.read_at,
+                      receiver_role=EXCLUDED.receiver_role,
+                      delivered_at=CASE WHEN fr_work_report_delivery.report_id=EXCLUDED.report_id
+                                        THEN fr_work_report_delivery.delivered_at ELSE EXCLUDED.delivered_at END
+                  WHERE fr_work_report_delivery.tenant_id=EXCLUDED.tenant_id
+                    AND fr_work_report_delivery.company_id=EXCLUDED.company_id
+                    AND (fr_work_report_delivery.report_id IS DISTINCT FROM EXCLUDED.report_id
+                         OR fr_work_report_delivery.read_at IS NULL)
                 """, IdUtil.getSnowflakeNextId(), tenantId, snap.companyId(), snap.id(), batchKey,
                 snap.reportType(), snap.periodKey(), post.userId(), post.roleCode(), now, now);
         OffsetDateTime readAt = updated > 0 ? now : jdbc.queryForObject("""
@@ -360,7 +364,7 @@ public class WorkReportSnapshotService {
         out.put("ownerName", StrUtil.nullToEmpty(snap.ownerName()));
         out.put("highlights", listOrEmpty(metricsPayload.get("highlights")));
         out.put("topAlert", topAlertOf(alerts));
-        out.put("pushReceipt", buildReceipt(showReceipt, bossRead));
+        out.put("pushReceipt", buildReceipt(showReceipt && bossRead != null, bossRead));
         return out;
     }
 
@@ -400,7 +404,7 @@ public class WorkReportSnapshotService {
         out.put("generatedAt", snap.generatedAt().withOffsetSameInstant(SHANGHAI_OFFSET).toString());
         out.put("metrics", listOrEmpty(metricsPayload.get("highlights")));
         out.put("alertText", top != null ? top.get("text") : (HEALTH_GREEN.equals(snap.healthStatus()) ? "当前运行正常" : "点击查看详情"));
-        out.put("actionLabel", HEALTH_GREEN.equals(snap.healthStatus()) ? "详情" : (LINE_ENG.equals(snap.line()) ? "催办" : LINE_FIN.equals(snap.line()) ? "催收" : "详情"));
+        out.put("actionLabel", actionLabel(snap.line(), top));
         return out;
     }
 
@@ -416,7 +420,7 @@ public class WorkReportSnapshotService {
         out.put("generatedAt", null);
         out.put("metrics", live.highlights());
         out.put("alertText", top != null ? top.get("text") : (HEALTH_GREEN.equals(live.healthStatus()) ? "当前运行正常" : "点击查看详情"));
-        out.put("actionLabel", HEALTH_GREEN.equals(live.healthStatus()) ? "详情" : (LINE_ENG.equals(live.line()) ? "催办" : LINE_FIN.equals(live.line()) ? "催收" : "详情"));
+        out.put("actionLabel", actionLabel(live.line(), top));
         return out;
     }
 
@@ -488,7 +492,7 @@ public class WorkReportSnapshotService {
     private Map<String, Object> findBossReadReceipt(long orgId, long reportId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
                 SELECT read_at FROM fr_work_report_delivery
-                WHERE company_id=? AND report_id=? AND receiver_role IN ('boss','owner') AND read_at IS NOT NULL
+                WHERE company_id=? AND report_id=? AND receiver_role IN ('boss','owner') AND delivery_status='SENT'
                 ORDER BY read_at ASC LIMIT 1
                 """, orgId, reportId);
         return rows.isEmpty() ? null : rows.get(0);
@@ -601,6 +605,12 @@ public class WorkReportSnapshotService {
         r.put("bossRead", read);
         if (read) r.put("bossReadAt", bossRead.get("read_at").toString());
         return r;
+    }
+
+    private static String actionLabel(String line, Map<String, Object> alert) {
+        if (alert == null) return "详情";
+        if (LINE_ENG.equals(line)) return "催办";
+        return LINE_FIN.equals(line) && "overdueDue".equals(alert.get("sourceId")) ? "催收" : "详情";
     }
 
     private static Map<String, Object> topAlertOf(List<Map<String, Object>> alerts) {

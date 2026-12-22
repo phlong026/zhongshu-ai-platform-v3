@@ -79,6 +79,33 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test
     @Transactional
+    void financeReaderWithoutScheduledDeliveryCanReadTheNextRevision() {
+        tempSourceSchema();
+        long org = fixture.store().orgId();
+        var staff = fixture.post(org, "finance", null);
+        var lead = fixture.post(org, "finance-lead", null);
+        TenantContextHolder.setTenantId(1L);
+        var today = WorkReportPeriod.today();
+        String day = today.toString();
+        long first = Long.parseLong((String) reports.generateSnapshot(1, org, "FIN", "DAILY", day).get("id"));
+        reports.markRead(staff, first);
+        jdbc.update("""
+                INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type,name,deleted,method)
+                VALUES (905,?,12000000,'已登记',?,'manual','首期款',false,'cash')
+                """, org, today);
+        long second = Long.parseLong((String) reports.generateSnapshot(1, org, "FIN", "DAILY", day).get("id"));
+        assertThat(second).isNotEqualTo(first);
+        assertThat(reports.markRead(staff, second)).containsEntry("alreadyRead", false);
+        assertThat(reports.markRead(staff, first)).containsEntry("superseded", true);
+        assertThat(reports.markRead(staff, second)).containsEntry("alreadyRead", true);
+        var receipt = (Map<?,?>) reports.card(lead, "FIN", "DAILY", day).get("pushReceipt");
+        assertThat(receipt.get("visible")).isEqualTo(false);
+        var lines = (List<?>) reports.overview(fixture.post(org, "boss", null), "DAILY", day).get("lines");
+        assertThat(((Map<?,?>) lines.get(2)).get("actionLabel")).isEqualTo("详情");
+    }
+
+    @Test
+    @Transactional
     void oldVersionReadDoesNotAcknowledgeTheRevisedSnapshot() {
         tempSourceSchema();
         var store = fixture.store();
