@@ -103,8 +103,25 @@ function formatHHMMShanghai(iso) {
   return /^\d{2}:\d{2}$/.test(t) ? t : '';
 }
 
-function safeTargetUrl(raw, line) {
+function safeTargetUrl(raw, line, post) {
   if (!raw) return '';
+  // 老板只走现有只读账务入口，不进入财务办理页。
+  if (line === 'FIN' && canReadOverview(post)) {
+    const month = todayShanghai().slice(0, 7);
+    if (raw.sourceId === 'overdueDue') return Home.detailUrl('owner', 'dueReceipt', month) + '&overdue=1';
+    if (raw.sourceId === 'reimbursements') return Home.detailUrl('owner', 'reimbursements', month);
+    if (raw.sourceId === 'unassigned') return '/pages/admin/cash-ledger/index?period=' + month;
+    return '';
+  }
+  // 旧快照风险条只在旧地址中保留项目编号，明细行则把节点编号放在 key。
+  const oldProject = '/pages/build/project/index?id=';
+  const legacy = raw.targetUrl || raw.url;
+  if (line === 'ENG' && typeof legacy === 'string' && legacy.startsWith(oldProject)) {
+    const project = legacy.slice(oldProject.length);
+    const node = raw.sourceId || raw.key;
+    if (!isId(project) || (raw.projectId && raw.projectId !== project) || !isId(node)) return '';
+    return sourceUrl({ source_type: 'node', project_id: project, source_id: node }, 'engineering');
+  }
   if (typeof raw.targetUrl === 'string' && /^\/pages\/[a-z0-9/_-]+(?:\?[^\s#]*)?$/i.test(raw.targetUrl) && !raw.targetUrl.includes('..')) return raw.targetUrl;
   if (raw.sourceType) {
     const role = LINE_META[line]?.role || 'business';
@@ -147,7 +164,7 @@ function normalizeCard(raw, expected = {}) {
   const top = raw.topAlert && typeof raw.topAlert === 'object' ? {
     severity: ['RED', 'AMBER', 'GREEN'].includes(raw.topAlert.severity) ? raw.topAlert.severity.toLowerCase() : health.tone,
     text: String(raw.topAlert.text || ''),
-    url: safeTargetUrl(raw.topAlert, line)
+    url: safeTargetUrl(raw.topAlert, line, expected.post)
   } : null;
   const receipt = raw.pushReceipt && typeof raw.pushReceipt === 'object' ? {
     visible: raw.pushReceipt.visible === true,
@@ -229,8 +246,9 @@ function normalizeDetail(raw, expected = {}) {
     key: String(a.sourceId || a.id || i),
     severity: ['RED', 'AMBER', 'GREEN'].includes(a.severity) ? a.severity.toLowerCase() : 'amber',
     title: String(a.title || a.text || ''),
-    subtitle: String(a.subtitle || ''),
-    url: safeTargetUrl(a, line)
+    subtitle: [a.subtitle, line === 'FIN' && canReadOverview(expected.post)
+      ? (a.sourceId === 'unassigned' ? '进入资金概况按月核对' : '查看当前待办明细') : ''].filter(Boolean).join(' · '),
+    url: safeTargetUrl(a, line, expected.post)
   })) : [];
   const sections = Array.isArray(raw.sections) ? raw.sections.filter(Boolean).map((s, i) => {
     const rows = Array.isArray(s.rows) ? s.rows.map((r, j) => ({
@@ -244,7 +262,7 @@ function normalizeDetail(raw, expected = {}) {
       incomeText: String(r.incomeText || ''),
       paidText: String(r.paidText || ''),
       rate: String(r.rate || ''),
-      url: safeTargetUrl(r, line)
+      url: safeTargetUrl(r, line, expected.post)
     })) : [];
     return {
       key: String(s.key || i),

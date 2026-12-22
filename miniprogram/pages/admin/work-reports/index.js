@@ -105,7 +105,7 @@ Page({
     const req = reportId ? reportsApi.getById(reportId) : reportsApi.detail(line, reportType, periodKey);
     req.then(raw => {
       if (this.__gen !== gen || scopeOf(currentPost()) !== scope) return;
-      const detail = WR.normalizeDetail(raw, { line, reportType, periodKey });
+      const detail = WR.normalizeDetail(raw, { line, reportType, periodKey, post });
       if (!detail) {
         this.setData({ status: 'empty', detail: null, message: '本周期报告尚未生成' });
         return;

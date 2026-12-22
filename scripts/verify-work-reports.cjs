@@ -172,3 +172,38 @@ test('Phase 1 页面与组件不包含 AI 摘要与补录说明交互', () => {
   }
   assert.ok(http);
 });
+
+test('工程风险条和节点明细兼容已存旧地址，新版正式开工保留专用入口', () => {
+  const projectId = '9134567890123456700', nodeId = '8134567890123456700';
+  const raw = '/pages/build/project/index?id=' + projectId;
+  const target = '/pages/build/record/index?id=' + projectId + '&view=node&nodeId=' + nodeId;
+  const alert = { sourceType: 'node', sourceId: nodeId, targetUrl: raw, text: '逾期' };
+  const detail = WR.normalizeDetail({
+    line: 'ENG', reportType: 'DAILY', alerts: [alert],
+    sections: [{ key: 'overdue', rows: [{ key: nodeId, projectId, url: raw }] }]
+  });
+  assert.equal(detail.alerts[0].url, target);
+  assert.equal(detail.sections[0].rows[0].url, target);
+  assert.equal(WR.normalizeCard({ line:'ENG', reportType:'DAILY', highlights:[], topAlert:alert }).topAlert.url, target);
+  const start = '/pages/build/record/index?id=' + projectId + '&view=start';
+  assert.equal(WR.safeTargetUrl({...alert, targetUrl: start, projectId}, 'ENG'), start);
+  assert.equal(WR.safeTargetUrl({...alert, projectId:'2'}, 'ENG'), '');
+  assert.equal(WR.safeTargetUrl({url:'https://evil.example'}, 'ENG'), '');
+});
+
+test('老板财务异常使用只读逾期待收、待报销和资金概况，财务岗位仍能进入原操作页', () => {
+  const alerts = ['overdueDue', 'reimbursements', 'unassigned'].map(sourceId => ({
+    sourceId, targetUrl:'/pages/admin/finance-desk/index?view=flows&tab=ledger'
+  }));
+  const raw = {line:'FIN', reportType:'DAILY', alerts};
+  for (const roleCode of ['boss','owner']) {
+    const post = {orgType:'store',roleCode};
+    const [due, reimburse, unassigned] = WR.normalizeDetail(raw, {post}).alerts;
+    assert.match(due.url, /^\/pages\/home-metrics\/index\?role=owner&metric=dueReceipt&period=\d{4}-\d{2}&overdue=1$/);
+    assert.match(reimburse.url, /^\/pages\/home-metrics\/index\?role=owner&metric=reimbursements&/);
+    assert.match(unassigned.url, /^\/pages\/admin\/cash-ledger\/index\?period=\d{4}-\d{2}/);
+    assert.match(unassigned.subtitle, /按月/);
+    assert.equal(WR.normalizeCard({...raw, highlights:[], topAlert:{...alerts[0],text:'逾期'}}, {post}).topAlert.url, due.url);
+  }
+  assert.equal(WR.normalizeDetail(raw, {post:{orgType:'store',roleCode:'finance'}}).alerts[0].url,alerts[0].targetUrl);
+});

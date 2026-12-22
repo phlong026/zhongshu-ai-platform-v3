@@ -66,7 +66,7 @@ function load(page, { key, line, mode = 'card', reportType, api = reportsApi, on
         message: overview ? '' : '报告将于每日 19:05 自动汇总生成'
       });
     } else {
-      const card = WR.normalizeCard(raw, { line, reportType: nextType, periodKey });
+      const card = WR.normalizeCard(raw, { line, reportType: nextType, periodKey, post });
       const dailyAt = WR.LINE_META[line]?.dailyAt || '18:00';
       emit({
         ...page.data[key],
