@@ -71,7 +71,8 @@ public class WorkReportController {
     }
 
     @GetMapping("/periods")
-    @Operation(summary = "列出可用历史报告周期")
+    @Operation(summary = "列出可用报告周期",
+            description = "业务员和工程师仅返回个人实时报告的自然周期 periodKey、label。具备对应组织报告权限的岗位返回本店已生成周期及快照 id、version、healthStatus。")
     @PreAuthorize("@post.has('" + PerformancePermissions.QUERY + "')")
     public CommonResult<List<Map<String, Object>>> periods(
             @RequestParam String line,

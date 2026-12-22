@@ -250,14 +250,24 @@ public class WorkReportSnapshotService {
         String type = WorkReportPeriod.validType(reportType);
         int bounded = Math.max(1, Math.min(36, limit));
         long tenantId = requireTenant(post);
+        List<Map<String, Object>> out = new ArrayList<>(bounded);
+        if (isPersonalOnly(post, line)) {
+            // 个人报告按所选日期实时计算，周期列表也不能暴露门店是否已有快照。
+            WorkReportPeriod period = WorkReportPeriod.resolve(type, null, WorkReportPeriod.today());
+            for (int i = 0; i < bounded; i++) {
+                String key = period.periodKey();
+                out.add(Map.of("periodKey", key, "label", periodLabel(type, key)));
+                period = period.previous();
+            }
+            return out;
+        }
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT period_key, id::text AS id, version, health_status, status
+                SELECT period_key, id::text AS id, version, health_status
                 FROM fr_work_report_snapshot
                 WHERE tenant_id=? AND company_id=? AND line=? AND report_type=?
                   AND scope_type='ORG' AND is_latest=TRUE
                 ORDER BY period_key DESC LIMIT ?
                 """, tenantId, post.orgId(), line, type, bounded);
-        List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             String key = String.valueOf(r.get("period_key"));
             Map<String, Object> item = new LinkedHashMap<>();
