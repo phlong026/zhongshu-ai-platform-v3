@@ -329,7 +329,7 @@ public class CustomerWorkflowService {
         // Explicit empty slot/reference values mean "remove"; absent keys preserve legacy references.
         var orderedFields = source.fields() == null ? Map.<String,Object>of() : new java.util.TreeMap<>(source.fields());
         var replayInput = new SaveCommand(source.revision(), source.occurredOn(), source.note(), orderedFields,
-                source.attachments(), source.nextFollowOn(), source.expectedNextFollowOn());
+                source.attachments(), source.nextFollowOn(), source.expectedNextFollowOn(), normalized.clearNextFollowOn());
         var fingerprint = new Mutation("CORRECT", customerId, step.name(),
                 new Correction(post.postId(), new CorrectCommand(reason, replayInput, request.complete())));
         CustomerDO customer = lockWritable(post, customerId, key);
@@ -339,7 +339,7 @@ public class CustomerWorkflowService {
         reopenStep(post, customer, step, new ReopenCommand(source.revision(), reason), fingerprint, key);
         long reopenedRevision = source.revision() + 1;
         var updated = new SaveCommand(reopenedRevision, normalized.occurredOn(), normalized.note(), normalized.fields(),
-                normalized.attachments(), normalized.nextFollowOn(), source.expectedNextFollowOn());
+                normalized.attachments(), normalized.nextFollowOn(), normalized.expectedNextFollowOn(), normalized.clearNextFollowOn());
         saveDraft(post, customer, step, source, updated, null);
         if (request.complete()) completeDraft(post, customer, step, reopenedRevision + 1, null);
         return reads.read(post, refreshed(customer));
