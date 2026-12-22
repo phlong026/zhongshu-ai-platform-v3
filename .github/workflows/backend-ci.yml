@@ -159,7 +159,7 @@ jobs:
           -Dplatform.test.jdbc.password=postgres
           -Dplatform.test.redis.address=redis://127.0.0.1:6379
           package
-      - name: Verify performance archive visibility against real cross-domain migrations
+      - name: Verify archive visibility and work reports against real cross-domain migrations
         shell: bash
         run: |
           set -euo pipefail
@@ -172,7 +172,7 @@ jobs:
           resources+=("$PWD/平台程序/platform/platform-identity/src/main/resources")
           extra=$(IFS=,; echo "${resources[*]}")
           mvn -B -ntp -f 平台程序/pom.xml -pl domains/franchise/franchise-performance -am \
-            -Dtest=PerfBoundArchiveScopeIT -Dsurefire.failIfNoSpecifiedTests=false \
+            "-Dtest=PerfBoundArchiveScopeIT,WorkReport*Test,WorkReportCrossDomainIT" -Dsurefire.failIfNoSpecifiedTests=false \
             "-Dmaven.test.additionalClasspath=$extra" \
             -Dplatform.test.jdbc.url=jdbc:postgresql://127.0.0.1:5432/postgres \
             -Dplatform.test.jdbc.username=postgres -Dplatform.test.jdbc.password=postgres test
