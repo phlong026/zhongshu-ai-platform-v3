@@ -1883,3 +1883,54 @@ test('老板业务四周期点已核视频原单，预算与采购保留自己�
  const review=Dashboard.metrics({metrics:{videoPublications:evidence('videoPublications',0,'0',{unit:'条',unclassifiedCount:3})}},'2026-10');
  assert.equal(review.business.find(x=>x.key==='videoPublications').caption,'待核实');
 });
+
+function ownerReportRequests(h) {
+  const requests=[];
+  h.intercept((url,request)=>{
+    if(url!=='/franchise/reports/overview')return false;
+    requests.push(request);
+    return true;
+  });
+  return requests;
+}
+function answerReport(request,label) {
+  const {reportType,periodKey}=request.data;
+  request.success({statusCode:200,data:{code:0,data:{reportType,periodKey,
+    lines:['BIZ','ENG','FIN'].map(line=>({line,alertText:label,healthStatus:'GREEN'}))}}});
+}
+
+test('老板报告：权限请求失败后，财务概况切回经营概况会重新核实日报',async()=>{
+  const h=await setup(), page=h.page, requests=ownerReportRequests(h);
+  const tab=value=>page.switchHomeFinanceTab({currentTarget:{dataset:{tab:value}}});
+  page.retryOwnerReport();
+  requests[0].success({statusCode:200,data:{code:403,msg:'当前岗位无权查看'}});
+  await flush();
+  assert.equal(page.data.ownerReport.status,'idle');
+  assert.equal(page.data.ownerReport.overview,null);
+  tab('ledger');await flush();
+  page.onHide();page.onShow();await flush();
+  assert.equal(requests.length,1);
+  tab('operating');tab('operating');await flush();
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].data.reportType,'DAILY');
+  answerReport(requests[1],'最新日报');await flush();
+  assert.equal(page.data.ownerReport.status,'ready');
+  assert.equal(page.data.ownerReport.overview.lines[0].alertText,'最新日报');
+});
+
+test('老板报告：从财务和部门页返回保留周报，离开前的迟到响应不得覆盖',async()=>{
+  const h=await setup(), page=h.page, requests=ownerReportRequests(h);
+  page.switchOwnerReportType({detail:{type:'WEEKLY'}});
+  page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'ledger'}}});
+  answerReport(requests[0],'旧周报');await flush();
+  assert.equal(page.data.ownerReport.overview,null);
+  page.switchHomeFinanceTab({currentTarget:{dataset:{tab:'operating'}}});
+  assert.equal(requests.length,2);
+  page.switchWorkspaceTab({key:'owner-business'});
+  page.switchWorkspaceTab({key:'owner-home'});await flush();
+  assert.equal(requests.length,3);
+  assert.ok(requests.every(r=>r.data.reportType==='WEEKLY'));
+  answerReport(requests[2],'新周报');await flush();
+  answerReport(requests[1],'过时周报');await flush();
+  assert.equal(page.data.ownerReport.overview.lines[0].alertText,'新周报');
+});

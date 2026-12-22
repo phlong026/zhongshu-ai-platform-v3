@@ -15,9 +15,14 @@ module.exports={data:{eng:null,homeError:'',platformTodos:null,engReport:null},i
   if(!auth.currentApiPost()||!P.online()){wx.switchTab({url:'/pages/profile/index'});return;}
   this.loadOnline();
   PTPage.refresh(this,false);
-  WRPage.load(this,{key:'engReport',line:'ENG',reportType:this.data.engReport?.reportType});
+  this.loadEngReport();
 },
-invalidateHome(){this.loadGen=(this.loadGen||0)+1;WRPage.invalidate(this,'engReport','ENG');},
+invalidateHome(){this.loadGen=(this.loadGen||0)+1;this.invalidateEngReport();},
+invalidateEngReport(){WRPage.invalidate(this,'engReport','ENG');},
+loadEngReport(reportType=this.data.engReport?.reportType){
+  if(!this.__workspaceVisible||this.data.workspaceView!=='home'||this.__workspaceScope!==scope())return;
+  return WRPage.load(this,{key:'engReport',line:'ENG',reportType});
+},
 loadOnline(){
   this.syncWorkspaceScope?.();
   const loadGen=(this.loadGen=(this.loadGen||0)+1);
@@ -52,9 +57,10 @@ loadOnline(){
     this.setData({eng:unauthorized?emptyDesk():(this.data.eng||emptyDesk()),homeError:(e&&e.message)||'工程数据加载失败，请重试'});
   });
 },
-retryLoad(){this.loadOnline();},retryPlatformTodos(){PTPage.retry(this);},openPlatformTodo(e){PTPage.open(this,e);},
-switchEngReportType(e){WRPage.load(this,{key:'engReport',line:'ENG',reportType:e.detail?.type});},
-retryEngReport(){WRPage.load(this,{key:'engReport',line:'ENG',reportType:this.data.engReport?.reportType});},
+retryLoad(){this.loadOnline();if(this.data.engReport?.status==='idle')this.loadEngReport();},
+retryPlatformTodos(){PTPage.retry(this);},openPlatformTodo(e){PTPage.open(this,e);},
+switchEngReportType(e){this.loadEngReport(e.detail?.type);},
+retryEngReport(){this.loadEngReport();},
 openContractFiling(){
   this.syncWorkspaceScope();
   if(this.data.workspaceView==='home'&&this.data.canCreate)return navigate({url:'/pages/build/projects/index?mode=filing'});

@@ -232,7 +232,7 @@ Page({
     if(this.data.homeFinanceTab==='ledger')this.reloadFinance();
     else {
       this.loadOwnerPeriod();
-      WRPage.load(this, { key: 'ownerReport', line: 'BIZ', mode: 'overview', reportType: this.data.ownerReport?.reportType });
+      this.retryOwnerReport();
     }
   },
   switchOwnerReportType(e) {
@@ -329,13 +329,16 @@ Page({
     return this.loadOwnerPeriod();
   },
   switchHomeFinanceTab(e) {
-    if (e.currentTarget.dataset.tab===this.data.homeFinanceTab) return;
+    const tab=e.currentTarget.dataset.tab;
+    if (tab===this.data.homeFinanceTab || !['operating','ledger'].includes(tab)) return;
     base.switchHomeFinanceTab.call(this,e);
     if (this.data.homeFinanceTab==='ledger') {
+      WRPage.invalidate(this, 'ownerReport', 'BIZ');
       this.ownerRangeRequest=null;this.setData({ownerRangeLoading:false,ownerRangeError:''});
       return this.reloadFinance();
     }
     this.cashRequest=this.reviewRequest=null;
+    this.retryOwnerReport();
     if (!this.__ownerResult)return this.loadOwnerPeriod();
   },
   async reloadFinance(rangeOnly=false) {
