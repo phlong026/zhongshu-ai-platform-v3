@@ -31,6 +31,8 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
     private long company;
 
     @BeforeEach void organization() {
+        // 申报确认也会核对原工程，不能依赖跨月纠错用例先建表。
+        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_project(id bigint primary key,company_id bigint,customer_id bigint,source_commission_id bigint,sale_contract_id bigint)");
         var store=fixture.store();company=store.orgId();
         finance=fixture.post(company,"finance",null);sales=fixture.post(company,"sales",store.salesTeamA());
         cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(company);
@@ -83,7 +85,6 @@ class SaleReceiptCorrectionIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test void aRealCrossMonthCorrectionMovesOnlyTheEffectiveCashAndKeepsTheRecordedBeforeDate() {
-        jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_project(id bigint primary key,company_id bigint,customer_id bigint,source_commission_id bigint,sale_contract_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection(id bigint,company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint)");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
         var stages=stageIds(contract());
