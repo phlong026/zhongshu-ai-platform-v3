@@ -145,9 +145,12 @@ function detailUrl(line, reportType, periodKey, id) {
   return '/pages/admin/work-reports/index?' + qs.join('&');
 }
 
+const isLive = raw => raw.status === 'LIVE' || raw.mode === 'LIVE' || raw.mode === 'LIVE_PERSONAL'
+  || !isId(raw.reportId || raw.id);
+
 function badgeOf(raw, line, reportType) {
   if (raw.status === 'ARCHIVED') return { text: '已归档 V' + (Number(raw.version) || 1), tone: 'green' };
-  if (raw.mode === 'LIVE_PERSONAL' || raw.mode === 'LIVE') return { text: '实时预览', tone: 'soft' };
+  if (isLive(raw)) return { text: '实时预览', tone: 'soft' };
   const hhmm = formatHHMMShanghai(raw.generatedAt);
   if (hhmm) return { text: hhmm + ' 已生成', tone: 'green' };
   return { text: (reportType === 'DAILY' ? LINE_META[line]?.dailyAt || '' : '定期') + ' 已生成', tone: 'green' };
@@ -158,7 +161,8 @@ function normalizeCard(raw, expected = {}) {
   const line = expected.line || raw.line;
   const reportType = expected.reportType || raw.reportType;
   if (!validLine(line) || !validType(reportType)) return null;
-  if (raw.line && raw.line !== line || raw.reportType && raw.reportType !== reportType) return null;
+  if (raw.line && raw.line !== line || raw.reportType && raw.reportType !== reportType
+      || raw.periodKey && expected.periodKey && raw.periodKey !== expected.periodKey) return null;
   if (!Array.isArray(raw.highlights)) return null;
   const meta = LINE_META[line], tm = typeMeta(reportType), health = healthMeta(raw.healthStatus);
   const top = raw.topAlert && typeof raw.topAlert === 'object' ? {
@@ -194,30 +198,32 @@ function normalizeCard(raw, expected = {}) {
 function normalizeOverview(raw, expected = {}) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.lines)) return null;
   const reportType = expected.reportType || raw.reportType;
-  if (!validType(reportType)) return null;
+  if (!validType(reportType) || raw.reportType && raw.reportType !== reportType
+      || raw.periodKey && expected.periodKey && raw.periodKey !== expected.periodKey) return null;
   const order = ['BIZ', 'ENG', 'FIN'];
   const map = new Map(raw.lines.filter(Boolean).map(item => [item.line, item]));
   const lines = order.map(code => {
     const item = map.get(code), meta = LINE_META[code];
-    if (!item) {
+    if (!item || item.periodKey && item.periodKey !== (raw.periodKey || expected.periodKey)) {
       return {
         line: code, mark: meta.mark, title: meta.short + '报告', ready: false,
-        health: HEALTH_META.UNKNOWN, metaText: '预计 ' + meta.dailyAt + ' 生成',
+        health: HEALTH_META.UNKNOWN, metaText: reportType === 'DAILY' ? '预计 ' + meta.dailyAt + ' 生成' : '待生成',
         metrics: [], hasMetrics: false, alertText: '暂未生成本周期报告', actionLabel: '查看',
         cardTone: '', url: detailUrl(code, reportType, expected.periodKey || '')
       };
     }
     const health = healthMeta(item.healthStatus);
-    const hhmm = typeof item.generatedAt === 'string' && item.generatedAt.length >= 16 ? item.generatedAt.slice(11, 16) : '';
+    const hhmm = formatHHMMShanghai(item.generatedAt);
+    const live = isLive(item);
     return {
       line: code,
       id: isId(item.reportId || item.id) ? String(item.reportId || item.id) : '',
       mark: meta.mark,
       title: meta.short + '报告',
-      ready: true,
+      ready: true, live,
       health,
       cardTone: health.key === 'RED' ? 'alert' : health.key === 'AMBER' ? 'warn' : '',
-      metaText: [hhmm ? hhmm + ' 推送' : '已生成', item.ownerName || ''].filter(Boolean).join(' · '),
+      metaText: live ? '实时预览 · 未归档' : [hhmm ? hhmm + ' 已生成' : '已生成', item.ownerName || ''].filter(Boolean).join(' · '),
       metrics: Array.isArray(item.metrics) ? item.metrics.slice(0, 3).map(formatMetric) : [],
       hasMetrics: Array.isArray(item.metrics) && item.metrics.length > 0,
       alertText: String(item.alertText || (health.key === 'GREEN' ? '当前运行正常' : '点击查看详情')),
@@ -225,11 +231,14 @@ function normalizeOverview(raw, expected = {}) {
       url: detailUrl(code, reportType, String(item.periodKey || raw.periodKey || expected.periodKey || ''), isId(item.reportId || item.id) ? String(item.reportId || item.id) : '')
     };
   });
+  const complete = raw.complete !== false && lines.every(l => l.ready && !l.live);
+  const pending = lines.filter(l => !l.ready || l.live).map(l => LINE_META[l.line].short);
   return {
-    reportType,
+    reportType, complete,
+    summaryNote: complete ? '三线报告已生成' : pending.length ? pending.join('、') + '待归档' : '三线报告待汇总',
     periodKey: String(raw.periodKey || expected.periodKey || defaultPeriodKey(reportType)),
     periodLabel: periodLabel(reportType, String(raw.periodKey || expected.periodKey || '')),
-    mergedText: typeof raw.mergedAt === 'string' && raw.mergedAt.length >= 16 ? raw.mergedAt.slice(5, 16).replace('T', ' ') : '',
+    mergedText: complete && typeof raw.mergedAt === 'string' && raw.mergedAt.length >= 16 ? raw.mergedAt.slice(5, 16).replace('T', ' ') : '',
     pills: lines.map(l => ({ line: l.line, text: LINE_META[l.line].short + ' · ' + (l.ready ? (l.health.key === 'GREEN' ? '正常' : l.health.label) : '待生成'), tone: l.ready ? l.health.tone : 'muted' })),
     lines
   };
@@ -240,6 +249,8 @@ function normalizeDetail(raw, expected = {}) {
   const line = expected.line || raw.line;
   const reportType = expected.reportType || raw.reportType;
   if (!validLine(line) || !validType(reportType)) return null;
+  if (raw.line && raw.line !== line || raw.reportType && raw.reportType !== reportType
+      || raw.periodKey && expected.periodKey && raw.periodKey !== expected.periodKey) return null;
   const meta = LINE_META[line], tm = typeMeta(reportType), health = healthMeta(raw.healthStatus);
   const metrics = Array.isArray(raw.metrics) ? raw.metrics.map(formatMetric) : [];
   const alerts = Array.isArray(raw.alerts) ? raw.alerts.filter(Boolean).map((a, i) => ({
@@ -286,7 +297,7 @@ function normalizeDetail(raw, expected = {}) {
     periodKey: String(raw.periodKey || expected.periodKey || ''),
     periodLabel: periodLabel(reportType, String(raw.periodKey || expected.periodKey || '')),
     version: Number(raw.version) > 0 ? Number(raw.version) : 1,
-    statusText: raw.status === 'ARCHIVED' ? '已归档 V' + (Number(raw.version) || 1) : '自动快照 V' + (Number(raw.version) || 1),
+    statusText: isLive(raw) ? '实时预览 · 未归档' : raw.status === 'ARCHIVED' ? '已归档 V' + (Number(raw.version) || 1) : '自动快照 V' + (Number(raw.version) || 1),
     cutoffNote: String(raw.cutoffNote || '口径：系统现有字段自动聚合 · 北京时间'),
     health,
     summaryTag: tm.summaryTag,

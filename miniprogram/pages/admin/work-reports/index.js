@@ -22,6 +22,7 @@ Page({
     status: 'loading',
     detail: null,
     message: '',
+    receiptError: '',
     periods: [],
     periodIndex: 0,
     versionLabels: [],
@@ -35,13 +36,21 @@ Page({
     this.setData({ line, title: WR.LINE_META[line].title, reportType, periodKey, pickerDate: pickerDateOf(reportType, periodKey), reportId });
   },
   onShow() {
+    const scope = scopeOf(currentPost());
+    if (this.__scope && this.__scope !== scope) {
+      this.__readId = '';
+      this.setData({ reportId: '', detail: null, periods: [], periodIndex: 0, versionLabels: [], versionIndex: 0 });
+    }
+    this.__scope = scope;
     this.loadReport();
     this.loadPeriods();
   },
   onHide() {
+    this.__periodRequest = null;
     this.__gen = (this.__gen || 0) + 1;
   },
   onUnload() {
+    this.__periodRequest = null;
     this.__gen = (this.__gen || 0) + 1;
   },
   switchType(e) {
@@ -81,32 +90,42 @@ Page({
     const post = currentPost();
     if (!WR.canReadLine(post, this.data.line)) return;
     const { line, reportType } = this.data, scope = scopeOf(post);
+    const request = this.__periodRequest = {};
+    const current = () => this.__periodRequest === request && scopeOf(currentPost()) === scope
+      && this.data.line === line && this.data.reportType === reportType;
     reportsApi.periods(line, reportType, 12).then(rows => {
-      if (scopeOf(currentPost()) !== scope || this.data.line !== line || this.data.reportType !== reportType) return;
-      if (!Array.isArray(rows)) return;
-      const periods = rows.filter(Boolean).map(item => {
-        const key = typeof item === 'string' ? item : String(item.periodKey || '');
-        return { key, label: WR.periodLabel(reportType, key) };
-      }).filter(p => p.key);
-      const periodIndex = Math.max(0, periods.findIndex(p => p.key === this.data.periodKey));
+      if (!current() || !Array.isArray(rows)) return;
+      // 主管接口只列出归档快照，补入当前实时周期和深链选中的历史周期。
+      const keys = rows.map(item => typeof item === 'string' ? item : item?.periodKey).filter(Boolean);
+      if (!keys.length) {
+        this.setData({ periods: [], periodIndex: 0 });
+        return;
+      }
+      const periods = Array.from(new Set([WR.defaultPeriodKey(reportType), ...keys, this.data.periodKey]))
+        .sort().reverse().map(key => ({ key, label: WR.periodLabel(reportType, key) }));
+      const periodIndex = periods.findIndex(p => p.key === this.data.periodKey);
       this.setData({ periods, periodIndex });
-    }).catch(() => {});
+    }).catch(() => {
+      // 列表不可用时回退到原生日历，仍按服务端校验所选日期。
+      if (current()) this.setData({ periods: [], periodIndex: 0 });
+    });
   },
   loadReport() {
     const post = currentPost();
     const { line, reportType, periodKey, reportId } = this.data;
     if (!WR.canReadLine(post, line)) {
-      this.setData({ status: 'denied', detail: null, message: '当前身份无权查看该板块报告' });
+      this.__periodRequest = null;
+      this.setData({ status: 'denied', detail: null, periods: [], periodIndex: 0, versionLabels: [], message: '当前身份无权查看该板块报告' });
       return;
     }
     const gen = this.__gen = (this.__gen || 0) + 1;
     const scope = scopeOf(post);
-    this.setData({ status: 'loading', message: '' });
+    this.setData({ status: 'loading', message: '', receiptError: '' });
     const req = reportId ? reportsApi.getById(reportId) : reportsApi.detail(line, reportType, periodKey);
     req.then(raw => {
       if (this.__gen !== gen || scopeOf(currentPost()) !== scope) return;
       const detail = WR.normalizeDetail(raw, { line, reportType, periodKey, post });
-      if (!detail) {
+      if (!detail || reportId && detail.id !== reportId) {
         this.setData({ status: 'empty', detail: null, message: '本周期报告尚未生成' });
         return;
       }
@@ -114,13 +133,18 @@ Page({
       const versionIndex = Math.max(0, detail.versions.findIndex(v => v.id === detail.id));
       this.setData({ status: 'ready', detail, periodKey: detail.periodKey || periodKey, pickerDate: pickerDateOf(reportType, detail.periodKey || periodKey), versionLabels, versionIndex });
       if (detail.id && WR.canReadOverview(post) && this.__readId !== detail.id) {
-        this.__readId = detail.id;
-        reportsApi.markRead(detail.id).catch(() => {});
+        const current = () => this.__gen === gen && scopeOf(currentPost()) === scope;
+        reportsApi.markRead(detail.id).then(() => {
+          if (current()) this.__readId = detail.id;
+        }).catch(() => {
+          if (current()) this.setData({ receiptError: '已读回执未同步，刷新报告重试' });
+        });
       }
     }).catch(err => {
       if (this.__gen !== gen || scopeOf(currentPost()) !== scope) return;
       if (WR.isDenied(err)) {
-        this.setData({ status: 'denied', detail: null, message: '当前身份无权查看该板块报告' });
+        this.__periodRequest = null;
+        this.setData({ status: 'denied', detail: null, periods: [], periodIndex: 0, versionLabels: [], message: '当前身份无权查看该板块报告' });
       } else if (WR.isUnavailable(err)) {
         this.setData({ status: 'unavailable', detail: null, message: '报告服务暂未开通，将在后端接口上线后自动生成' });
       } else {

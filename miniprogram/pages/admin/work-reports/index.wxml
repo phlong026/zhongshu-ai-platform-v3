@@ -26,6 +26,7 @@
           <text class="wr-badge {{detail.health.tone}}">{{detail.statusText}}</text>
         </view>
         <text class="wr-cutoff">{{detail.cutoffNote}}</text>
+        <text wx:if="{{receiptError}}" class="wr-cutoff">{{receiptError}}</text>
         <view wx:if="{{detail.versions.length>1}}" class="wr-version">
           <picker range="{{versionLabels}}" value="{{versionIndex}}" bindchange="pickVersion">
             <view class="wr-version-pill zs-select-trigger zs-select-compact"><text>版本：{{versionLabels[versionIndex]}}</text></view>
@@ -119,7 +120,7 @@
   </view>
 
   <view class="wr-footer">
-    <button class="wr-btn ghost" bindtap="retry">刷新快照</button>
+    <button class="wr-btn ghost" bindtap="retry">刷新报告</button>
     <button class="wr-btn solid" bindtap="goBack">返回工作台</button>
   </view>
 </view>

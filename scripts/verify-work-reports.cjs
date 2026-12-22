@@ -141,7 +141,7 @@ test('并发切换标签与 404/403 降级不会串台或误报为 0', async () 
   const api = {
     card: (line, type) => type === 'DAILY'
       ? new Promise(r => { resolveDaily = r; })
-      : Promise.resolve({ line, reportType: type, periodKey: '2026-W52', healthStatus: 'GREEN', summaryText: '周报数据', highlights: [] })
+      : Promise.resolve({ line, reportType: type, periodKey: WR.defaultPeriodKey(type), healthStatus: 'GREEN', summaryText: '周报数据', highlights: [] })
   };
   const p1 = WRPage.load(page, { key: 'bizReport', line: 'BIZ', reportType: 'DAILY', api });
   const p2 = WRPage.load(page, { key: 'bizReport', line: 'BIZ', reportType: 'WEEKLY', api });
@@ -206,4 +206,121 @@ test('老板财务异常使用只读逾期待收、待报销和资金概况，�
     assert.equal(WR.normalizeCard({...raw, highlights:[], topAlert:{...alerts[0],text:'逾期'}}, {post}).topAlert.url, due.url);
   }
   assert.equal(WR.normalizeDetail(raw, {post:{orgType:'store',roleCode:'finance'}}).alerts[0].url,alerts[0].targetUrl);
+});
+
+const reports = require('../miniprogram/api/franchise/reports');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function loginReportPost(roleCode) {
+  const post = { tenantId:'1', orgId:'10', postId:'p-' + roleCode, orgType:'store', roleCode };
+  auth.saveLogin({ accessToken:'tok-report', userId:'u1' });
+  auth.savePosts([post]);
+  auth.switchPost(post.postId);
+}
+function detailPage(options) {
+  const previous = global.Page;
+  let page;
+  global.Page = definition => { page = {...definition, ...makePage(definition.data)}; };
+  const file = require.resolve('../miniprogram/pages/admin/work-reports/index');
+  delete require.cache[file];
+  try { require(file); } finally { global.Page = previous; }
+  page.onLoad(options);
+  return page;
+}
+
+test('主管详情在本期尚未生成时保留本期和所选历史日期，能切回实时报告', async t => {
+  loginReportPost('sales-lead');
+  t.mock.method(reports, 'detail', async (line, reportType, periodKey) => ({line, reportType, periodKey, status:'LIVE'}));
+  for (const type of ['DAILY','WEEKLY','MONTHLY']) {
+    const latest = WR.defaultPeriodKey(type);
+    const past = WR.defaultPeriodKey(type, '2020-01-01');
+    const older = WR.defaultPeriodKey(type, '2019-01-01');
+    const periods = t.mock.method(reports, 'periods', async () => [{periodKey:past}]);
+    const page = detailPage({line:'BIZ', type});
+    page.onShow();
+    await tick();
+    const selected = () => page.data.periods[page.data.periodIndex].key;
+    assert.equal(selected(), latest);
+    page.pickPeriod({detail:{value:1}});
+    await tick();
+    assert.equal(selected(), past);
+    assert.equal(page.data.detail.periodKey, past);
+    page.pickPeriod({detail:{value:0}});
+    await tick();
+    assert.equal(page.data.detail.periodKey, latest);
+    const historical = detailPage({line:'BIZ', type, period:older});
+    historical.onShow();
+    await tick();
+    assert.equal(historical.data.periods[historical.data.periodIndex].key, older);
+    periods.mock.restore();
+  }
+});
+
+test('老板详情刷新补传失败回执，成功后相同版本不重报，切岗不沿用旧快照和周期', async t => {
+  loginReportPost('boss');
+  const key = WR.defaultPeriodKey('DAILY');
+  const raw = {line:'BIZ',reportType:'DAILY',periodKey:key};
+  t.mock.method(reports, 'periods', async () => [{periodKey:'2020-01-01'}]);
+  const get = t.mock.method(reports, 'getById', async id => ({...raw,id,status:'GENERATED'}));
+  t.mock.method(reports, 'detail', async () => ({...raw,status:'LIVE'}));
+  let count = 0;
+  t.mock.method(reports, 'markRead', async () => { if (++count === 1) throw Error('offline'); });
+  const page = detailPage({line:'BIZ',type:'DAILY',id:'77'});
+  page.onShow();
+  await tick();
+  assert.equal(count, 1);
+  assert.match(page.data.receiptError, /已读/);
+  page.retry();
+  await tick();
+  assert.equal(count, 2);
+  assert.equal(page.data.receiptError, '');
+  page.retry();
+  await tick();
+  assert.equal(count, 2);
+  page.onHide();
+  loginReportPost('sales');
+  page.onShow();
+  assert.equal(page.data.detail, null);
+  assert.deepEqual(page.data.periods, []);
+  await tick();
+  assert.equal(get.mock.callCount(), 3);
+  assert.equal(page.data.detail.statusText, '实时预览 · 未归档');
+});
+
+test('实时报告和混合汇总不显示已推送或快照，完整汇总仍有合稿时间', () => {
+  const generatedAt = '2026-12-21T10:00:00Z';
+  const raw = {line:'BIZ',reportType:'DAILY',status:'LIVE',generatedAt,highlights:[]};
+  assert.equal(WR.normalizeCard(raw).badge.text,'实时预览');
+  assert.equal(WR.normalizeDetail(raw).statusText, '实时预览 · 未归档');
+  const lines = ['BIZ','ENG','FIN'].map((line,i) => ({line,generatedAt,status:'GENERATED',reportId:String(i+1)}));
+  const merged = {reportType:'DAILY',mergedAt:'2026-12-21T19:05:00+08:00',lines};
+  assert.equal(WR.normalizeOverview(merged).mergedText, '12-21 19:05');
+  const partial = WR.normalizeOverview({...merged,lines:[raw,...lines.slice(1)]});
+  assert.equal(partial.mergedText, '');
+  assert.equal(partial.complete, false);
+  assert.match(partial.lines[0].metaText, /实时预览/);
+  assert.doesNotMatch(partial.lines[0].metaText, /推送|已生成/);
+  assert.match(partial.lines[1].metaText, /18:00/);
+  assert.equal(WR.normalizeOverview({...merged,complete:false}).complete, false);
+  assert.equal(WR.normalizeDetail({...raw,status:'GENERATED',line:'ENG'}, {line:'BIZ'}), null);
+});
+
+test('同周期刷新失败保留旧数据，跨日周月失败必须移除上期内容和链接', async t => {
+  loginReportPost('owner');
+  const now = t.mock.method(Date, 'now', () => Date.parse('2027-01-31T23:59:59+08:00'));
+  for (const mode of ['overview','card']) for (const reportType of ['DAILY','WEEKLY','MONTHLY']) {
+    now.mock.mockImplementation(() => Date.parse('2027-01-31T23:59:59+08:00'));
+    const page = makePage(), key='report', line='BIZ';
+    const oldKey=WR.defaultPeriodKey(reportType);
+    const options = {key,line,mode,reportType,api:{[mode]:async()=>({line,reportType,periodKey:oldKey,highlights:[],lines:[{line}]})}};
+    await WRPage.load(page,options);
+    options.api[mode]=async()=>{throw Error('offline');};
+    await WRPage.load(page,options);
+    assert.equal(page.data.report.status,'stale');
+    assert.ok(page.data.report[mode]);
+    now.mock.mockImplementation(() => Date.parse('2027-02-01T00:00:01+08:00'));
+    await WRPage.load(page,options);
+    assert.notEqual(page.data.report.periodKey, oldKey);
+    assert.equal(page.data.report[mode],null);
+    assert.equal(page.data.report.status,'error');
+  }
 });
