@@ -338,7 +338,9 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
                 .contains(storeA.orgId(), storeB.orgId());
     }
 
-    private void tempSourceSchema() {
+    private void tempSourceSchema() { tempSourceSchema(jdbc); }
+
+    static void tempSourceSchema(JdbcTemplate jdbc) {
         jdbc.execute("""
                 CREATE TEMP TABLE system_dept(id bigint,tenant_id bigint,status int DEFAULT 0,deleted int DEFAULT 0);
                 CREATE TEMP TABLE system_users(id bigint,tenant_id bigint,nickname text,status int DEFAULT 0,deleted int DEFAULT 0);

@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.performance.report;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
+import cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService;
 import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
 import cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql;
 import cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService;
@@ -79,17 +80,16 @@ public class WorkReportAggregator {
         return aggregate(orgId, line, period, null);
     }
 
-    /** 按个人岗位范围聚合（普通 sales / engineer 实时预览，不落全组织快照）。 */
+    /** 按岗位实时聚合。团队和个人权限在查询时生效，不读组织快照。。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AggregatedReport aggregatePersonal(PostSnapshot post, String line, WorkReportPeriod period) {
-        Long scopeUserId = isPersonalOnly(post, line) ? post.userId() : null;
-        return aggregate(post.orgId(), line, period, scopeUserId);
+        return aggregate(post.orgId(), line, period, post);
     }
 
-    private AggregatedReport aggregate(long orgId, String line, WorkReportPeriod period, Long scopeUserId) {
+    private AggregatedReport aggregate(long orgId, String line, WorkReportPeriod period, PostSnapshot scope) {
         return switch (line) {
-            case LINE_BIZ -> aggregateBiz(orgId, period, scopeUserId);
-            case LINE_ENG -> aggregateEng(orgId, period, scopeUserId);
+            case LINE_BIZ -> aggregateBiz(orgId, period, scope);
+            case LINE_ENG -> aggregateEng(orgId, period, scope == null ? null : scope.userId());
             case LINE_FIN -> aggregateFin(orgId, period);
             default -> throw new IllegalArgumentException("Unsupported report line: " + line);
         };
@@ -97,10 +97,20 @@ public class WorkReportAggregator {
 
     // ===================== BIZ 业务线 =====================
 
-    private AggregatedReport aggregateBiz(long orgId, WorkReportPeriod period, Long scopeUserId) {
+    private static String visibility(PostSnapshot scope, String owner, String team) {
+        if (scope == null) return "";
+        String own = owner + "=" + scope.userId();
+        if (!"sales-lead".equals(scope.roleCode()) || scope.teamId() == null || scope.managedTeamIds().isEmpty()) {
+            return " AND " + own;
+        }
+        String teams = scope.managedTeamIds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        return " AND (" + own + " OR " + team + " IN (" + teams + "))";
+    }
+
+    private AggregatedReport aggregateBiz(long orgId, WorkReportPeriod period, PostSnapshot scope) {
         WorkReportPeriod prev = period.previous();
-        String customerFilter = scopeUserId == null ? "" : " AND c.owner_user_id=" + scopeUserId;
-        String pubFilter = scopeUserId == null ? "" : " AND author_user_id=" + scopeUserId;
+        String customerFilter = visibility(scope, "c.owner_user_id", "c.team_id");
+        String pubFilter = scope == null ? "" : HomeMetricsService.publicationScope(scope, true);
 
         Map<String, Object> cur = bizPeriodFacts(orgId, period, customerFilter, pubFilter);
         Map<String, Object> prv = bizPeriodFacts(orgId, prev, customerFilter, pubFilter);
@@ -119,9 +129,9 @@ public class WorkReportAggregator {
         Long followups = longOrNull(stock, "followups");
         Long overdue = longOrNull(stock, "overdue");
         Long appointments = longOrNull(stock, "appointments");
-        Long handover = scopeUserId == null ? longOrNull(stock, "handover") : null;
+        Long handover = scope == null ? longOrNull(stock, "handover") : null;
 
-        Map<String, Object> funnel = bizContentFunnel(orgId, scopeUserId);
+        Map<String, Object> funnel = bizContentFunnel(orgId, scope, pubFilter, customerFilter);
         Long funnelPublished = longOrNull(funnel, "publishedCount");
         Long funnelConsult = longOrNull(funnel, "consultations");
         Long funnelLinked = longOrNull(funnel, "linkedCustomers");
@@ -171,7 +181,7 @@ public class WorkReportAggregator {
                         funnelRow("netPaid", "关联有净实收", funnelNetPaid, funnelPublished)
                 )));
         sections.add(section("stage", "八步与状态分布（存量）", "table", "", bizStatusBreakdown(orgId, customerFilter)));
-        if ("MONTHLY".equals(period.reportType()) && scopeUserId == null) {
+        if ("MONTHLY".equals(period.reportType()) && scope == null) {
             sections.add(bizMonthlyGoalSection(orgId, period.periodKey(), signedCents, customerNetCents));
         }
 
@@ -270,36 +280,29 @@ public class WorkReportAggregator {
         return out;
     }
 
-    private Map<String, Object> bizContentFunnel(long orgId, Long scopeUserId) {
-        String leadFilter = scopeUserId == null ? "" : " AND l.registrar_user_id=" + scopeUserId;
-        String pubFilter = scopeUserId == null ? "" : " AND p.author_user_id=" + scopeUserId;
+    private Map<String, Object> bizContentFunnel(long orgId, PostSnapshot scope, String pubFilter, String customerFilter) {
+        String leadFilter = visibility(scope, "l.registrar_user_id", "l.team_id");
         String sql = """
+                WITH cfg AS (SELECT ?::bigint org),
+                leads AS (
+                  SELECT l.status, c.id AS customer_id
+                  FROM fr_lead l JOIN fr_content_publication p
+                    ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
+                  LEFT JOIN fr_customer c ON c.company_id=l.company_id AND c.id=l.customer_id AND l.status='CONVERTED'%s
+                  WHERE l.company_id=(SELECT org FROM cfg) AND l.status IN ('CONVERTED','LINK_REQUIRED')%s
+                )
                 SELECT
-                  (SELECT count(*) FROM fr_content_publication p WHERE p.company_id=? AND p.status='published'%s) AS published_count,
-                  (SELECT count(*) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      WHERE l.company_id=? AND l.status IN ('CONVERTED','LINK_REQUIRED')%s) AS consultations,
-                  (SELECT count(DISTINCT l.customer_id) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      WHERE l.company_id=? AND l.status='CONVERTED' AND l.customer_id IS NOT NULL%s) AS linked_customers,
-                  (SELECT count(DISTINCT l.customer_id) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      JOIN fr_sale_contract sc ON sc.company_id=l.company_id AND sc.customer_id=l.customer_id
-                        AND sc.status='SIGNED' AND NOT sc.deleted
-                      WHERE l.company_id=? AND l.status='CONVERTED' AND l.customer_id IS NOT NULL%s) AS signed_customers,
-                  (SELECT count(DISTINCT l.customer_id) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      JOIN fr_sale_contract sc ON sc.company_id=l.company_id AND sc.customer_id=l.customer_id
-                        AND sc.status='SIGNED' AND NOT sc.deleted
-                      WHERE l.company_id=? AND l.status='CONVERTED' AND l.customer_id IS NOT NULL
-                        AND EXISTS (SELECT 1 FROM fr_fin_receipt r WHERE r.company_id=l.company_id
-                          AND r.customer_id=l.customer_id AND r.status='已登记' AND NOT r.deleted)%s) AS net_paid_customers
-                """.formatted(pubFilter, leadFilter, leadFilter, leadFilter, leadFilter);
-        Map<String, Object> row = jdbc.queryForMap(sql, orgId,
-                CONTENT_SOURCE_PREFIX, orgId,
-                CONTENT_SOURCE_PREFIX, orgId,
-                CONTENT_SOURCE_PREFIX, orgId,
-                CONTENT_SOURCE_PREFIX, orgId);
+                  (SELECT count(*) FROM fr_content_publication WHERE company_id=(SELECT org FROM cfg) AND status='published'%s) AS published_count,
+                  (SELECT count(*) FROM leads) AS consultations,
+                  (SELECT count(DISTINCT customer_id) FROM leads) AS linked_customers,
+                  (SELECT count(DISTINCT customer_id) FROM leads l WHERE EXISTS (
+                     SELECT 1 FROM fr_sale_contract sc WHERE sc.company_id=(SELECT org FROM cfg)
+                       AND sc.customer_id=l.customer_id AND sc.status='SIGNED' AND NOT sc.deleted)) AS signed_customers,
+                  (SELECT count(DISTINCT customer_id) FROM leads l WHERE EXISTS (
+                     SELECT 1 FROM fr_fin_receipt r WHERE r.company_id=(SELECT org FROM cfg)
+                       AND r.customer_id=l.customer_id AND r.status='已登记' AND NOT r.deleted)) AS net_paid_customers
+                """.formatted(customerFilter, leadFilter, pubFilter);
+        Map<String, Object> row = jdbc.queryForMap(sql, orgId, CONTENT_SOURCE_PREFIX);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("publishedCount", toLong(row.get("published_count")));
         out.put("consultations", toLong(row.get("consultations")));

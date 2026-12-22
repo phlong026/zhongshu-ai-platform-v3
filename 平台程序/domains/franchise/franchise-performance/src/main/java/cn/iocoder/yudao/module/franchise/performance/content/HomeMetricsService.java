@@ -147,7 +147,7 @@ public class HomeMetricsService {
     private static final String REVIEW_OBLIGATIONS = " FROM obligations o JOIN fr_fin_payable q ON q.id::text=o.source_id AND q.company_id=(SELECT org FROM cfg) WHERE ";
     private static final String MATERIAL_REVIEW_ID = cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
     private static final String NORMAL_PAYABLE = "SELECT o.*"+REVIEW_OBLIGATIONS+"o.amount>0 AND "+MATERIAL_REVIEW_ID+" IS NULL AND ";
-    private static String publicationScope(PostSnapshot post,boolean businessPeriod) {
+    public static String publicationScope(PostSnapshot post,boolean businessPeriod) {
         String own="author_user_id="+post.userId();
         if (post.roleCode().equals("sales")||businessPeriod&&!post.lead()) return " AND "+own;
         if (!post.roleCode().equals("sales-lead")||post.teamId()==null) return "";
