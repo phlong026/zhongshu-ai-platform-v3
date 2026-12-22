@@ -250,6 +250,19 @@ def poll():
     return reconcile(client)
 
 
+def delivery(api, pkg, temp, prior):
+    # Bound disk use to one cached bundle. Even a cache hit must pass all source checks.
+    cache = STATE / "delivery.zip"
+    if prior and prior.get("digest") == pkg["digest"] and cache.is_file():
+        trust.verify(api, pkg, cache)
+    else:
+        archive = Path(temp) / "incoming.zip"
+        api.download(pkg, archive)
+        trust.verify(api, pkg, archive)
+        os.replace(archive, cache)
+    return cache
+
+
 def reconcile(api):
     inflight = STATE / "inflight.json"
     need(not inflight.exists(), "manual_reconciliation_required")
@@ -281,9 +294,7 @@ def reconcile(api):
     if mode in ("deploy", "combined"):
         need(previous["backend"] != pair[1], "backend_already_active")
     with tempfile.TemporaryDirectory(dir=STATE) as temp:
-        archive = Path(temp) / "delivery.zip"
-        api.download(pkg, archive)
-        trust.verify(api, pkg, archive)
+        archive = delivery(api, pkg, temp, prior)
         tree, web_tree = src.trees(api, pair[1])
         root = stage(pkg, archive, tree, web_tree, previous)
         try:

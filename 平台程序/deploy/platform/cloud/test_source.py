@@ -87,3 +87,115 @@ class Origin(unittest.TestCase):
             for change in ({"head_sha":B}, {"run_attempt":2}, {"event":"workflow_dispatch"},
                            {"display_title":f"V3 queue 7 {branch} {'e'*40}"}):
                 self.assertIsNone(src.request(dict(row,**change),F,B))
+
+
+class Metadata(unittest.TestCase):
+    def setUp(self):
+        import io
+        import gzip
+        self.github = src.GitHub("offline-only")
+        self.github.opener = Mock()
+        self.good = io.BytesIO(gzip.compress(b'{"verified":true}'))
+        self.good.headers = {"Content-Encoding":"gzip"}
+
+    def test_compressed_trees_and_request_header(self):
+        self.github.opener.open.return_value = self.good
+        self.assertTrue(self.github.get("git/trees/fixture")["verified"])
+        req = self.github.opener.open.call_args.args[0]
+        self.assertEqual(req.get_header("Accept-encoding"), "gzip")
+
+    def test_broken_connection_retries_get_without_trusting_partial_state(self):
+        from http.client import IncompleteRead
+        from unittest.mock import patch
+        self.github.opener.open.side_effect = [IncompleteRead(b'{"verified":true}'), self.good]
+        with patch("time.sleep"):
+            self.assertTrue(self.github.get("git/trees/fixture")["verified"])
+        self.assertEqual(self.github.opener.open.call_count, 2)
+
+    def test_compression_cannot_bypass_response_limit(self):
+        import io
+        import gzip
+        large = io.BytesIO(gzip.compress(b" "*1024*1024*11))
+        large.headers = self.good.headers
+        self.github.opener.open.return_value = large
+        with self.assertRaisesRegex(src.Block,"api_response_too_large"):
+            self.github.get("git/trees/fixture")
+
+    def test_no_retries_for_auth_or_redirect_and_bounded_timeouts(self):
+        import io
+        from urllib.error import HTTPError
+        from unittest.mock import patch
+        for code in (401,403,302):
+            self.github.opener.open.reset_mock()
+            self.github.opener.open.side_effect = HTTPError("offline",code,"",{},io.BytesIO())
+            self.addCleanup(self.github.opener.open.side_effect.close)
+            with self.assertRaises(HTTPError):
+                self.github.get("branches/main")
+            self.assertEqual(self.github.opener.open.call_count,1)
+        self.github.opener.open.reset_mock()
+        self.github.opener.open.side_effect = TimeoutError()
+        with patch("time.sleep"), self.assertRaises(TimeoutError):
+            self.github.get("branches/main")
+        self.assertEqual(self.github.opener.open.call_count,3)
+
+
+class ArtifactTransfer(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.out = Path(home.name)/"test.zip"
+        self.data = b"abcdefghij"
+        self.pkg = dict(size=len(self.data),id=25,digest=hashlib.sha256(self.data).hexdigest())
+        self.github = src.GitHub("offline-only")
+        self.github.opener = Mock()
+        self.github.opener.open.side_effect = self.serve
+        self.github.location = Mock(return_value="https://a.blob.core.windows.net/example")
+        self.bad_range = False
+        self.truncate = False
+        size = patch.object(src,"CHUNK",4,create=True)
+        size.start()
+        self.addCleanup(size.stop)
+
+    def serve(self, req, timeout):
+        import io
+        self.assertIsNone(req.get_header("Authorization"))
+        self.assertEqual(req.full_url,self.github.location.return_value)
+        start, end = map(int,req.get_header("Range").removeprefix("bytes=").split("-"))
+        chunk = self.data[start:end+1]
+        if self.truncate and start == 0:
+            self.truncate = False
+            chunk = chunk[:-1]
+        response = io.BytesIO(chunk)
+        response.status = 206
+        response.headers = {"Content-Range":"bytes 1-1/10" if self.bad_range else f"bytes {start}-{end}/10"}
+        return response
+
+    def test_reassemble_by_offset_with_partial_last_range_and_bounded_retry(self):
+        from unittest.mock import patch
+        self.truncate = True
+        with patch("time.sleep"):
+            self.github.download(self.pkg,self.out)
+        self.assertEqual(self.out.read_bytes(),self.data)
+        self.assertEqual(self.github.opener.open.call_count,4)
+        self.assertEqual(self.github.location.call_count,1)
+
+    def test_remote_cannot_substitute_range_or_digest(self):
+        self.bad_range = True
+        with self.assertRaisesRegex(src.Block,"unexpected_artifact_range"):
+            self.github.download(self.pkg,self.out)
+        self.bad_range = False
+        self.pkg.update(digest="9"*64)
+        with self.assertRaisesRegex(src.Block,"bad_download_digest"):
+            self.github.download(self.pkg,self.out.with_name("next.zip"))
+
+    def test_bad_signed_redirect_is_not_opened(self):
+        import io
+        from urllib.error import HTTPError
+        self.github.open = Mock(side_effect=HTTPError("offline",302,"",{"Location":"https://example.org/file"},io.BytesIO()))
+        with self.assertRaisesRegex(src.Block,"untrusted_download"):
+            src.GitHub.location(self.github,25)
+        self.github.opener.open.assert_not_called()

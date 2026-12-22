@@ -1,11 +1,18 @@
 """Only repo-scoped read operations. Redirects never carry the GitHub credential."""
+from concurrent.futures import ThreadPoolExecutor
+import gzip
 import hashlib
+from http.client import IncompleteRead
 import json
+import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+CHUNK = 512 * 1024
 REPO = "phlong026/zhongshu-ai-platform-v3"
 REPO_ID = 1427968107
 OWNER = 247826201
@@ -45,14 +52,28 @@ class GitHub:
         req = urllib.request.Request("https://api.github.com/repos/" + REPO + "/" + path,
                                      headers={"Authorization": "Bearer " + self.token,
                                               "User-Agent": "zhongshu-release-service",
+                                              "Accept-Encoding": "gzip",
                                               "Accept": "application/vnd.github+json"})
         return self.opener.open(req, timeout=25)
 
     def get(self, path):
-        with self.open(path) as response:
-            data = response.read(10 * 1024 * 1024)
-        need(len(data) < 10 * 1024 * 1024, "api_response_too_large")
-        return json.loads(data)
+        limit = 10 * 1024 * 1024
+        for attempt in range(3):
+            try:
+                with self.open(path) as response:
+                    encoding = response.headers.get("Content-Encoding", "identity")
+                    need(encoding in ("gzip", "identity"), "unexpected_api_encoding")
+                    if encoding == "gzip":
+                        with gzip.GzipFile(fileobj=response) as stream:
+                            data = stream.read(limit)
+                    else:
+                        data = response.read(limit)
+                need(len(data) < limit, "api_response_too_large")
+                return json.loads(data)
+            except (IncompleteRead, EOFError, ConnectionError, TimeoutError):
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
 
     def listing(self, path, field):
         # More than one full page of builds for the same commit is exceptional. Do not guess.
@@ -60,9 +81,9 @@ class GitHub:
         need(len(body[field]) == body["total_count"], "incomplete_" + field)
         return body[field]
 
-    def download(self, package, path):
+    def location(self, artifact):
         try:
-            with self.open("actions/artifacts/%d/zip" % package["id"]):
+            with self.open("actions/artifacts/%d/zip" % artifact):
                 raise Block("unexpected_artifact_response")
         except urllib.error.HTTPError as exc:
             if exc.code != 302:
@@ -70,19 +91,72 @@ class GitHub:
             url = exc.headers["Location"]
             exc.close()
         validate_url(url)
-        self.copy(url, path, package["size"], package["digest"])
+        return url
 
-    def copy(self, url, path, limit, digest=None):
+    def download(self, package, path):
+        # Short-lived read URLs are never persisted or sent with a GitHub header.
+        # Limit each retry to one checked range, then verify the entire file in order.
+        size = package["size"]
+        lock = threading.Lock()
+        url, expires = None, 0
+        deadline = time.monotonic() + 60 * 60
+        stopped = threading.Event()
+
+        def read_part(start):
+            nonlocal url, expires
+            if stopped.is_set():
+                return
+            end = min(start + CHUNK, size) - 1
+            length = end - start + 1
+            for attempt in range(3):
+                need(time.monotonic() < deadline, "transfer_deadline")
+                with lock:
+                    if time.monotonic() >= expires:
+                        url = self.location(package["id"])
+                        expires = time.monotonic() + 40
+                    active = url
+                request = urllib.request.Request(active, headers={"Range": f"bytes={start}-{end}"})
+                try:
+                    with self.opener.open(request, timeout=45) as response:
+                        need(response.status == 206 and response.headers.get("Content-Range")
+                             == f"bytes {start}-{end}/{size}", "unexpected_artifact_range")
+                        data = response.read(length + 1)
+                        if len(data) != length:
+                            raise IncompleteRead(b"")
+                    break
+                except urllib.error.HTTPError as exc:
+                    exc.close()
+                    if exc.code not in (403, 408, 500, 502, 503, 504) or attempt == 2:
+                        raise
+                    if exc.code == 403:
+                        with lock:
+                            if active == url:
+                                expires = 0
+                except (IncompleteRead, ConnectionError, TimeoutError, urllib.error.URLError):
+                    if attempt == 2:
+                        raise
+                time.sleep(2 ** attempt)
+            need(os.pwrite(stream.fileno(), data, start) == length, "short_artifact_write")
+
+        with path.open("xb") as stream, ThreadPoolExecutor(max_workers=8) as workers:
+            try:
+                for _ in workers.map(read_part, range(0, size, CHUNK)):
+                    pass
+            finally:
+                stopped.set()
         sha = hashlib.sha256()
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                sha.update(chunk)
+        need(path.stat().st_size == size and sha.hexdigest() == package["digest"], "bad_download_digest")
+
+    def copy(self, url, path, limit):
         length = 0
         with self.opener.open(url, timeout=60) as source, path.open("xb") as out:
             while chunk := source.read(1024 * 1024):
                 length += len(chunk)
                 need(length <= limit, "oversize_download")
-                sha.update(chunk)
                 out.write(chunk)
-        if digest:
-            need(length == limit and sha.hexdigest() == digest, "bad_download_digest")
 
 
 def heads(api):

@@ -131,6 +131,7 @@ class CloudTest(unittest.TestCase):
 
     def test_no_key_holds_approved_wechat_and_never_calls_deploy(self):
         cloud.GH.touch()
+        self.api.download.side_effect = lambda pkg,path:path.write_bytes(b"verified")
         root = self.home/"staging"
         root.mkdir()
         with patch.object(src,"heads",return_value=PAIR), patch.object(src,"candidate",return_value=PKG), \
@@ -159,3 +160,16 @@ class CloudTest(unittest.TestCase):
             {"updated_at":"2026-12-22T11:59:59Z"}]
         self.assertIsNone(cloud.intent(self.api,PAIR,now,set()))
         self.assertEqual(self.api.get.call_count, 1)
+
+    def test_approved_request_reuses_verified_archive_and_rechecks_trust(self):
+        cache = self.home / "delivery.zip"
+        self.api.download.side_effect = lambda pkg,path:path.write_bytes(b"verified")
+        with patch.object(cloud.trust,"verify") as verify:
+            self.assertEqual(cloud.delivery(self.api,PKG,self.home,None),cache)
+            self.assertEqual(cloud.delivery(self.api,PKG,self.home,PKG),cache)
+            self.assertEqual(verify.call_count,2)
+            self.assertEqual(verify.call_args.args[-1],cache)
+            self.api.download.assert_called_once()
+            verify.side_effect = src.Block("artifact_digest_changed")
+            with self.assertRaises(src.Block):
+                cloud.delivery(self.api,PKG,self.home,PKG)
