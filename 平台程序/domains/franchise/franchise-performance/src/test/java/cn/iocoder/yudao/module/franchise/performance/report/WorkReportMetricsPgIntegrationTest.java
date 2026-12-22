@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @Transactional
 class WorkReportMetricsPgIntegrationTest extends FranchisePgIntegrationTest {
@@ -139,6 +140,24 @@ class WorkReportMetricsPgIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,funding_type,status,pay_date) VALUES (2,1,1,500,'COMPANY','已核实',?)",today);
         jdbc.update("INSERT INTO fr_fin_refund(id,company_id,payment_id,refund_direction,funding_type,status,amount_cents,date) VALUES (3,1,2,'expense','COMPANY','已核实',50,?)",today);
         assertThat(metric(aggregator.aggregateOrg(1,"FIN",day),"unassigned").get("total")).isEqualTo(2L);
+    }
+
+    @Test
+    void analyticsFailureDoesNotPublishAnIncompleteMonth() {
+        var operating = new PerfOperatingService(null, null, null, jdbc) {
+            @Override
+            public Map<String, Object> analytics(PostSnapshot post, String period) {
+                throw new IllegalStateException("经营分析查询失败");
+            }
+        };
+        var reports = new WorkReportSnapshotService(jdbc, new WorkReportAggregator(jdbc, operating));
+        String month = WorkReportPeriod.resolve("MONTHLY", null, today).previous().periodKey();
+        assertThatThrownBy(() -> reports.generateSnapshot(1, 1, "FIN", "MONTHLY", month))
+                .isInstanceOf(IllegalStateException.class).hasMessage("经营分析查询失败");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM fr_work_report_snapshot
+                WHERE tenant_id=1 AND company_id=1 AND line='FIN' AND report_type='MONTHLY' AND period_key=?
+                """, Integer.class, month)).isZero();
     }
 
     @Test
