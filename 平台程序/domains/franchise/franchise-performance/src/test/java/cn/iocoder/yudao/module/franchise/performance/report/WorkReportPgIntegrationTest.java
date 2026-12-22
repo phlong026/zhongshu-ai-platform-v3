@@ -49,6 +49,38 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test
     @Transactional
+    void restrictedLeadsCannotUseStoreSnapshotsEvenWithAnOldLink() {
+        tempSourceSchema();
+        var store = fixture.store();
+        var pm = fixture.post(store.orgId(), "project-manager", null);
+        var lead = fixture.post(store.orgId(), "sales-lead", store.salesTeamA());
+        var boss = fixture.post(store.orgId(), "boss", null);
+        TenantContextHolder.setTenantId(1L);
+        String day = WorkReportPeriod.today().toString();
+        for (var post : List.of(pm, lead, boss)) {
+            jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试岗位')", post.userId());
+        }
+        for (var post : List.of(pm, lead)) {
+            String line = post == pm ? "ENG" : "BIZ";
+            long id = Long.parseLong((String) reports.generateSnapshot(1L, store.orgId(), line, "DAILY", day).get("id"));
+            assertThat(reports.card(post, line, "DAILY", day)).containsEntry("mode", "LIVE_PERSONAL").containsEntry("id", "");
+            assertThat(reports.detail(post, line, "DAILY", day)).containsEntry("status", "LIVE").containsEntry("versions", List.of());
+            assertThat(reports.periods(post, line, "DAILY", 2)).hasSize(2)
+                    .allSatisfy(row -> assertThat(row).containsOnlyKeys("periodKey", "label"));
+            assertThatThrownBy(() -> reports.getById(post, id)).isInstanceOf(ServiceException.class)
+                    .extracting("code").isEqualTo(403);
+            assertThatThrownBy(() -> reports.markRead(post, id)).isInstanceOf(ServiceException.class)
+                    .extracting("code").isEqualTo(403);
+            assertThat(reports.getById(boss, id)).containsEntry("id", String.valueOf(id));
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM fr_work_report_delivery
+                    WHERE company_id=? AND receiver_user_id=? AND report_id IS NULL AND channel='WORKBENCH'
+                    """, Integer.class, store.orgId(), post.userId())).isOne();
+        }
+    }
+
+    @Test
+    @Transactional
     void personalPeriodsFollowTheCalendarWithoutAnyOrganizationSnapshots() {
         var store = fixture.store();
         var sales = fixture.post(store.orgId(), "sales", store.salesTeamA());
@@ -82,7 +114,7 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
         var storeA = fixture.store();
         var storeB = fixture.store();
         PostSnapshot bossA = fixture.post(storeA.orgId(), "boss", null);
-        PostSnapshot leadA = fixture.post(storeA.orgId(), "sales-lead", storeA.salesTeamA());
+        PostSnapshot leadA = fixture.post(storeA.orgId(), "sales-lead", null);
         PostSnapshot salesA = fixture.post(storeA.orgId(), "sales", storeA.salesTeamA());
         PostSnapshot engA = fixture.post(storeA.orgId(), "engineer", null);
         PostSnapshot finLeadA = fixture.post(storeA.orgId(), "finance-lead", null);
