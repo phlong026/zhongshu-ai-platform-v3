@@ -1,0 +1,119 @@
+"""Server-side pins for the reviewed pairing workflow and its release tools."""
+import hashlib
+import json
+import stat
+import zipfile
+import zlib
+
+import github_source as src
+from github_source import need
+
+
+# Update only with a reviewed server-side release. Never import these pins from the artifact.
+EXECUTOR = "af0c61d1008a50acaf484fb21294465b9729c897"
+FRONTEND = {
+    src.PAIR: ("100644", "blob", "0f8f2ec3ee68e577bbfae0cc416ab3fa248566fc"),
+    "scripts/resolve-paired-release.cjs": ("100644", "blob", "6123ebb98ba100c85703c67fe2cf0566d5c89c3f"),
+}
+BACKEND = {
+    src.PAIR: ("100644", "blob", "b3401df0f0e70078d0e96a92afea0d67f9002b82"),
+    ".github/maven-ci-settings.xml": ("100644", "blob", "63fee12a0e99d16b299cb125546c768d9764b227"),
+    "平台程序/script/release-rehearsal": ("040000", "tree", "81fce12f9dc7134188062b08574475c454683d77"),
+}
+
+
+def check_tree(api, commit, pins):
+    response = api.get("git/trees/" + commit + "?recursive=1")
+    need(response["truncated"] is False, "incomplete_trust_tree")
+    found = {}
+    for item in response["tree"]:
+        path = item["path"]
+        if path in pins:
+            need(path not in found, "duplicate_release_path")
+            found[path] = (item["mode"], item["type"], item["sha"])
+    need(found == pins, "reviewed_release_tools_changed")
+
+
+def expected_selection(api, pkg):
+    run = api.get("actions/runs/" + str(pkg["run"]))
+    need(run["id"] == pkg["run"] and run["run_attempt"] == pkg["attempt"]
+         and run["repository"]["id"] == run["head_repository"]["id"] == src.REPO_ID
+         and run["path"] == src.PAIR and run["event"] == "push"
+         and run["status"] == "completed" and run["conclusion"] == "success", "pair_run_mismatch")
+    frontend, backend = pkg["frontend"], pkg["backend"]
+    if (run["head_branch"], run["head_sha"]) == ("main", frontend):
+        return dict(frontendRef=frontend, backendRef="backend-main", executorCommit=EXECUTOR,
+                    source="explicit_inputs", markerPresent=False, requireExternalHandover=False)
+    need((run["head_branch"], run["head_sha"]) == ("backend-main", backend), "pair_source_mismatch")
+    return dict(frontendRef="main", backendRef=backend, executorCommit=backend,
+                source="default_branches", markerPresent=False, requireExternalHandover=False)
+
+
+def unique(fields):
+    data = dict(fields)
+    need(len(data) == len(fields), "duplicate_pair_field")
+    return data
+
+
+def check_evidence(pkg, path, selection):
+    need(stat.S_ISREG(path.lstat().st_mode) and 0 < path.stat().st_size <= 512 * 1024**2,
+         "invalid_trust_artifact")
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024**2), b""):
+            digest.update(block)
+        need(digest.hexdigest() == pkg["digest"], "artifact_digest_changed")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as bundle:
+            def read(name):
+                rows = [item for item in bundle.infolist() if item.filename == name]
+                need(len(rows) == 1 and rows[0].orig_filename == name and 0 < rows[0].file_size <= 8 * 1024**2,
+                     "invalid_pair_document")
+                return json.loads(bundle.read(rows[0]), object_pairs_hook=unique)
+
+            manifest = read("manifest.json")
+            acceptance = read("acceptance.json")
+            actual = read("release-pair-selection.json")
+    for item in (manifest, acceptance):
+        need((item["frontendCommit"], item["backendCommit"]) == (pkg["frontend"], pkg["backend"]),
+             "pair_commits_mismatch")
+    for evidence in (actual, acceptance["pairSelection"]):
+        need(evidence == selection and evidence["markerPresent"] is False
+             and evidence["requireExternalHandover"] is False, "untrusted_pair_executor")
+
+
+def verify(api, pkg, zip_path):
+    """Require the selected run, both frozen source trees and the approved ZIP to agree."""
+    try:
+        need(all(type(pkg[k]) is int and pkg[k] > 0 for k in ("run", "attempt", "id")),
+             "invalid_run_identity")
+        for key in ("frontend", "backend"):
+            value = pkg[key]
+            need(isinstance(value, str) and len(value) == 40 and all(c in "0123456789abcdef" for c in value),
+                 "invalid_pair_commit")
+        selection = expected_selection(api, pkg)
+        check_evidence(pkg, zip_path, selection)
+        check_tree(api, pkg["frontend"], FRONTEND)
+        check_tree(api, pkg["backend"], BACKEND)
+    except src.Block:
+        raise
+    except (KeyError, TypeError, ValueError, AttributeError, RuntimeError, OSError, EOFError,
+            OverflowError, zipfile.BadZipFile, zlib.error):
+        raise src.Block("trust_check_failed") from None
+
+
+# Only privileged operations require the installed control protocol. Offline rehearsal
+# and automatic preflight can also inspect a package built before this service existed.
+CONTROL_FRONT = {
+    src.CONTROL: ("100644", "blob", "eee7cca70bb3367ea66703dbc734c002ec99c2a2"),
+    "scripts/team/release_gate.py": ("100644", "blob", "4186b1a900327fc6e315e4fea2d870d8eac717c0"),
+    ".github/workflows/frontend-ci.yml": ("100644", "blob", "60eaf6ff9c98bfeb55eb86327974da56e1791271"),
+}
+CONTROL_BACK = {
+    ".github/workflows/backend-ci.yml": ("100644", "blob", "c0bf2e7f6f40431703d2f15da16d58567a377104"),
+}
+
+
+def check_control(api, pair):
+    check_tree(api, pair[0], CONTROL_FRONT)
+    check_tree(api, pair[1], CONTROL_BACK)

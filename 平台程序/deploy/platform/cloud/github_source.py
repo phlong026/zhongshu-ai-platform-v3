@@ -1,0 +1,230 @@
+"""Only repo-scoped read operations. Redirects never carry the GitHub credential."""
+from concurrent.futures import ThreadPoolExecutor
+import gzip
+import hashlib
+from http.client import IncompleteRead
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
+
+CHUNK = 512 * 1024
+REPO = "phlong026/zhongshu-ai-platform-v3"
+REPO_ID = 1427968107
+OWNER = 247826201
+PRODUCTION = 31741320922
+PAIR = ".github/workflows/paired-release.yml"
+CONTROL = ".github/workflows/cloud-release.yml"
+
+
+class Block(RuntimeError):
+    """Only use fixed, non-sensitive reason codes here."""
+
+
+def need(condition, reason):
+    if not condition:
+        raise Block(reason)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def validate_url(url):
+    parts = urlsplit(url)
+    need(parts.scheme == "https" and parts.hostname and parts.port in (None, 443)
+         and parts.username is None and parts.password is None
+         and parts.hostname.endswith((".blob.core.windows.net", ".actions.githubusercontent.com",
+                                      ".githubusercontent.com")), "untrusted_download")
+
+
+class GitHub:
+    def __init__(self, token):
+        self.token = token
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+    def open(self, path):
+        req = urllib.request.Request("https://api.github.com/repos/" + REPO + "/" + path,
+                                     headers={"Authorization": "Bearer " + self.token,
+                                              "User-Agent": "zhongshu-release-service",
+                                              "Accept-Encoding": "gzip",
+                                              "Accept": "application/vnd.github+json"})
+        return self.opener.open(req, timeout=25)
+
+    def get(self, path):
+        limit = 10 * 1024 * 1024
+        for attempt in range(3):
+            try:
+                with self.open(path) as response:
+                    encoding = response.headers.get("Content-Encoding", "identity")
+                    need(encoding in ("gzip", "identity"), "unexpected_api_encoding")
+                    if encoding == "gzip":
+                        with gzip.GzipFile(fileobj=response) as stream:
+                            data = stream.read(limit)
+                    else:
+                        data = response.read(limit)
+                need(len(data) < limit, "api_response_too_large")
+                return json.loads(data)
+            except (IncompleteRead, EOFError, ConnectionError, TimeoutError):
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
+
+    def listing(self, path, field):
+        # More than one full page of builds for the same commit is exceptional. Do not guess.
+        body = self.get(path + ("&" if "?" in path else "?") + "per_page=100")
+        need(len(body[field]) == body["total_count"], "incomplete_" + field)
+        return body[field]
+
+    def location(self, artifact):
+        try:
+            with self.open("actions/artifacts/%d/zip" % artifact):
+                raise Block("unexpected_artifact_response")
+        except urllib.error.HTTPError as exc:
+            if exc.code != 302:
+                raise
+            url = exc.headers["Location"]
+            exc.close()
+        validate_url(url)
+        return url
+
+    def download(self, package, path):
+        # Short-lived read URLs are never persisted or sent with a GitHub header.
+        # Limit each retry to one checked range, then verify the entire file in order.
+        size = package["size"]
+        lock = threading.Lock()
+        url, expires = None, 0
+        deadline = time.monotonic() + 60 * 60
+        stopped = threading.Event()
+
+        def read_part(start):
+            nonlocal url, expires
+            if stopped.is_set():
+                return
+            end = min(start + CHUNK, size) - 1
+            length = end - start + 1
+            for attempt in range(3):
+                need(time.monotonic() < deadline, "transfer_deadline")
+                with lock:
+                    if time.monotonic() >= expires:
+                        url = self.location(package["id"])
+                        expires = time.monotonic() + 40
+                    active = url
+                request = urllib.request.Request(active, headers={"Range": f"bytes={start}-{end}"})
+                try:
+                    with self.opener.open(request, timeout=45) as response:
+                        need(response.status == 206 and response.headers.get("Content-Range")
+                             == f"bytes {start}-{end}/{size}", "unexpected_artifact_range")
+                        data = response.read(length + 1)
+                        if len(data) != length:
+                            raise IncompleteRead(b"")
+                    break
+                except urllib.error.HTTPError as exc:
+                    exc.close()
+                    if exc.code not in (403, 408, 500, 502, 503, 504) or attempt == 2:
+                        raise
+                    if exc.code == 403:
+                        with lock:
+                            if active == url:
+                                expires = 0
+                except (IncompleteRead, ConnectionError, TimeoutError, urllib.error.URLError):
+                    if attempt == 2:
+                        raise
+                time.sleep(2 ** attempt)
+            need(os.pwrite(stream.fileno(), data, start) == length, "short_artifact_write")
+
+        with path.open("xb") as stream, ThreadPoolExecutor(max_workers=8) as workers:
+            try:
+                for _ in workers.map(read_part, range(0, size, CHUNK)):
+                    pass
+            finally:
+                stopped.set()
+        sha = hashlib.sha256()
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                sha.update(chunk)
+        need(path.stat().st_size == size and sha.hexdigest() == package["digest"], "bad_download_digest")
+
+    def copy(self, url, path, limit):
+        length = 0
+        with self.opener.open(url, timeout=60) as source, path.open("xb") as out:
+            while chunk := source.read(1024 * 1024):
+                length += len(chunk)
+                need(length <= limit, "oversize_download")
+                out.write(chunk)
+
+
+def heads(api):
+    items = [api.get("branches/" + branch) for branch in ("main", "backend-main")]
+    need(all(x["protected"] and re.fullmatch("[a-f0-9]{40}", x["commit"]["sha"]) for x in items),
+         "branch_not_protected")
+    return tuple(x["commit"]["sha"] for x in items)
+
+
+def trees(api, backend):
+    tree = api.get("git/commits/" + backend)["tree"]["sha"]
+    sub = tree
+    for part in ("平台程序", "admin-ui"):
+        info = api.get("git/trees/" + sub)
+        need(not info["truncated"], "incomplete_tree")
+        sub, = [entry["sha"] for entry in info["tree"] if entry["path"] == part and entry["type"] == "tree"]
+    return tree, sub
+
+
+def candidate(api, frontend, backend, number=None):
+    runs = []
+    for branch, sha, workflow in (("main", frontend, "frontend-ci"), ("backend-main", backend, "backend-ci")):
+        rows = api.listing("actions/runs?event=push&head_sha=" + sha, "workflow_runs")
+        trusted = [w for w in rows if w["event"] == "push" and w["head_branch"] == branch
+                   and w["head_sha"] == sha and (w.get("head_repository") or {}).get("id") == REPO_ID]
+        suite = [w for w in trusted if w["path"] == ".github/workflows/" + workflow + ".yml"]
+        need(len(suite) == 1 and suite[0]["status"] == "completed" and suite[0]["conclusion"] == "success",
+             workflow + "_not_green")
+        runs.extend(w for w in trusted if w["path"] == PAIR and (number is None or w["id"] == number))
+    need(runs, "pair_not_found")
+    selected = max(runs, key=lambda w: w["id"])
+    need(selected["status"] == "completed" and selected["conclusion"] == "success", "pair_not_green")
+    items = api.listing("actions/runs/%d/artifacts" % selected["id"], "artifacts")
+    found = [item for item in items if item["name"] == "delivery-lite"]
+    need(len(found) == 1 and not found[0]["expired"], "expired_or_ambiguous_artifact")
+    item = found[0]
+    need(re.fullmatch("sha256:[0-9a-f]{64}", item["digest"] or "") and 0 < item["size_in_bytes"] <= 512*1024**2,
+         "invalid_artifact")
+    return dict(run=selected["id"], attempt=selected["run_attempt"], id=item["id"], size=item["size_in_bytes"],
+                digest=item["digest"].split(":")[1], frontend=frontend, backend=backend)
+
+
+def approved(history):
+    # Reviews have no reliable per-review timestamp. Reject duplicate or conflicting decisions.
+    reviews = [(entry, env) for entry in history for env in entry["environments"]
+               if env.get("name") == "production"]
+    if len(reviews) != 1:
+        return False
+    row, env = reviews[0]
+    return env.get("id") == PRODUCTION and row["state"] == "approved" and row["user"]["id"] == OWNER
+
+
+def request(row, frontend, backend):
+    if not (row["head_branch"] == "main" and row["status"] == "completed"
+            and row["conclusion"] == "success" and row["run_attempt"] == 1
+            and row["head_sha"] == frontend and row["path"] == CONTROL
+            and (row.get("head_repository") or {}).get("id") == REPO_ID):
+        return None
+    fields = row["display_title"].split()
+    if not (len(fields) == 5 and fields[0] == "V3" and re.fullmatch("[1-9][0-9]{0,17}", fields[2])):
+        return None
+    if row["event"] == "workflow_run" and fields[1] == "queue":
+        if fields[3:] == ["main", frontend]:
+            return "wechat", int(fields[2])
+        if fields[3:] == ["backend-main", backend]:
+            return "deploy", int(fields[2])
+    if (row["event"] == "workflow_dispatch" and row["actor"]["id"] == OWNER
+            and row["triggering_actor"]["id"] == OWNER
+            and fields[1] in ("preflight", "deploy", "wechat", "combined") and fields[3:] == [frontend, backend]):
+        return fields[1], int(fields[2])
+    return None

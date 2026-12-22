@@ -11,6 +11,8 @@
 | 微信小程序 | [同仓库 main 分支](https://github.com/phlong026/zhongshu-ai-platform-v3/tree/main) | 原生 WXML / WXSS / JS，调用 B 的授权接口 |
 | 设计应用及能力 | `平台程序/yudao-server/`、`yudao-design-provider/`、`design-capability-api/`、`ai-runtime-b/` | 既有设计应用与独立能力侧；根据具体部署组合配置，不能替代 B 启动包 |
 
+合并后的自动预检、生产审批、微信开发版上传和回退步骤见[云端发布说明](平台程序/deploy/platform/cloud/README.md)。
+
 ## 后端分层
 
 项目使用 Spring Boot、PostgreSQL、Flyway 和 Redis，按模块组织，B 的业务服务在一个应用启动包内装配。

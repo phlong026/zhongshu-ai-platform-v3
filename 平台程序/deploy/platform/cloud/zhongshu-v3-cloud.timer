@@ -1,0 +1,11 @@
+[Unit]
+Description=Check approved Zhongshu V3 releases each minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=60s
+AccuracySec=3s
+Unit=zhongshu-v3-cloud.service
+
+[Install]
+WantedBy=timers.target

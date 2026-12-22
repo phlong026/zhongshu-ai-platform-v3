@@ -1,0 +1,49 @@
+# 众墅之家 V3 云端发布
+
+开发人员提交分支和 PR。两条受保护主线各自运行普通检查和配对演练。云主机按分钟主动读取 GitHub，无需从个人电脑传包，不开放部署端口，也不在生产机运行 GitHub PR 任务。
+
+## 合并后怎样发布
+
+1. 在 [Actions](https://github.com/phlong026/zhongshu-ai-platform-v3/actions) 查看对应主线的检查与配对结果。服务器只接受两条主线当前完整提交号、同一次成功 push 的唯一有效 `delivery-lite`，并核对包内配对、验收记录、审核过的工作流与工具版本。单独一个绿色 PR 不能作为生产依据。
+2. [V3 cloud release request](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/workflows/cloud-release.yml) 对小程序应用变更自动申请微信开发版上传，对后端业务或管理台变更申请 API 和管理台部署。纯工具和文档变更跳过生产申请。触发提交未覆盖的批量变更、联合发布或申请过期时，由仓库所有者从 main 手动选择运行编号和两个完整 SHA。
+3. 仓库所有者在 GitHub 核对申请范围、两条主线、配对运行和制品摘要，再批准 `production`。手动 `preflight` 仅预检，无需审批。`deploy` 切换服务与管理台，`wechat` 只上传开发版，`combined` 先验证后端部署，再尝试上传。缺密钥或未经审核的上传工具会停在待上传。任何样式或图片白名单均不授予生产权限。
+4. 云端只处理最近的匹配申请。申请必须在当前 GitHub 凭据录入后创建，且创建时间在两小时内。拒绝重复运行、替换制品、审批不明、主线前进的申请。检查时最多看当前 main 提交最近 50 次运行，不翻找更早的审批。服务器在备份后、上传前重新核对申请。补齐凭据后重新申请，已完成后端部署时只选 `wechat`。
+5. 查看服务器回执。Actions 的审批任务成功只能证明申请已完成。生产机下载、预检、备份和执行各有自己的结果。未批准时服务器最多执行自动预检。数据库迁移资源必须与线上相同，涉及迁移的版本需独立演练及人工安排。
+
+## 传输和复核
+
+GitHub 元数据优先使用 gzip，对解压后的响应设上限。服务器最多并行读取 8 个 512 KiB 的分段，逐段检查 HTTP 206、字节区间和长度。下载地址只在内存短暂使用，过期时由服务器凭只读令牌重新申请。临时中断只重试受影响的请求，单段最多 3 次。超时、来源变化、范围异常或整包 SHA-256 不符都停止。实际时长取决于线路、制品大小和配对验收时长，计时器间隔不等于部署完成时间。
+
+状态目录最多缓存一个经过验证的 delivery.zip，审批后可复用同一摘要的制品，仍然重新核对来源、版本、验收记录和文件摘要。若缓存损坏，先停用定时器并等待服务结束，将损坏的缓存移出状态目录后再重新申请。请保留所有执行回执与未决记录。
+
+## 主机维护
+
+- 前置环境沿用 [B 发布执行器](../RELEASE_EXECUTOR.md)，要求 systemd、Docker、Python 3.12 以上和独立的 B 发布目录。服务器环境、仓库 ID、所有者、审批环境 ID 和 Git 对象固定在已审核的程序中。主线 workflow、配对工具或环境重建时，先对照 [trust.py](trust.py) 和 [github_source.py](github_source.py) 复审更新。程序不会从构建包更新自己。
+- 从已审核的提交取本目录中的 `cloud.py`、`enroll.py`、`github_source.py`、`mini_source.py`、`prepare.py`、`rehearse.py`、`trust.py`、`wx_worker.py`、`wechat.cjs`，另取上级的 `release_executor.py` 和小程序主线的 `scripts/team/policy.py`。核对文件清单与独立计算的 SHA-256 后，放到 `/opt/zhongshu-v3-cloud`。目录及父目录由 root 管理，权限 0755，文件 root 所有、单链接普通文件、0644，禁止符号链接或其他用户写入。每次升级停计时器、等待服务退出、保留原版本、重新校验再切换。
+- 将本目录的 service 和 timer 安装到 `/etc/systemd/system/`。预先核对可写路径、状态目录权限和真实服务名。状态保存在 `/var/lib/zhongshu-v3-cloud`，仅 root 可读写。按[凭据说明](ENROLL.md)单独录入单仓只读凭据。服务端不接收 GitHub 管理员凭据、SSH 私钥或来自请求的 shell 命令。
+- 微信上传以独立动态用户运行。先完成[微信工具审查](WECHAT.md)、固定出口与白名单验证，才允许在安装目录部署锁定 SDK 并由 root 创建 `allow-wechat`。不得在生产服务中在线安装依赖。未配置时不影响后端申请。上传开发版不包含选体验版、提交审核或正式发布。
+
+```sh
+sudo systemd-analyze verify /etc/systemd/system/zhongshu-v3-cloud.{service,timer}
+sudo systemctl daemon-reload
+sudo systemctl enable --now zhongshu-v3-cloud.timer
+sudo systemctl start zhongshu-v3-cloud.service
+sudo cat /var/lib/zhongshu-v3-cloud/status.json
+```
+
+## 核验与恢复
+
+- `github_credentials_pending` 等待只读凭据，`unchanged` 没有需要预检的变更，`preflight_passed` 表示预检通过，`deployed` 表示后端和管理台已完成切换，`wechat_pending` 与 `wechat_uploaded` 分别表示待上传与上传成功。联合申请分别记录 `backend_status` 和 `wechat_status`。详细记录为 `pair-*.json` 和 `request-*.json`。
+- `blocked` 时先核对原因。运行中的检查尚未结束、主线变化、来源校验不匹配、磁盘不足均会阻止切换。以当前生产包演练时，先从受信 GitHub 会话验证构建和摘要，按 [prepare.py](PREPARE.md) 核对输入。使用 `sudo python3 -I -B /opt/zhongshu-v3-cloud/rehearse.py "$CURRENT_ZIP" < candidate.json`，输入只含已核实的 package、tree 和 web_tree。演练校验当前进程、Web、API、迁移和受保护服务，不备份、切换或上传。
+- 实际切换前用 pg_dump 建立私有备份并检查目录。切换由原执行器上锁、检查、切换和故障恢复。保留前任版本、发布目录、数据库备份和执行器回执。例行核对容量，程序不自行清理历史版本。
+- 停止新任务用 `sudo systemctl disable --now zhongshu-v3-cloud.timer`，等待正在执行的服务自然结束。若出现 `manual_reconciliation_required`，先核对 `inflight.json`、请求号、实际进程、Web 指向、发布目录中的 deployment 或 deployment-failed 回执以及微信记录。切换中断或上传结果不明时禁止盲目重试。确认实际状态并归档未决记录后，使用新的审批请求。若需回退已切换的应用，先确认没有后续部署，按[执行器回退步骤](../RELEASE_EXECUTOR.md)操作。数据库和微信版本需分别处置。
+
+## 离线测试
+
+在 `平台程序/deploy/platform` 目录执行。测试使用临时目录与模拟接口，真实下载、生产切换与微信上传需分别验证。
+
+```sh
+python3 -I -B -m unittest discover -s cloud
+python3 -B -m unittest test_release_executor
+node --test cloud/test_wechat.cjs
+```
