@@ -3,7 +3,13 @@ package cn.iocoder.yudao.module.franchise.performance.report;
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
-import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
+import cn.iocoder.yudao.module.franchise.api.ContentCustomerOutcomesPort;
+import cn.iocoder.yudao.module.franchise.api.CustomerWorkflowFactsPort;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import java.util.HashSet;
+import org.springframework.beans.factory.annotation.Autowired;
+import cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService;
+import cn.iocoder.yudao.module.franchise.api.CashAttributionSql;
 import cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql;
 import cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
@@ -51,6 +57,10 @@ public class WorkReportAggregator {
     private final PerfOperatingService operating;
     @Resource
     private SystemDirectory directory;
+    @Resource
+    private ContentCustomerOutcomesPort outcomes;
+    @Autowired
+    private List<CustomerWorkflowFactsPort> workflowFacts;
 
     public WorkReportAggregator(JdbcTemplate jdbc, PerfOperatingService operating) {
         this.jdbc = jdbc;
@@ -79,32 +89,47 @@ public class WorkReportAggregator {
         return aggregate(orgId, line, period, null);
     }
 
-    /** 按个人岗位范围聚合（普通 sales / engineer 实时预览，不落全组织快照）。 */
+    /** 按岗位实时聚合。团队和个人权限在查询时生效，不读组织快照。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AggregatedReport aggregatePersonal(PostSnapshot post, String line, WorkReportPeriod period) {
-        Long scopeUserId = isPersonalOnly(post, line) ? post.userId() : null;
-        return aggregate(post.orgId(), line, period, scopeUserId);
+        return aggregate(post.orgId(), line, period, post);
     }
 
-    private AggregatedReport aggregate(long orgId, String line, WorkReportPeriod period, Long scopeUserId) {
+    private AggregatedReport aggregate(long orgId, String line, WorkReportPeriod period, PostSnapshot scope) {
         return switch (line) {
-            case LINE_BIZ -> aggregateBiz(orgId, period, scopeUserId);
-            case LINE_ENG -> aggregateEng(orgId, period, scopeUserId);
+            case LINE_BIZ -> aggregateBiz(orgId, period, scope);
+            case LINE_ENG -> aggregateEng(orgId, period, scope == null ? null : scope.userId());
             case LINE_FIN -> aggregateFin(orgId, period);
             default -> throw new IllegalArgumentException("Unsupported report line: " + line);
         };
     }
 
+    // Map.of 的键迭代顺序可能随 JVM 启动而改变。固定五项顺序，避免相同数据被识别成新版本。
+    private static String sourceSignature(String line, WorkReportPeriod period, List<Map<String, Object>> metrics,
+                                          List<Map<String, Object>> alerts, List<Map<String, Object>> sections) {
+        return signature(JsonUtils.toJsonString(List.of(line, period.periodKey(), metrics, alerts, sections)));
+    }
+
     // ===================== BIZ 业务线 =====================
 
-    private AggregatedReport aggregateBiz(long orgId, WorkReportPeriod period, Long scopeUserId) {
+    private static String visibility(PostSnapshot scope, String owner, String team) {
+        if (scope == null) return "";
+        String own = owner + "=" + scope.userId();
+        if (!scope.lead() || !"sales-lead".equals(scope.roleCode()) || scope.teamId() == null || scope.managedTeamIds().isEmpty()) {
+            return " AND " + own;
+        }
+        String teams = scope.managedTeamIds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        return " AND (" + own + " OR " + team + " IN (" + teams + "))";
+    }
+
+    private AggregatedReport aggregateBiz(long orgId, WorkReportPeriod period, PostSnapshot scope) {
         WorkReportPeriod prev = period.previous();
-        String customerFilter = scopeUserId == null ? "" : " AND c.owner_user_id=" + scopeUserId;
-        String pubFilter = scopeUserId == null ? "" : " AND author_user_id=" + scopeUserId;
+        String customerFilter = visibility(scope, "c.owner_user_id", "c.team_id");
+        String pubFilter = scope == null ? "" : HomeMetricsService.publicationScope(scope, true);
 
         Map<String, Object> cur = bizPeriodFacts(orgId, period, customerFilter, pubFilter);
         Map<String, Object> prv = bizPeriodFacts(orgId, prev, customerFilter, pubFilter);
-        Map<String, Object> stock = bizCurrentFacts(orgId, period.asOf(), customerFilter);
+        Map<String, Object> stock = bizCurrentFacts(orgId, WorkReportPeriod.today(), customerFilter);
 
         Long newCustomers = longOrNull(cur, "newCustomers");
         Long prevNew = longOrNull(prv, "newCustomers");
@@ -119,9 +144,9 @@ public class WorkReportAggregator {
         Long followups = longOrNull(stock, "followups");
         Long overdue = longOrNull(stock, "overdue");
         Long appointments = longOrNull(stock, "appointments");
-        Long handover = scopeUserId == null ? longOrNull(stock, "handover") : null;
+        Long handover = scope == null || "sales-lead".equals(scope.roleCode()) ? longOrNull(stock, "handover") : null;
 
-        Map<String, Object> funnel = bizContentFunnel(orgId, scopeUserId);
+        Map<String, Object> funnel = bizContentFunnel(orgId, scope, pubFilter, customerFilter);
         Long funnelPublished = longOrNull(funnel, "publishedCount");
         Long funnelConsult = longOrNull(funnel, "consultations");
         Long funnelLinked = longOrNull(funnel, "linkedCustomers");
@@ -160,7 +185,7 @@ public class WorkReportAggregator {
             metrics.add(countMetric("handover", "待移交", handover, "项", "", "当前存量", ""));
         }
 
-        List<Map<String, Object>> alerts = bizOverdueAlerts(orgId, period.asOf(), customerFilter);
+        List<Map<String, Object>> alerts = bizOverdueAlerts(orgId, WorkReportPeriod.today(), customerFilter);
         List<Map<String, Object>> sections = new ArrayList<>();
         sections.add(section("funnel", "内容获客转化漏斗（累计）", "funnel", "注：内容获客统计接口为累计口径",
                 List.of(
@@ -170,8 +195,9 @@ public class WorkReportAggregator {
                         funnelRow("signed", "关联已签约", funnelSigned, funnelPublished),
                         funnelRow("netPaid", "关联有净实收", funnelNetPaid, funnelPublished)
                 )));
-        sections.add(section("stage", "八步与状态分布（存量）", "table", "", bizStatusBreakdown(orgId, customerFilter)));
-        if ("MONTHLY".equals(period.reportType()) && scopeUserId == null) {
+        sections.add(section("steps", "八步跟进分布", "table", "跟进中客户按首个未完成步骤计数", bizSteps(orgId, customerFilter)));
+        sections.add(section("stage", "状态及原因分布（存量）", "table", "", bizStatusBreakdown(orgId, customerFilter)));
+        if ("MONTHLY".equals(period.reportType()) && scope == null) {
             sections.add(bizMonthlyGoalSection(orgId, period.periodKey(), signedCents, customerNetCents));
         }
 
@@ -181,9 +207,8 @@ public class WorkReportAggregator {
         delta.put("customerNetCents", formatMoneyDelta(customerNetCents, longOrNull(prv, "customerNetCents")));
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
-                + "（不含末日）· 客户/合同/净回款按现有业务事实表自动聚合";
-        String sig = signature(JsonUtils.toJsonString(Map.of(
-                "line", LINE_BIZ, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
+                + "（不含末日）· 跟进、移交与客户阶段按生成时存量，其余按所选周期或所标累计口径";
+        String sig = sourceSignature(LINE_BIZ, period, metrics, alerts, sections);
         return new AggregatedReport(LINE_BIZ, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
                 cutoffNote, highlights, metrics, alerts, sections, delta, sig);
     }
@@ -257,10 +282,9 @@ public class WorkReportAggregator {
                   (SELECT count(*) FROM customers c WHERE NOT %s AND (c.last_follow_at IS NULL OR c.next_visit_date <= (SELECT today FROM cfg))) AS followups,
                   (SELECT count(*) FROM customers c WHERE NOT %s AND c.next_visit_date < (SELECT today FROM cfg)) AS overdue,
                   (SELECT count(*) FROM customers c WHERE NOT %s AND c.next_visit_date = (SELECT today FROM cfg)) AS appointments,
-                  (SELECT count(*) FROM fr_customer c JOIN fr_sale_contract k ON k.company_id=c.company_id AND k.customer_id=c.id
-                      WHERE c.company_id=(SELECT org FROM cfg) AND k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL
-                        AND NOT EXISTS (SELECT 1 FROM fr_customer_engineering_handover h WHERE h.company_id=c.company_id AND h.customer_id=c.id)) AS handover
-                """.formatted(customerFilter, INACTIVE_CUSTOMER, INACTIVE_CUSTOMER, INACTIVE_CUSTOMER);
+                  (SELECT count(*) FROM (%s) pending) AS handover
+                """.formatted(customerFilter, INACTIVE_CUSTOMER, INACTIVE_CUSTOMER, INACTIVE_CUSTOMER,
+                HomeMetricsService.PENDING_HANDOVER);
         Map<String, Object> row = jdbc.queryForMap(sql, orgId, today);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("followups", toLong(row.get("followups")));
@@ -270,43 +294,72 @@ public class WorkReportAggregator {
         return out;
     }
 
-    private Map<String, Object> bizContentFunnel(long orgId, Long scopeUserId) {
-        String leadFilter = scopeUserId == null ? "" : " AND l.registrar_user_id=" + scopeUserId;
-        String pubFilter = scopeUserId == null ? "" : " AND p.author_user_id=" + scopeUserId;
+    private Map<String, Object> bizContentFunnel(long orgId, PostSnapshot scope, String pubFilter, String customerFilter) {
+        String leadFilter = visibility(scope, "l.registrar_user_id", "l.team_id");
         String sql = """
+                WITH cfg AS (SELECT ?::bigint org),
+                leads AS (
+                  SELECT l.status, c.id AS customer_id
+                  FROM fr_lead l JOIN fr_content_publication p
+                    ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
+                  LEFT JOIN fr_customer c ON c.company_id=l.company_id AND c.id=l.customer_id AND l.status='CONVERTED'%s
+                  WHERE l.company_id=(SELECT org FROM cfg) AND l.status IN ('CONVERTED','LINK_REQUIRED')%s
+                )
                 SELECT
-                  (SELECT count(*) FROM fr_content_publication p WHERE p.company_id=? AND p.status='published'%s) AS published_count,
-                  (SELECT count(*) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      WHERE l.company_id=? AND l.status IN ('CONVERTED','LINK_REQUIRED')%s) AS consultations,
-                  (SELECT count(DISTINCT l.customer_id) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      WHERE l.company_id=? AND l.status='CONVERTED' AND l.customer_id IS NOT NULL%s) AS linked_customers,
-                  (SELECT count(DISTINCT l.customer_id) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      JOIN fr_sale_contract sc ON sc.company_id=l.company_id AND sc.customer_id=l.customer_id
-                        AND sc.status='SIGNED' AND NOT sc.deleted
-                      WHERE l.company_id=? AND l.status='CONVERTED' AND l.customer_id IS NOT NULL%s) AS signed_customers,
-                  (SELECT count(DISTINCT l.customer_id) FROM fr_lead l JOIN fr_content_publication p
-                      ON p.company_id=l.company_id AND l.source=? || p.id AND p.status='published'
-                      JOIN fr_sale_contract sc ON sc.company_id=l.company_id AND sc.customer_id=l.customer_id
-                        AND sc.status='SIGNED' AND NOT sc.deleted
-                      WHERE l.company_id=? AND l.status='CONVERTED' AND l.customer_id IS NOT NULL
-                        AND EXISTS (SELECT 1 FROM fr_fin_receipt r WHERE r.company_id=l.company_id
-                          AND r.customer_id=l.customer_id AND r.status='已登记' AND NOT r.deleted)%s) AS net_paid_customers
-                """.formatted(pubFilter, leadFilter, leadFilter, leadFilter, leadFilter);
-        Map<String, Object> row = jdbc.queryForMap(sql, orgId,
-                CONTENT_SOURCE_PREFIX, orgId,
-                CONTENT_SOURCE_PREFIX, orgId,
-                CONTENT_SOURCE_PREFIX, orgId,
-                CONTENT_SOURCE_PREFIX, orgId);
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("publishedCount", toLong(row.get("published_count")));
-        out.put("consultations", toLong(row.get("consultations")));
-        out.put("linkedCustomers", toLong(row.get("linked_customers")));
-        out.put("signedCustomers", toLong(row.get("signed_customers")));
-        out.put("netPaidCustomers", toLong(row.get("net_paid_customers")));
-        return out;
+                  (SELECT count(*) FROM fr_content_publication WHERE company_id=(SELECT org FROM cfg) AND status='published'%s) AS published_count,
+                  (SELECT count(*) FROM leads) AS consultations,
+                  ARRAY(SELECT DISTINCT customer_id FROM leads WHERE customer_id IS NOT NULL) AS linked
+                """.formatted(customerFilter, leadFilter, pubFilter);
+        return jdbc.queryForObject(sql, (rs, i) -> {
+            Set<Long> linked = Set.of((Long[]) rs.getArray("linked").getArray());
+            // 复用销售域的合同凭据与分期净实收判定，排除无关收款、已作废合同和全额退款。
+            var signed = linked.isEmpty() ? Map.<Long, ContentCustomerOutcomesPort.SignedCustomer>of()
+                    : outcomes.signedCustomers(TenantContextHolder.getRequiredTenantId(), orgId, linked);
+            return Map.of("publishedCount", rs.getLong("published_count"), "consultations", rs.getLong("consultations"),
+                    "linkedCustomers", (long) linked.size(), "signedCustomers", (long) signed.size(),
+                    "netPaidCustomers", signed.values().stream().filter(ContentCustomerOutcomesPort.SignedCustomer::hasNetReceipts).count());
+        }, orgId, CONTENT_SOURCE_PREFIX);
+    }
+
+    private List<Map<String, Object>> bizSteps(long orgId, String customerFilter) {
+        // 前六步看已完成的原步骤（包括跳过带看），同时已完成六步才需要读取签约与开工凭据。
+        String sql = """
+                WITH steps AS (
+                  SELECT c.id, COALESCE(min(a.position) FILTER (WHERE s.step_code IS NULL),7) AS pending
+                  FROM fr_customer c
+                  LEFT JOIN fr_customer_workflow w ON w.company_id=c.company_id AND w.customer_id=c.id
+                  CROSS JOIN unnest(ARRAY['INVITATION','INTRODUCTION','HOUSE_SELECTION','SITE_VISIT','MEASUREMENT','QUOTATION'])
+                    WITH ORDINALITY AS a(code,position)
+                  LEFT JOIN fr_customer_workflow_step s ON s.workflow_id=w.id AND s.company_id=w.company_id
+                    AND s.step_code=a.code AND s.status='COMPLETED'
+                  WHERE c.company_id=? AND (w.id IS NULL OR w.status='ACTIVE')%s
+                  GROUP BY c.id
+                )
+                SELECT pending,count(*) n,array_agg(id) FILTER (WHERE pending=7) candidates FROM steps GROUP BY pending
+                """.formatted(customerFilter);
+        long[] counts = new long[9];
+        List<Long> candidates = new ArrayList<>();
+        jdbc.query(sql, rs -> {
+            if (rs.getInt("pending") == 7) candidates.addAll(List.of((Long[]) rs.getArray("candidates").getArray()));
+            else counts[rs.getInt("pending")-1] = rs.getLong("n");
+        }, orgId);
+        for (int i = 0; i < candidates.size(); i += 500) {
+            Map<Long, Long> companies = new LinkedHashMap<>();
+            candidates.subList(i, Math.min(candidates.size(), i+500)).forEach(id -> companies.put(id, orgId));
+            Set<Long> signed = new HashSet<>(), started = new HashSet<>();
+            for (var provider : workflowFacts) {
+                for (var fact : provider.findFacts(TenantContextHolder.getRequiredTenantId(), companies)) {
+                    if (!fact.complete() || fact.companyId() != orgId) continue;
+                    if ("CONTRACT".equals(fact.stepCode())) signed.add(fact.customerId());
+                    if ("START".equals(fact.stepCode())) started.add(fact.customerId());
+                }
+            }
+            for (Long id : companies.keySet()) counts[!signed.contains(id) ? 6 : !started.contains(id) ? 7 : 8]++;
+        }
+        String[] labels = {"邀约进店", "店面讲解", "户型选择", "带看工地", "现场测量", "别墅报价", "合同签约", "开工大吉", "八步完成"};
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i = 0; i < labels.length; i++) rows.add(tableRow("step" + (i+1), labels[i], counts[i] + " 人", ""));
+        return rows;
     }
 
     private List<Map<String, Object>> bizOverdueAlerts(long orgId, LocalDate today, String customerFilter) {
@@ -342,7 +395,7 @@ public class WorkReportAggregator {
                 JOIN fr_customer c ON c.id=w.customer_id AND c.company_id=w.company_id
                 WHERE w.company_id=?%s
                 GROUP BY w.status, reason
-                ORDER BY w.status, cnt DESC
+                ORDER BY w.status, cnt DESC, reason
                 LIMIT 12
                 """.formatted(customerFilter);
         List<Map<String, Object>> rows = jdbc.queryForList(sql, orgId);
@@ -404,7 +457,11 @@ public class WorkReportAggregator {
         Long materials = longOrNull(facts, "materials");
         Long rectifications = longOrNull(facts, "rectifications");
 
+        Map<String, Object> balances = engineeringBalances(orgId, projectFilter);
+        Long projectDue = toLong(balances.get("project_due"));
+        Long materialReviews = toLong(balances.get("reviews"));
         String health = healthEng(overdueNodes, maxOverdueDays, rectifications, materials);
+        if (HEALTH_GREEN.equals(health) && projectDue == null) health = HEALTH_UNKNOWN;
         String summary = summarizeEng(period.reportType(), building, preparing, completedNodes, onTimeNodes,
                 overdueNodes, maxOverdueDays, materials);
 
@@ -432,11 +489,15 @@ public class WorkReportAggregator {
                         overdueNodes != null && overdueNodes > 0 ? "red" : "green"),
                 countMetric("materials", "待到货材料", materials, "单", "", "当前存量",
                         materials != null && materials > 0 ? "amber" : ""),
+                moneyMetric("projectDue", "工程到期款未收", projectDue, "",
+                        projectDue == null ? "存在待核实期次" : "含工程节点推算日期", "", null),
+                moneyMetric("materialPayableReview", "材料取消待核实", toLong(balances.get("review_cents")),
+                        "", materialReviews + " 笔待核实 · 未付余额", materialReviews > 0 ? "amber" : "", materialReviews),
                 countMetric("rectifications", "待整改", rectifications, "项", "", "未闭环",
                         rectifications != null && rectifications > 0 ? "red" : "green")
         );
 
-        List<Map<String, Object>> overdueList = engOverdueNodesList(orgId, period.asOf(), projectFilter);
+        List<Map<String, Object>> overdueList = engOverdueNodesList(orgId, WorkReportPeriod.today(), projectFilter);
         List<Map<String, Object>> alerts = new ArrayList<>();
         for (Map<String, Object> r : overdueList) {
             Map<String, Object> a = new LinkedHashMap<>();
@@ -446,7 +507,7 @@ public class WorkReportAggregator {
             a.put("severity", "RED");
             a.put("title", r.get("label"));
             a.put("subtitle", r.get("secondary"));
-            a.put("targetUrl", r.get("url"));
+            a.put("targetUrl", r.get("targetUrl"));
             alerts.add(a);
         }
 
@@ -462,11 +523,29 @@ public class WorkReportAggregator {
         );
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
-                + "（不含末日）· 节点逾期按基线结束日计算";
-        String sig = signature(JsonUtils.toJsonString(Map.of(
-                "line", LINE_ENG, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
+                + "（不含末日）· 完工及按期按计划结束日归期。项目和风险按生成时存量，逾期看原基线";
+        String sig = sourceSignature(LINE_ENG, period, metrics, alerts, sections);
         return new AggregatedReport(LINE_ENG, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
                 cutoffNote, highlights, metrics, alerts, sections, Map.of(), sig);
+    }
+
+    private Map<String, Object> engineeringBalances(long orgId, String projectFilter) {
+        // 与工作台共享约定和项目归属。取消采购只统计可查看的项目，避免通过财务汇总跨项目读数。
+        String sql = """
+                WITH cfg AS (SELECT ?::bigint org, ?::date today, true verified_receivable),
+                customers AS (SELECT * FROM fr_customer WHERE company_id=(SELECT org FROM cfg)),
+                projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)%s),
+                %s,
+                reviews AS (
+                  SELECT o.amount FROM obligations o JOIN fr_fin_payable q ON q.id::text=o.id
+                  JOIN projects p ON p.id=q.project_id AND p.company_id=q.company_id
+                  WHERE %s IS NOT NULL
+                )
+                SELECT (SELECT CASE WHEN count(*)=count(amount) THEN COALESCE(sum(amount),0) END
+                        FROM project_debt_dates WHERE due<=(SELECT today FROM cfg)) AS project_due,
+                       count(*) AS reviews,COALESCE(sum(GREATEST(amount,0)),0) AS review_cents FROM reviews
+                """.formatted(projectFilter, HomeMetricsService.COMMON_VERIFIED, MATERIAL_REVIEW_ID);
+        return jdbc.queryForMap(sql, orgId, WorkReportPeriod.today());
     }
 
     private Map<String, Object> engFacts(long orgId, WorkReportPeriod p, String projectFilter,
@@ -487,10 +566,10 @@ public class WorkReportAggregator {
                         AND NOT EXISTS (SELECT 1 FROM fr_customer_engineering_handover n2
                           WHERE n2.tenant_id=h.tenant_id AND n2.company_id=h.company_id AND n2.customer_id=h.customer_id AND n2.version>h.version))) AS receiving,
                   (SELECT count(*) FROM fr_eng_plan_node n JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id
-                      WHERE n.status='DONE' AND n.completed_at>=(SELECT begin_date FROM cfg) AND n.completed_at<(SELECT end_date FROM cfg)) AS completed_nodes,
+                      WHERE n.status='DONE' AND n.end_date>=(SELECT begin_date FROM cfg) AND n.end_date<(SELECT end_date FROM cfg)) AS completed_nodes,
                   (SELECT count(*) FROM fr_eng_plan_node n JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id
-                      WHERE n.status='DONE' AND n.completed_at>=(SELECT begin_date FROM cfg) AND n.completed_at<(SELECT end_date FROM cfg)
-                        AND n.completed_at <= %s) AS on_time_nodes,
+                      WHERE n.status='DONE' AND n.end_date>=(SELECT begin_date FROM cfg) AND n.end_date<(SELECT end_date FROM cfg)
+                        AND n.completed_at <= n.end_date) AS on_time_nodes,
                   (SELECT count(*) FROM fr_eng_plan_node n JOIN projects p ON p.id=n.project_id AND p.company_id=n.company_id
                       WHERE p.status IN ('PENDING_START','IN_PROGRESS','READY_DELIVER') AND n.status<>'DONE'
                         AND n.end_date BETWEEN (SELECT today FROM cfg) AND (SELECT today+6 FROM cfg)) AS next_nodes,
@@ -515,9 +594,9 @@ public class WorkReportAggregator {
                       WHERE r.quality='REJECTED' AND r.quality_resolution->>'result' IS DISTINCT FROM '更换后合格')
                    + (SELECT count(*) FROM fr_eng_rectification r JOIN projects p ON p.id=r.project_id AND p.company_id=r.company_id
                       %s WHERE r.state<>'CLOSED'%s)) AS rectifications
-                """.formatted(projectFilter, handFilter, handFilter, BASELINE_END, BASELINE_END, BASELINE_END, BASELINE_END,
+                """.formatted(projectFilter, handFilter, handFilter, BASELINE_END, BASELINE_END, BASELINE_END,
                 ROUTING, issueFilter);
-        Map<String, Object> row = jdbc.queryForMap(sql, orgId, p.startDate(), p.endDateExclusive(), p.asOf());
+        Map<String, Object> row = jdbc.queryForMap(sql, orgId, p.startDate(), p.endDateExclusive(), WorkReportPeriod.today());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("building", toLong(row.get("building")));
         out.put("preparing", toLong(row.get("preparing")));
@@ -538,7 +617,7 @@ public class WorkReportAggregator {
         String sql = """
                 WITH cfg AS (SELECT ?::bigint org, ?::date today),
                 projects AS (SELECT p.* FROM fr_eng_project p WHERE p.company_id=(SELECT org FROM cfg)%s)
-                SELECT n.id::text AS id, p.id::text AS project_id, p.name AS project_name, n.name AS node_name,
+                SELECT n.id::text AS id, p.id::text AS project_id, p.name AS project_name, n.name AS node_name, n.milestone,
                        %s AS baseline_end, n.delay_reason, n.recovery_date::text AS recovery_date,
                        n.delay_owner_user_id
                 FROM fr_eng_plan_node n
@@ -576,7 +655,8 @@ public class WorkReportAggregator {
             row.put("label", r.get("project_name") + " · " + r.get("node_name"));
             row.put("value", "逾期 " + days + " 天");
             row.put("secondary", sub.isEmpty() ? "未填写延期说明" : String.join(" · ", sub));
-            row.put("url", "/pages/build/project/index?id=" + pid);
+            String view = "START".equals(r.get("milestone")) ? "start" : "node";
+            row.put("targetUrl", "/pages/build/record/index?id=" + pid + "&view=" + view + "&nodeId=" + r.get("id"));
             out.add(row);
         }
         return out;
@@ -613,6 +693,9 @@ public class WorkReportAggregator {
         Long unpostedExpense = longOrNull(stock, "unpostedExpenseCents");
 
         String health = healthFin(overdueDueCount, reimbursements, incomplete, unassigned);
+        if (HEALTH_GREEN.equals(health) && (receivable == null || payable == null || soonPayable == null)) {
+            health = HEALTH_UNKNOWN;
+        }
         String summary = summarizeFin(period.reportType(), received, paid, net,
                 overdueDueCount, overdueDueCents, reimbursements, unassigned);
 
@@ -624,17 +707,20 @@ public class WorkReportAggregator {
                         overdueDueCount != null && overdueDueCount > 0 ? "red" : "brand", null)
         );
 
+        var dueMetric = moneyMetric("dueReceipt", "到期待收", dueReceipt, "",
+                overdueDueCount == null ? "" : "其中逾期 " + overdueDueCount + " 笔",
+                overdueDueCount != null && overdueDueCount > 0 ? "red" : "", overdueDueCount);
+        dueMetric.put("overdueCentsExact", overdueDueCents == null ? null : overdueDueCents.toString());
+        dueMetric.put("overdueCount", overdueDueCount);
         List<Map<String, Object>> metrics = List.of(
                 moneyMetric("received", "已登记收款", received, formatMoneyDelta(received, longOrNull(prv, "receivedCents")), "", "green", null),
                 moneyMetric("paid", "已登记付款", paid, formatMoneyDelta(paid, longOrNull(prv, "paidCents")), "", "", null),
                 moneyMetric("net", "收支净额", net, formatMoneyDelta(net, prevNet), "", "brand", null),
                 moneyMetric("clientRefund", "客户退款", clientRefund, "", "", "", null),
                 moneyMetric("expenseRefund", "支出退回", expenseRefund, "", "", "", null),
-                moneyMetric("receivable", "待收余额", receivable, "", "当前存量", "", null),
-                moneyMetric("dueReceipt", "到期待收", dueReceipt, "",
-                        overdueDueCount == null ? "" : "其中逾期 " + overdueDueCount + " 笔",
-                        overdueDueCount != null && overdueDueCount > 0 ? "red" : "", overdueDueCount),
-                moneyMetric("payable", "待付余额", payable, "", "当前存量", "", null),
+                moneyMetric("receivable", "待收余额", receivable, "", receivable == null ? "含待核实期次" : "截至统计日", "", null),
+                dueMetric,
+                moneyMetric("payable", "待付余额", payable, "", payable == null ? "历史金额待核实" : "截至统计日", "", null),
                 moneyMetric("soonPayable", "近期需付(7天)", soonPayable, "", "", "amber", null),
                 moneyMetric("unpostedExpense", "待挂账费用", unpostedExpense, "", "当前存量", "", null),
                 countMetric("verify", "待核实收款", verify, "笔", "", "", ""),
@@ -670,9 +756,8 @@ public class WorkReportAggregator {
         }
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
-                + "（不含末日）· 财务已登记/已核实净口径（不含内部转账）";
-        String sig = signature(JsonUtils.toJsonString(Map.of(
-                "line", LINE_FIN, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
+                + "（不含末日）· 净收支不含内部转账。应收、应付截至 " + period.asOf() + "，资料、挂账和归属按生成时存量";
+        String sig = sourceSignature(LINE_FIN, period, metrics, alerts, sections);
         return new AggregatedReport(LINE_FIN, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
                 cutoffNote, highlights, metrics, alerts, sections, Map.of(), sig);
     }
@@ -708,61 +793,36 @@ public class WorkReportAggregator {
     private Map<String, Object> finCurrentStock(long orgId, LocalDate today) {
         String sql = """
                 WITH cfg AS (SELECT ?::bigint org, ?::date today),
-                valid_refunds AS (SELECT * FROM fr_fin_refund WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND replaced_by_id IS NULL AND NOT deleted),
-                receipts AS (SELECT * FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)),
-                signed_history AS (
-                  SELECT c.id, c.company_id, c.customer_id
-                  FROM fr_sale_contract c
-                  WHERE c.company_id=(SELECT org FROM cfg) AND NOT c.deleted AND c.status='SIGNED' AND c.signed_date<=(SELECT today FROM cfg)
-                ),
-                sale_terms AS (
-                  SELECT s.id, s.company_id, s.contract_id, s.amount_cents, s.due_date
-                  FROM signed_history c JOIN fr_sale_payment_stage s ON s.contract_id=c.id AND s.company_id=c.company_id AND NOT s.deleted
-                ),
-                stage_cash AS (%s),
                 debts AS (
-                  SELECT s.due_date AS date, GREATEST(0, s.amount_cents - COALESCE(n.collected,0))::bigint AS amount
-                  FROM sale_terms s LEFT JOIN stage_cash n ON n.company_id=s.company_id AND n.contract_id=s.contract_id AND n.stage_id=s.id
+                  SELECT due_date AS date, CASE WHEN collected_cents IS NOT NULL
+                    THEN GREATEST(0,amount_cents-collected_cents) END AS amount
+                  FROM (%s) receivables
                 ),
-                obligations AS (
-                  SELECT q.id, q.source_type, q.due_date AS date,
-                    (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents
-                      - COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0)
-                      + %s
-                      FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND m.funding_type='EMPLOYEE' AND NOT m.deleted),0)
-                    ELSE q.total_cents END
-                    - COALESCE((SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0), m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id),0)))
-                      FROM fr_fin_payment m WHERE m.payable_id=q.id AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0))::bigint AS amount
-                  FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
-                )
+                obligations AS (%s),
+                originals AS (%s)
                 SELECT
-                  (SELECT COALESCE(sum(amount),0) FROM debts WHERE amount>0) AS receivable_cents,
+                  (SELECT CASE WHEN count(*)=count(amount) THEN COALESCE(sum(amount),0) END FROM debts) AS receivable_cents,
                   (SELECT COALESCE(sum(amount),0) FROM debts WHERE amount>0 AND date<=(SELECT today FROM cfg)) AS due_receipt_cents,
                   (SELECT count(*) FROM debts WHERE amount>0 AND date<(SELECT today FROM cfg)) AS overdue_due_count,
                   (SELECT COALESCE(sum(amount),0) FROM debts WHERE amount>0 AND date<(SELECT today FROM cfg)) AS overdue_due_cents,
-                  (SELECT COALESCE(sum(amount),0) FROM obligations WHERE amount>0) AS payable_cents,
-                  (SELECT COALESCE(sum(o.amount),0) FROM obligations o JOIN fr_fin_payable q ON q.id=o.id AND q.company_id=(SELECT org FROM cfg)
-                      WHERE o.amount>0 AND %s IS NULL AND o.date<=(SELECT today+6 FROM cfg)) AS soon_payable_cents,
-                  (SELECT count(*) FROM obligations WHERE amount>0 AND source_type='reimbursement') AS reimbursements,
+                  (SELECT CASE WHEN count(*)=count(due) THEN COALESCE(sum(due) FILTER (WHERE due>0),0) END FROM obligations) AS payable_cents,
+                  (SELECT CASE WHEN count(*)=count(o.due) THEN COALESCE(sum(o.due) FILTER (WHERE o.due>0),0) END
+                     FROM obligations o JOIN fr_fin_payable q ON q.id=o.id AND q.company_id=(SELECT org FROM cfg)
+                     WHERE %s IS NULL AND o.due_date<=(SELECT today+6 FROM cfg)) AS soon_payable_cents,
+                  (SELECT count(*) FROM obligations WHERE due>0 AND source_type='reimbursement') AS reimbursements,
                   (SELECT COALESCE(sum(e.amount_cents),0) FROM fr_eng_expense e
                       WHERE e.company_id=(SELECT org FROM cfg) AND e.status='REGISTERED' AND e.payable_id IS NULL) AS unposted_expense_cents,
                   (SELECT count(*) FROM fr_sale_collection_declaration d
                       WHERE d.company_id=(SELECT org FROM cfg) AND d.status='PENDING') AS verify_count,
-                  ((SELECT count(*) FROM receipts r WHERE r.status='已登记' AND NOT r.deleted
-                      AND (r.voucher_file_id IS NULL OR (COALESCE(r.method,'bank')<>'cash' AND NULLIF(trim(r.transaction_no),'') IS NULL)))
-                   + (SELECT count(*) FROM fr_fin_payment m WHERE m.company_id=(SELECT org FROM cfg) AND m.status='已核实' AND m.funding_type='COMPANY' AND NOT m.deleted
-                      AND (m.voucher_file_id IS NULL OR NULLIF(trim(m.transaction_no),'') IS NULL))
-                   + (SELECT count(*) FROM valid_refunds f WHERE (f.refund_direction='client' OR f.funding_type='COMPANY')
-                      AND (f.voucher_file_id IS NULL OR NULLIF(trim(f.transaction_no),'') IS NULL))) AS incomplete_count,
-                  (SELECT count(*) FROM receipts r WHERE r.status='已登记' AND NOT r.deleted AND %s
-                      AND r.project_id IS NULL AND r.customer_id IS NULL AND r.source_type IN ('manual','business','engineering')) AS unassigned_count
-                """.formatted(
-                ContractCashSql.STAGE_NET_AT_CUTOFF,
-                EmployeeRecoverySql.CURRENT,
-                MATERIAL_REVIEW_ID,
-                EXTERNAL_RECEIPT
-        );
-        Map<String, Object> row = jdbc.queryForMap(sql, orgId, today);
+                  (SELECT count(*) FROM originals o LEFT JOIN fr_fin_receipt r ON o.type='RECEIPT'
+                      AND r.company_id=(SELECT org FROM cfg) AND r.id=o.receipt_id
+                      WHERE o.voucher_file_id IS NULL OR
+                        (COALESCE(r.method,'bank')<>'cash' AND NULLIF(trim(o.transaction_no),'') IS NULL)) AS incomplete_count,
+                  (SELECT count(*) FROM originals WHERE group_type='UNASSIGNED') AS unassigned_count
+                """.formatted(PerfOperatingService.RECEIPT_BALANCES, PerfOperatingService.PAYMENT_BALANCES,
+                CashAttributionSql.CASH + "SELECT * FROM cash", MATERIAL_REVIEW_ID);
+        Map<String, Object> row = jdbc.queryForMap(sql, orgId, today, orgId, today, orgId, today,
+                orgId, today, today.plusDays(1), today);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("receivableCents", toLong(row.get("receivable_cents")));
         out.put("dueReceiptCents", toLong(row.get("due_receipt_cents")));
@@ -780,50 +840,55 @@ public class WorkReportAggregator {
 
     @SuppressWarnings("unchecked")
     private void appendMonthlyFinanceAnalytics(long orgId, String periodMonth, List<Map<String, Object>> sections) {
-        try {
-            PostSnapshot synthetic = new PostSnapshot(0L, 0L, orgId, "store", "boss", null, true, Set.of());
-            Map<String, Object> analytics = operating.analytics(synthetic, periodMonth);
-            Object trendObj = analytics.get("trend");
-            if (trendObj instanceof List<?> trendList && !trendList.isEmpty()) {
-                long maxVal = 1L;
-                for (Object item : trendList) {
-                    if (item instanceof Map<?, ?> m) {
-                        maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("incomeCents"))));
-                        maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("paidCents"))));
-                    }
+        PostSnapshot synthetic = new PostSnapshot(0L, 0L, orgId, "store", "boss", null, true, Set.of());
+        Map<String, Object> analytics = operating.analytics(synthetic, periodMonth);
+        Object trendObj = analytics.get("trend");
+        if (trendObj instanceof List<?> trendList && !trendList.isEmpty()) {
+            long maxVal = 1L;
+            for (Object item : trendList) {
+                if (item instanceof Map<?, ?> m) {
+                    maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("incomeCents"))));
+                    maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("paidCents"))));
                 }
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (Object item : trendList) {
-                    if (!(item instanceof Map<?, ?> m)) continue;
-                    String p = String.valueOf(m.get("period"));
-                    long inc = toLongOrZero(m.get("incomeCents"));
-                    long paid = toLongOrZero(m.get("paidCents"));
-                    Map<String, Object> r = new LinkedHashMap<>();
-                    r.put("key", p);
-                    r.put("label", p.length() >= 7 ? p.substring(5, 7) + "月" : p);
-                    r.put("incomeWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(inc) * 100.0 / maxVal)));
-                    r.put("paidWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(paid) * 100.0 / maxVal)));
-                    r.put("incomeText", "收 " + formatMoney(inc));
-                    r.put("paidText", "支 " + formatMoney(paid));
-                    rows.add(r);
-                }
-                sections.add(section("trend6m", "近 6 个月收支趋势", "bars", "复用经营分析同源口径", rows));
             }
-            Object agingObj = analytics.get("receivableAging");
-            if (agingObj instanceof Map<?, ?> aging) {
-                Map<String, Long> a = (Map<String, Long>) aging;
-                sections.add(section("aging", "应收账龄分布", "table", "截至期末", List.of(
-                        tableRow("notDue", "未到期", formatMoney(a.get("notDue")), ""),
-                        tableRow("d1_30", "逾期 1-30 天", formatMoney(a.get("d1_30")), ""),
-                        tableRow("d31_60", "逾期 31-60 天", formatMoney(a.get("d31_60")), ""),
-                        tableRow("d61_90", "逾期 61-90 天", formatMoney(a.get("d61_90")), ""),
-                        tableRow("d90Plus", "逾期 90 天以上", formatMoney(a.get("d90Plus")), ""),
-                        tableRow("undated", "未约定到期日", formatMoney(a.get("undated")), "")
-                )));
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (Object item : trendList) {
+                if (!(item instanceof Map<?, ?> m)) continue;
+                String p = String.valueOf(m.get("period"));
+                long inc = toLongOrZero(m.get("incomeCents"));
+                long paid = toLongOrZero(m.get("paidCents"));
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("key", p);
+                r.put("label", p.length() >= 7 ? p.substring(5, 7) + "月" : p);
+                r.put("incomeWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(inc) * 100.0 / maxVal)));
+                r.put("paidWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(paid) * 100.0 / maxVal)));
+                r.put("incomeText", "收 " + formatMoney(inc));
+                r.put("paidText", "支 " + formatMoney(paid));
+                rows.add(r);
             }
-        } catch (Exception ignored) {
-            // 经营分析不可用时不阻断基础财务报告生成
+            sections.add(section("trend6m", "近 6 个月收支趋势", "bars", "复用经营分析同源口径", rows));
         }
+        appendAging(sections, "aging", "应收账龄分布", analytics.get("receivableAging"));
+        var totals = (Map<String, Object>) analytics.get("totals");
+        boolean pending = toLongOrZero(totals.get("payableHistoryUnverifiedCount")) > 0;
+        appendAging(sections, "payableAging", "应付账龄分布", pending ? null : analytics.get("payableAging"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void appendAging(List<Map<String, Object>> sections, String key, String title, Object buckets) {
+        if (!(buckets instanceof Map<?, ?> aging)) {
+            sections.add(section(key, title, "table", "历史期次待核实，暂不展示合计", List.of()));
+            return;
+        }
+        Map<String, Long> a = (Map<String, Long>) aging;
+        sections.add(section(key, title, "table", "截至统计日", List.of(
+                tableRow("notDue", "未到期", formatMoney(a.get("notDue")), ""),
+                tableRow("d1_30", "逾期 1-30 天", formatMoney(a.get("d1_30")), ""),
+                tableRow("d31_60", "逾期 31-60 天", formatMoney(a.get("d31_60")), ""),
+                tableRow("d61_90", "逾期 61-90 天", formatMoney(a.get("d61_90")), ""),
+                tableRow("d90Plus", "逾期超过 90 天", formatMoney(a.get("d90Plus")), ""),
+                tableRow("undated", "未约定到期日", formatMoney(a.get("undated")), "")
+        )));
     }
 
     // ===================== 构造辅助方法 =====================

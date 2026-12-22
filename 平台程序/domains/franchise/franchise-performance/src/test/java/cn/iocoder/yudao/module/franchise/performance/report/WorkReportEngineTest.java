@@ -56,6 +56,10 @@ class WorkReportEngineTest {
         assertThat(WorkReportEngine.canReadLine(post("sales", "store"), "FIN")).isFalse();
         assertThat(WorkReportEngine.canReadOverview(post("sales", "store"))).isFalse();
 
+        assertThat(WorkReportEngine.isPersonalOnly(post("sales-lead", "store"), "BIZ")).isTrue();
+        var storeLead = new PostSnapshot(1L, 10L, 100L, "store", "sales-lead", null, true, Set.of());
+        assertThat(WorkReportEngine.isPersonalOnly(storeLead, "BIZ")).isFalse();
+
         assertThat(WorkReportEngine.canReadLine(post("engineer", "store"), "ENG")).isTrue();
         assertThat(WorkReportEngine.isPersonalOnly(post("engineer", "store"), "ENG")).isTrue();
         assertThat(WorkReportEngine.canReadLine(post("engineer", "store"), "FIN")).isFalse();

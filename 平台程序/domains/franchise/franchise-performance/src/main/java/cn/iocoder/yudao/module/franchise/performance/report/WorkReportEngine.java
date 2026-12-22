@@ -51,12 +51,17 @@ public final class WorkReportEngine {
         return post != null && FranchiseRoles.atStore(post) && FranchiseRoles.isBoss(post);
     }
 
-    /** 普通业务/工程专员只允许实时查看个人范围，禁止读取全组织快照。 */
+    /** 项目、个人及分组主管按当前岗位实时计算，历史链接也不得绕过范围限制。 */
     public static boolean isPersonalOnly(PostSnapshot post, String line) {
         if (post == null) return false;
+        return isScopedRole(post.roleCode(), post.teamId(), post.lead(), line);
+    }
+
+    static boolean isScopedRole(String role, Long teamId, boolean lead, String line) {
         return switch (line) {
-            case LINE_BIZ -> FranchiseRoles.SALES.equals(post.roleCode());
-            case LINE_ENG -> FranchiseRoles.ENGINEER.equals(post.roleCode());
+            case LINE_BIZ -> FranchiseRoles.SALES.equals(role)
+                    || (FranchiseRoles.SALES_LEAD.equals(role) && (!lead || teamId != null));
+            case LINE_ENG -> FranchiseRoles.ENGINEER.equals(role) || FranchiseRoles.PROJECT_MANAGER.equals(role);
             default -> false;
         };
     }

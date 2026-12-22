@@ -607,10 +607,25 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         String month = java.time.YearMonth.now().toString();
         var originalLedger = (Map<?,?>)workbench.ledger(org, "project:" + original).get("summary");
         var otherLedger = (Map<?,?>)workbench.ledger(org, "project:" + project).get("summary");
+        var originalAccounting = accounting.get(finance, original);
+        var otherAccounting = accounting.get(finance, project);
+        var manager = fixture.post(org, "project-manager", null);
+        jdbc.update("UPDATE fr_eng_project SET manager_user_id=? WHERE id IN (?,?)", manager.userId(), original, project);
+        actor(manager);
+        var originalPage = projectLedger.managerPage(manager, original, 1, 20, "receipts", accounting);
+        var otherPage = projectLedger.managerPage(manager, project, 1, 20, "receipts", accounting);
+        actor(finance);
         Assertions.assertAll(
                 () -> assertThat(cash.entries(finance, month, "project:" + original, 1, 30).getList())
                         .extracting(row -> row.get("id")).containsExactlyInAnyOrder(Long.toString(receipt), Long.toString(refund)),
                 () -> assertThat(cash.entries(finance, month, "project:" + project, 1, 30).getList()).isEmpty(),
+                () -> assertThat(originalAccounting).containsEntry("netReceivedCents", "6500")
+                        .containsEntry("contractNetReceiptsCents", "6500"),
+                () -> assertThat(otherAccounting).containsEntry("contractNetReceiptsCents", "0"),
+                () -> assertThat(originalPage.summary().receivedCents()).isEqualTo("6500"),
+                () -> assertThat(originalPage.breakdown().list()).extracting(FinProjectAccountingService.BreakdownLine::amountCents)
+                        .containsExactlyInAnyOrder("7500", "-1000"),
+                () -> assertThat(otherPage.breakdown().list()).isEmpty(),
                 () -> assertThat(((Number)originalLedger.get("received_cents")).longValue()).isEqualTo(7500),
                 () -> assertThat(((Number)originalLedger.get("refunded_cents")).longValue()).isEqualTo(1000),
                 () -> assertThat(((Number)otherLedger.get("received_cents")).longValue()).isZero(),
@@ -627,6 +642,7 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         String month = java.time.YearMonth.now().toString(), scope = "project:" + project;
         assertThat(cash.entries(finance, month, scope, 1, 30).getTotal()).isEqualTo(1);
         assertThat((List<?>)workbench.ledger(org, scope).get("entries")).hasSize(1);
+        assertThat(accounting.get(finance, project)).containsEntry("contractNetReceiptsCents", "7500");
 
         long unrelated = IdWorker.getId();
         jdbc.update("INSERT INTO fr_eng_project(id,company_id,customer_id,name,status) VALUES(?,?,?,'其他客户工程','IN_PROGRESS')",
@@ -635,6 +651,8 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(cash.entries(finance, month, "unassigned", 1, 30).getTotal()).isEqualTo(1);
         assertThat((List<?>)workbench.ledger(org, scope).get("entries")).isEmpty();
         assertThat((List<?>)workbench.ledger(org, "project:" + unrelated).get("entries")).isEmpty();
+        assertThat(accounting.get(finance, unrelated)).containsEntry("contractNetReceiptsCents", "0");
+        assertThat(accounting.get(finance, project)).containsEntry("contractNetReceiptsCents", "0");
         assertThat(stageNet(stage)).isEqualTo(7500);
     }
 

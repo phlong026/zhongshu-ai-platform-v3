@@ -882,6 +882,44 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void overdueAppointmentSurvivesNoteEditsAndCanBeClearedByExplicitCorrection() {
+        long id = customer();
+        var overdue = today().minusDays(1);
+        jdbc.update("UPDATE fr_customer SET next_visit_date=? WHERE id=?", overdue, id);
+        var draft = as(sales, () -> workflow.save(sales, id, "INVITATION", invitation(0), "note"));
+        assertThat(draft.nextFollowOn()).isEqualTo(overdue);
+        var completed = as(sales, () -> workflow.complete(sales, id, "INVITATION", draft.revision(), "complete"));
+        var clear = new SaveCommand(completed.revision(), today(), "更正", invitation(0).fields(), List.of(),
+                null, overdue.toString(), true);
+        var correction = new CorrectCommand("客户取消预约", clear, true);
+        var result = as(sales, () -> workflow.correct(sales, id, "INVITATION", correction, "clear"));
+        assertThat(result.nextFollowOn()).isNull();
+        assertThat(as(sales, () -> customers.get(sales, id).customer().getNextVisitDate())).isNull();
+        assertThat(as(sales, () -> workflow.correct(sales, id, "INVITATION", correction, "clear")).revision())
+                .isEqualTo(result.revision());
+        var keep = new SaveCommand(clear.revision(), clear.occurredOn(), clear.note(), clear.fields(), clear.attachments(),
+                null, overdue.toString());
+        failure(1_099_000_000, () -> as(sales, () -> workflow.correct(sales, id, "INVITATION",
+                new CorrectCommand("客户取消预约", keep, true), "clear")));
+    }
+
+    @Test
+    void staleAppointmentClearRollsBackTheEntireCorrection() {
+        long id = customer();
+        var draft = as(sales, () -> workflow.save(sales, id, "INVITATION", invitation(0), "note"));
+        var completed = as(sales, () -> workflow.complete(sales, id, "INVITATION", draft.revision(), "complete"));
+        var moved = today().plusDays(3);
+        jdbc.update("UPDATE fr_customer SET next_visit_date=? WHERE id=?", moved, id);
+        var clear = new SaveCommand(completed.revision(), today(), "更正", invitation(0).fields(), List.of(),
+                null, today().toString(), true);
+        failure(409, () -> as(sales, () -> workflow.correct(sales, id, "INVITATION",
+                new CorrectCommand("客户取消预约", clear, false), "clear-stale")));
+        var after = as(sales, () -> workflow.get(sales, id));
+        assertThat(after.nextFollowOn()).isEqualTo(moved);
+        assertThat(after.revision()).isEqualTo(completed.revision());
+    }
+
+    @Test
     void legacyInvitationNextContactStaysAWorkflowDateAndNeverMovesTheCustomersNextFollowDate() {
         var page = new PageParam(); page.setPageNo(1); page.setPageSize(50);
         long id = customer();

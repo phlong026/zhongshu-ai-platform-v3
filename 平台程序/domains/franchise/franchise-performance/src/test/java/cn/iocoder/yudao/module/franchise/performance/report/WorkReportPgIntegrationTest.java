@@ -49,6 +49,122 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test
     @Transactional
+    void digestRequiresThreeSnapshotsAndReconciliationDoesNotDuplicateDeliveries() {
+        tempSourceSchema();
+        var store = fixture.store();
+        var boss = fixture.post(store.orgId(), "boss", null);
+        long org = store.orgId();
+        TenantContextHolder.setTenantId(1L);
+        String day = WorkReportPeriod.today().toString();
+        jdbc.update("INSERT INTO system_dept(id,tenant_id) VALUES (?,1)", org);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试老板')", boss.userId());
+        reports.generateSnapshot(1, org, "ENG", "DAILY", day);
+        reports.generateSnapshot(1, org, "FIN", "DAILY", day);
+        assertThat(reports.deliverBossDigest(1, org, "DAILY", day)).isZero();
+        var preview = reports.overview(boss, "DAILY", day);
+        assertThat(preview).containsEntry("complete", false).containsEntry("mergedAt", null);
+        var firstLine = (Map<?,?>) ((List<?>) preview.get("lines")).get(0);
+        assertThat(firstLine.get("status")).isEqualTo("LIVE");
+        assertThat(firstLine.get("generatedAt")).isNull();
+        var scheduler = new WorkReportScheduler(reports);
+        scheduler.reconcileDailyNightly();
+        scheduler.reconcileDailyNightly();
+        assertThat(reports.overview(boss, "DAILY", day)).containsEntry("complete", true)
+                .hasEntrySatisfying("mergedAt", value -> assertThat(value).isNotNull());
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM fr_work_report_delivery
+                WHERE company_id=? AND channel='WORKBENCH' AND batch_key LIKE '%:BOSS'
+                """, Integer.class, org)).isOne();
+    }
+
+    @Test
+    @Transactional
+    void financeReaderWithoutScheduledDeliveryCanReadTheNextRevision() {
+        tempSourceSchema();
+        long org = fixture.store().orgId();
+        var staff = fixture.post(org, "finance", null);
+        var lead = fixture.post(org, "finance-lead", null);
+        TenantContextHolder.setTenantId(1L);
+        var today = WorkReportPeriod.today();
+        String day = today.toString();
+        long first = Long.parseLong((String) reports.generateSnapshot(1, org, "FIN", "DAILY", day).get("id"));
+        reports.markRead(staff, first);
+        jdbc.update("""
+                INSERT INTO fr_fin_receipt(id,company_id,amount_cents,status,received_date,source_type,name,deleted,method)
+                VALUES (905,?,12000000,'已登记',?,'manual','首期款',false,'cash')
+                """, org, today);
+        long second = Long.parseLong((String) reports.generateSnapshot(1, org, "FIN", "DAILY", day).get("id"));
+        assertThat(second).isNotEqualTo(first);
+        assertThat(reports.markRead(staff, second)).containsEntry("alreadyRead", false);
+        assertThat(reports.markRead(staff, first)).containsEntry("superseded", true);
+        assertThat(reports.markRead(staff, second)).containsEntry("alreadyRead", true);
+        var receipt = (Map<?,?>) reports.card(lead, "FIN", "DAILY", day).get("pushReceipt");
+        assertThat(receipt.get("visible")).isEqualTo(false);
+        var lines = (List<?>) reports.overview(fixture.post(org, "boss", null), "DAILY", day).get("lines");
+        assertThat(((Map<?,?>) lines.get(2)).get("actionLabel")).isEqualTo("详情");
+    }
+
+    @Test
+    @Transactional
+    void oldVersionReadDoesNotAcknowledgeTheRevisedSnapshot() {
+        tempSourceSchema();
+        var store = fixture.store();
+        var boss = fixture.post(store.orgId(), "boss", null);
+        long org = store.orgId();
+        TenantContextHolder.setTenantId(1L);
+        String day = WorkReportPeriod.today().toString();
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试老板')", boss.userId());
+        long first = Long.parseLong((String) reports.generateSnapshot(1, org, "BIZ", "DAILY", day).get("id"));
+        reports.markRead(boss, first);
+        jdbc.update("INSERT INTO fr_customer(id,company_id,name,owner_user_id,create_time) VALUES (988,?,'样本',?,now())", org, boss.userId());
+        long second = Long.parseLong((String) reports.generateSnapshot(1, org, "BIZ", "DAILY", day).get("id"));
+        assertThat(second).isNotEqualTo(first);
+        assertThat(bossHasRead(boss, day)).isFalse();
+        reports.markRead(boss, first);
+        assertThat(bossHasRead(boss, day)).isFalse();
+        assertThat(reports.markRead(boss, second)).containsEntry("alreadyRead", false);
+        assertThat(reports.markRead(boss, second)).containsEntry("alreadyRead", true);
+        assertThat(bossHasRead(boss, day)).isTrue();
+    }
+
+    private boolean bossHasRead(PostSnapshot post, String day) {
+        return Boolean.TRUE.equals(((Map<?,?>) reports.card(post, "BIZ", "DAILY", day).get("pushReceipt")).get("bossRead"));
+    }
+
+    @Test
+    @Transactional
+    void restrictedLeadsCannotUseStoreSnapshotsEvenWithAnOldLink() {
+        tempSourceSchema();
+        var store = fixture.store();
+        var pm = fixture.post(store.orgId(), "project-manager", null);
+        var lead = fixture.post(store.orgId(), "sales-lead", store.salesTeamA());
+        var boss = fixture.post(store.orgId(), "boss", null);
+        TenantContextHolder.setTenantId(1L);
+        String day = WorkReportPeriod.today().toString();
+        for (var post : List.of(pm, lead, boss)) {
+            jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试岗位')", post.userId());
+        }
+        for (var post : List.of(pm, lead)) {
+            String line = post == pm ? "ENG" : "BIZ";
+            long id = Long.parseLong((String) reports.generateSnapshot(1L, store.orgId(), line, "DAILY", day).get("id"));
+            assertThat(reports.card(post, line, "DAILY", day)).containsEntry("mode", "LIVE_PERSONAL").containsEntry("id", "");
+            assertThat(reports.detail(post, line, "DAILY", day)).containsEntry("status", "LIVE").containsEntry("versions", List.of());
+            assertThat(reports.periods(post, line, "DAILY", 2)).hasSize(2)
+                    .allSatisfy(row -> assertThat(row).containsOnlyKeys("periodKey", "label"));
+            assertThatThrownBy(() -> reports.getById(post, id)).isInstanceOf(ServiceException.class)
+                    .extracting("code").isEqualTo(403);
+            assertThatThrownBy(() -> reports.markRead(post, id)).isInstanceOf(ServiceException.class)
+                    .extracting("code").isEqualTo(403);
+            assertThat(reports.getById(boss, id)).containsEntry("id", String.valueOf(id));
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM fr_work_report_delivery
+                    WHERE company_id=? AND receiver_user_id=? AND report_id IS NULL AND channel='WORKBENCH'
+                    """, Integer.class, store.orgId(), post.userId())).isOne();
+        }
+    }
+
+    @Test
+    @Transactional
     void personalPeriodsFollowTheCalendarWithoutAnyOrganizationSnapshots() {
         var store = fixture.store();
         var sales = fixture.post(store.orgId(), "sales", store.salesTeamA());
@@ -82,7 +198,7 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
         var storeA = fixture.store();
         var storeB = fixture.store();
         PostSnapshot bossA = fixture.post(storeA.orgId(), "boss", null);
-        PostSnapshot leadA = fixture.post(storeA.orgId(), "sales-lead", storeA.salesTeamA());
+        PostSnapshot leadA = fixture.post(storeA.orgId(), "sales-lead", null);
         PostSnapshot salesA = fixture.post(storeA.orgId(), "sales", storeA.salesTeamA());
         PostSnapshot engA = fixture.post(storeA.orgId(), "engineer", null);
         PostSnapshot finLeadA = fixture.post(storeA.orgId(), "finance-lead", null);
@@ -249,7 +365,9 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
                 .contains(storeA.orgId(), storeB.orgId());
     }
 
-    private void tempSourceSchema() {
+    private void tempSourceSchema() { tempSourceSchema(jdbc); }
+
+    static void tempSourceSchema(JdbcTemplate jdbc) {
         jdbc.execute("""
                 CREATE TEMP TABLE system_dept(id bigint,tenant_id bigint,status int DEFAULT 0,deleted int DEFAULT 0);
                 CREATE TEMP TABLE system_users(id bigint,tenant_id bigint,nickname text,status int DEFAULT 0,deleted int DEFAULT 0);
@@ -266,12 +384,12 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
                 CREATE TEMP TABLE fr_customer_engineering_handover(id bigint,tenant_id bigint,company_id bigint,customer_id bigint,version int,status text,manager_user_id bigint,created_at timestamptz DEFAULT now());
                 CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb,actor_user_id bigint,actor_role_code text);
                 CREATE TEMP TABLE fr_fin_fund_movement(company_id bigint,kind text,receipt_id bigint,payment_id bigint);
-                CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint,deleted boolean DEFAULT false,book_id bigint,customer_id bigint,project_id bigint,transaction_no text,voucher_file_id bigint,method text DEFAULT 'bank');
-                CREATE TEMP TABLE fr_fin_book(id bigint,company_id bigint,project_id bigint,customer_id bigint,commission_id bigint);
+                CREATE TEMP TABLE fr_fin_receipt(id bigint,category text,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint,deleted boolean DEFAULT false,book_id bigint,customer_id bigint,project_id bigint,transaction_no text,voucher_file_id bigint,method text DEFAULT 'bank');
+                CREATE TEMP TABLE fr_fin_book(id bigint,name text,company_id bigint,project_id bigint,customer_id bigint,commission_id bigint);
                 CREATE TEMP TABLE fr_fin_payment(id bigint,company_id bigint,payable_id bigint,amount_cents bigint,pending_link_cents bigint,status text,pay_date date,funding_type text,operator_user_id bigint,voided_at timestamptz,deleted boolean DEFAULT false,project_id bigint,transaction_no text,voucher_file_id bigint);
                 CREATE TEMP TABLE fr_fin_refund(id bigint,company_id bigint,receipt_id bigint,payment_id bigint,amount_cents bigint,status text,date date,replaced_by_id bigint,refund_direction text,funding_type text,deleted boolean DEFAULT false,transaction_no text,voucher_file_id bigint,reason text);
                 CREATE TEMP TABLE fr_fin_payable_terms(company_id bigint,payable_id bigint,version bigint,effective_date date,total_cents bigint,due_date date,kind text);
-                CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz DEFAULT now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz,deleted boolean DEFAULT false,project_id bigint,customer_id bigint,stage text);
+                CREATE TEMP TABLE fr_fin_payable(id bigint,category text,book_id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz DEFAULT now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz,deleted boolean DEFAULT false,project_id bigint,customer_id bigint,stage text);
                 CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean DEFAULT false,signed_date date,total_cents bigint);
                 CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,amount_cents bigint,deleted boolean DEFAULT false,due_date date,customer_id bigint,stage text,plan_version bigint);
                 CREATE TEMP TABLE fr_sale_stage_receipt(company_id bigint,contract_id bigint,stage_id bigint,receipt_id bigint,amount_cents bigint);

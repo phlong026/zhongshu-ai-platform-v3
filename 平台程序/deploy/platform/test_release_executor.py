@@ -111,6 +111,12 @@ class ValidateManifestTest(unittest.TestCase):
         _, _, _, manifest = minimal_manifest()
         release_executor.validate_manifest(manifest)
 
+    def test_invalid_paired_mini_commit_rejected(self):
+        _, _, _, manifest = minimal_manifest()
+        manifest['main_merge_commit'] = 'main'
+        with self.assertRaises(AssertionError):
+            release_executor.validate_manifest(manifest)
+
     def test_bad_commit_rejected(self):
         _, _, _, manifest = minimal_manifest()
         manifest['commit'] = 'short'

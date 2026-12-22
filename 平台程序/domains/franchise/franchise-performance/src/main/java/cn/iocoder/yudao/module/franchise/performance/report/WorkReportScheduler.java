@@ -80,6 +80,8 @@ public class WorkReportScheduler {
         for (String line : LINES) {
             runForAllStores(line, "DAILY", key);
         }
+        // 首轮某线缺报时延后合稿，已完成的老板批次由唯一键去重。
+        deliverDigestForAllStores("DAILY", key);
     }
 
     private void runForAllStores(String line, String reportType, String periodKey) {

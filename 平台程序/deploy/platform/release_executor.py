@@ -222,6 +222,8 @@ def write_receipt(root, name, record):
 # ===== 制品校验 =====
 
 def validate_manifest(expected):
+    if 'main_merge_commit' in expected:
+        assert re.fullmatch(r'[0-9a-f]{40}', expected['main_merge_commit']), 'Invalid paired mini commit'
     for field in ('commit', 'tree', 'web_source_tree'):
         assert re.fullmatch(r'[0-9a-f]{40}', expected[field]), 'Invalid commit/tree identity: ' + field
     for field in ('jar_sha256', 'web_sha256', 'web_index_sha256'):
@@ -464,6 +466,7 @@ def deploy(root, expected, spec, period, preview):
         assert protected_processes() == before['protected_pids'], 'Protected services changed after Web switch'
         assert active_api() == (process, jar), 'Unexpected active API after Web switch'
         return write_receipt(root, 'deployment.json', {
+            **({'main_merge_commit': expected['main_merge_commit']} if 'main_merge_commit' in expected else {}),
             'source': expected['commit'], 'source_tree': expected['tree'], 'web_source_tree': expected['web_source_tree'],
             'previous_jar': before['active_jar'], 'previous_web': before['web'], 'previous_pid': before['pid'],
             'active_jar': str(jar), 'jar_sha256': expected['jar_sha256'], 'pid': process,

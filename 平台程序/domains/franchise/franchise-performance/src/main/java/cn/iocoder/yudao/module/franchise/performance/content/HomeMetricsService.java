@@ -81,7 +81,7 @@ public class HomeMetricsService {
                     AND s.customer_id=c.id AND h.status IN ('PENDING','ACCEPTED'))
             GROUP BY c.id,c.name
             """;
-    static final String PENDING_HANDOVER = SIGNED_CUSTOMER_HANDOVER+" UNION ALL "+CUSTOMER_HANDOVER+"h.status='RETURNED' UNION ALL "+ COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED') AND NOT EXISTS "
+    public static final String PENDING_HANDOVER = SIGNED_CUSTOMER_HANDOVER+" UNION ALL "+CUSTOMER_HANDOVER+"h.status='RETURNED' UNION ALL "+ COMMISSION+"s.status IN ('EXTERNAL_READY','DISPATCHED','HANDOVER_RETURNED') AND NOT EXISTS "
                     +"(SELECT 1 FROM fr_sale_contract k WHERE k.company_id=c.company_id AND k.customer_id=c.id AND k.status='SIGNED' AND NOT k.deleted AND k.signed_date IS NOT NULL)";
     static final String ATTENTION = """
                 SELECT p.id::text id,p.name title,reason.subtitle,(p.create_time AT TIME ZONE 'Asia/Shanghai')::date date,
@@ -147,7 +147,7 @@ public class HomeMetricsService {
     private static final String REVIEW_OBLIGATIONS = " FROM obligations o JOIN fr_fin_payable q ON q.id::text=o.source_id AND q.company_id=(SELECT org FROM cfg) WHERE ";
     private static final String MATERIAL_REVIEW_ID = cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql.MATERIAL_REVIEW_ID;
     private static final String NORMAL_PAYABLE = "SELECT o.*"+REVIEW_OBLIGATIONS+"o.amount>0 AND "+MATERIAL_REVIEW_ID+" IS NULL AND ";
-    private static String publicationScope(PostSnapshot post,boolean businessPeriod) {
+    public static String publicationScope(PostSnapshot post,boolean businessPeriod) {
         String own="author_user_id="+post.userId();
         if (post.roleCode().equals("sales")||businessPeriod&&!post.lead()) return " AND "+own;
         if (!post.roleCode().equals("sales-lead")||post.teamId()==null) return "";
@@ -458,7 +458,7 @@ public class HomeMetricsService {
         )
         """;
     }
-    private static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS
+    public static final String COMMON_VERIFIED = COMMON_FACTS + ContractCashSql.ENGINEERING_AGREEMENTS
             + balances(ContractCashSql.STAGE_NET_AT_CUTOFF);
     private static final String COMMON_COMPAT = COMMON_FACTS + COMPAT_AGREEMENTS + balances(UnifiedStageAccountPort.STAGE_NET);
 

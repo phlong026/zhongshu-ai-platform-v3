@@ -17,6 +17,8 @@
 
 目录名必须匹配 `<spec.release_prefix>-<commit前8位>-<随机后缀>`。
 
+配对发布的 manifest.json 同时提供 main_merge_commit（小程序 main 的完整 40 位提交）。执行器校验后写入 deployment.json，供生产源码同步核对。旧版清单未包含该字段时维持原行为。
+
 ## release-spec.json 字段
 
 | 字段 | 必填 | 说明 |

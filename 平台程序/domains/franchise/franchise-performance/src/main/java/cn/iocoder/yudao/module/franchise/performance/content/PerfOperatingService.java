@@ -451,7 +451,11 @@ public class PerfOperatingService implements TodoProvider {
     // changes take effect on their recorded business day and voids on the command day.
     // Once a project moves to sales terms, voiding those terms does not revive legacy debt.
     private List<Map<String,Object>> receiptBalances(long org, String asOf) {
-        return jdbc.queryForList("""
+        return jdbc.queryForList(RECEIPT_BALANCES, org, asOf);
+    }
+
+    /** 工作报告和经营分析在同一截止日取同一份还原后的余额。 */
+    public static final String RECEIPT_BALANCES = """
             WITH cutoff AS (SELECT ?::bigint AS org, ?::date AS day),
             cfg AS (SELECT org, day AS today FROM cutoff),
             signed_history AS (
@@ -520,9 +524,13 @@ public class PerfOperatingService implements TodoProvider {
               ON n.company_id=s.company_id AND n.contract_id=s.contract_id AND n.stage_id=s.id
             UNION ALL
             SELECT expected_cents,NULL::date,confirmed_cents FROM engineering_agreed_remaining
-            """, org, asOf);
+            """;
+
+    private List<Map<String,Object>> paymentBalances(long org, String asOf) {
+        return jdbc.queryForList(PAYMENT_BALANCES, org, asOf);
     }
-    private List<Map<String,Object>> paymentBalances(long org,String asOf){return jdbc.queryForList("""
+
+    public static final String PAYMENT_BALANCES = """
         WITH cutoff AS (SELECT ?::bigint AS org, ?::date AS day),
         payment_refunds AS (
             SELECT f.company_id,f.payment_id,sum(f.amount_cents) AS refunded,
@@ -543,7 +551,7 @@ public class PerfOperatingService implements TodoProvider {
                    AND (p.voided_at AT TIME ZONE 'Asia/Shanghai')::date>d.day))
             GROUP BY p.company_id,p.payable_id
         )
-        SELECT CASE WHEN terms.kind IS NULL THEN q.due_date ELSE terms.due_date END AS due_date,
+        SELECT q.id,q.source_type,CASE WHEN terms.kind IS NULL THEN q.due_date ELSE terms.due_date END AS due_date,
          CASE WHEN terms.kind IS NULL AND EXISTS (SELECT 1 FROM fr_fin_payable_terms t
                WHERE t.company_id=q.company_id AND t.payable_id=q.id AND t.kind='LEGACY') THEN NULL
          ELSE CASE WHEN q.source_type='reimbursement' THEN
@@ -566,7 +574,7 @@ public class PerfOperatingService implements TodoProvider {
          ) terms ON true
          WHERE COALESCE(q.business_date,(q.create_time AT TIME ZONE 'Asia/Shanghai')::date)<=d.day
            AND (q.status IS DISTINCT FROM '已作废' OR (q.update_time AT TIME ZONE 'Asia/Shanghai')::date>d.day)
-        """,org,asOf);}
+        """;
 
     /** 账龄入桶（基准日=该笔款项最近一次收付日；无日期=未约定桶） */
     private static void bucketize(Map<String, Long> buckets, long due, LocalDate ref, LocalDate today) {
