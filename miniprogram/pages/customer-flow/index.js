@@ -194,6 +194,10 @@ Page({
     this._formRevision = draft ? draft.revision : this.data.workflow.revision;
     this._expectedFollowOn = draft && draft.expectedFollowOn !== undefined ? draft.expectedFollowOn
       : this.data.workflow.nextFollowOn === undefined ? undefined : model.date(this.data.workflow.nextFollowOn);
+    // 过期日期不能回填到只允许今天及以后的选择器，保留原约供主动清除或改约。
+    if (step.canWrite && !form.clearNextFollowOn && !form.nextFollowOn && this._expectedFollowOn && this._expectedFollowOn < today()) {
+      form.overdueFollowOn = this._expectedFollowOn;
+    }
     if (switched || replace || this.data.correcting !== correcting) {
       this._slotPicker = null;
       this._previewRequest = null;
@@ -298,13 +302,21 @@ Page({
     if (['occurredOn', 'nextFollowOn', 'note', 'appointmentDate', 'appointmentTime'].includes(key)) form[key] = value;
     else if (model.definition(this.selectedCode).fields.some(f => f.key === key && !['hidden', 'reference', 'boolean'].includes(f.type))) form.fields[key] = value;
     else return;
+    if (key === 'nextFollowOn' && value) {
+      delete form.overdueFollowOn;
+      delete form.clearNextFollowOn;
+    }
     if (key==='versionLabel') form.manualVersion=!!value.trim();
     if (this.selectedCode === 'MEASUREMENT' && key === 'address') this._measurementAddressCleared = !value.trim();
     this.change(form);
   },
   clearFollowUp() {
-    if (!this.editable() || !this.data.form.nextFollowOn) return;
-    const form=clone(this.data.form);form.nextFollowOn='';this.change(form);
+    if (!this.editable() || !(this.data.form.nextFollowOn || this.data.form.overdueFollowOn)) return;
+    const form = clone(this.data.form);
+    form.nextFollowOn = '';
+    delete form.overdueFollowOn;
+    form.clearNextFollowOn = !!this._expectedFollowOn;
+    this.change(form);
   },
   pickSuggestion(event) {
     if (!this.editable()) return;
@@ -529,7 +541,7 @@ Page({
       // 客户跟进可独立改约或显式清空而不改变八步 revision，比较初次显示的日期，不覆盖其他人的改约。
       if (this._expectedFollowOn !== undefined) {
         if (save.nextFollowOn) save.expectedNextFollowOn = this._expectedFollowOn;
-        else if (this._expectedFollowOn) {
+        else if (this._expectedFollowOn && this.data.form.clearNextFollowOn) {
           save.expectedNextFollowOn = this._expectedFollowOn;
           save.clearNextFollowOn = true;
         }

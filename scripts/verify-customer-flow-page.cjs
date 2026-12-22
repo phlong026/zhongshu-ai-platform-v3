@@ -2611,3 +2611,26 @@ test('接待页明确区分暂存与已到店，暂存不调用完成接口',asy
   const markup=fs.readFileSync(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),'utf8');
   assert.match(markup,/暂存[^<]{0,16}不计到店/);assert.match(markup,/确认已到店/);
 });
+
+test('逾期提醒仅在主动清除时取消，普通暂存、切步骤和原子更正保持同一规则', async () => {
+  for (const correcting of [false, true]) for (const action of ['keep', 'clear', 'reschedule']) {
+    const h = correcting ? completedMeasurement() : harness({step:'INTRODUCTION'});
+    h.state.nextFollowOn = dayText(-1);
+    await h.open();
+    const p = h.page;
+    if (correcting) {
+      p.reopen();
+      p.inputCorrectionReason(event('correctionReason','复核资料'));
+    }
+    p.input(event('note','仅补充说明'));
+    if (action !== 'keep') p.clearFollowUp();
+    if (action === 'reschedule') p.input(event('nextFollowOn',dayText(2)));
+    p.select('INVITATION');
+    p.select(correcting ? 'MEASUREMENT' : 'INTRODUCTION');
+    await p.submit();
+    const saved = correcting ? h.callsFor('correct')[0].args[2].save : h.callsFor('save')[0].args[2];
+    assert.equal(saved.clearNextFollowOn, action === 'clear' ? true : undefined, action);
+    assert.equal(saved.expectedNextFollowOn, action === 'keep' ? undefined : dayText(-1));
+    assert.equal(saved.nextFollowOn, action === 'reschedule' ? dayText(2) : null);
+  }
+});

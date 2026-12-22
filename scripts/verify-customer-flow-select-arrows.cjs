@@ -30,7 +30,7 @@ test('下次跟进日期和清除按钮保持独立点击区域', () => {
   const index = templates.find(([file]) => file === 'index.wxml')[1];
   const quote = templates.find(([file]) => file === 'quote.wxml')[1];
   for (const [file, source] of [['index.wxml', index], ['quote.wxml', quote]]) {
-    assert.match(source, /id="flow-field-nextFollowOn"[^>]*has-select-clear[^>]*step\.canWrite&&form\.nextFollowOn\?'has-clear-value':''[\s\S]*?<picker\b[\s\S]*?<\/picker>\s*<button\b[^>]*catchtap="clearFollowUp"/, `${file} 的清除按钮应位于 picker 外部，且仅有值时为其预留空间`);
+    assert.match(source, /id="flow-field-nextFollowOn"[^>]*has-select-clear[^>]*step\.canWrite&&\(form\.nextFollowOn\|\|form\.overdueFollowOn\)\?'has-clear-value':''[\s\S]*?<picker\b[\s\S]*?<\/picker>\s*<button\b[^>]*catchtap="clearFollowUp"/, `${file} 的清除按钮应位于 picker 外部，且仅有值时为其预留空间`);
   }
   assert.match(flowStyles, /\.flow-field\.has-select-clear\.has-clear-value>picker \.zs-select-trigger[^}]*padding-right:/);
   assert.match(flowStyles, /\.flow-field\.has-select-clear\.has-clear-value>\.flow-link[^}]*right:/);
