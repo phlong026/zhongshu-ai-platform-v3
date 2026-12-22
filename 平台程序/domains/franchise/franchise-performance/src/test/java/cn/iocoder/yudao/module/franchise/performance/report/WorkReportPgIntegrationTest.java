@@ -49,6 +49,34 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test
     @Transactional
+    void personalPeriodsFollowTheCalendarWithoutAnyOrganizationSnapshots() {
+        var store = fixture.store();
+        var sales = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var engineer = fixture.post(store.orgId(), "engineer", null);
+        TenantContextHolder.setTenantId(1L);
+        LocalDate today = WorkReportPeriod.today();
+
+        for (String type : List.of("DAILY", "WEEKLY", "MONTHLY")) {
+            var current = WorkReportPeriod.resolve(type, null, today);
+            var periods = reports.periods(sales, "BIZ", type, 2);
+            assertThat(periods).extracting(row -> row.get("periodKey"))
+                    .containsExactly(current.periodKey(), current.previous().periodKey());
+            assertThat(periods).allSatisfy(row -> assertThat(row).containsOnlyKeys("periodKey", "label"));
+            assertThat(reports.periods(engineer, "ENG", type, 2)).isEqualTo(periods);
+        }
+        assertThat(reports.periods(sales, "BIZ", "DAILY", 0)).hasSize(1);
+        assertThat(reports.periods(engineer, "ENG", "MONTHLY", 100)).hasSize(36);
+        assertThatThrownBy(() -> reports.periods(sales, "ENG", "DAILY", 1))
+                .isInstanceOf(ServiceException.class).extracting("code").isEqualTo(403);
+        assertThatThrownBy(() -> reports.periods(engineer, "ENG", "INVALID", 1))
+                .isInstanceOf(ServiceException.class);
+        TenantContextHolder.clear();
+        assertThatThrownBy(() -> reports.periods(engineer, "ENG", "DAILY", 1))
+                .isInstanceOf(ServiceException.class).extracting("code").isEqualTo(403);
+    }
+
+    @Test
+    @Transactional
     void snapshotsLifecycleIdempotencyVersioningReadReceiptAndIsolationWorkOnRealPg() throws Exception {
         tempSourceSchema();
         var storeA = fixture.store();
@@ -167,6 +195,20 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
         List<Map<String, Object>> periods = reports.periods(bossA, "BIZ", "DAILY", 10);
         assertThat(periods).hasSize(1);
         assertThat(periods.get(0).get("periodKey")).isEqualTo(todayKey);
+        assertThat(periods.get(0)).containsEntry("id", String.valueOf(bizIdV2))
+                .containsEntry("version", 2).containsKey("healthStatus");
+        assertThat(reports.periods(leadA, "BIZ", "DAILY", 10)).isEqualTo(periods);
+        assertThat(reports.periods(finLeadA, "FIN", "DAILY", 1)).singleElement()
+                .satisfies(row -> assertThat(row).containsEntry("id", finV1.get("id")));
+        assertThat(reports.periods(bossB, "BIZ", "DAILY", 10)).isEmpty();
+        assertThat(reports.periods(salesA, "BIZ", "DAILY", 1)).singleElement()
+                .satisfies(row -> assertThat(row).containsOnlyKeys("periodKey", "label"));
+        assertThat(reports.periods(engA, "ENG", "DAILY", 1)).singleElement()
+                .satisfies(row -> assertThat(row).containsOnlyKeys("periodKey", "label"));
+        assertThatThrownBy(() -> reports.getById(salesA, bizIdV2))
+                .isInstanceOf(ServiceException.class).extracting("code").isEqualTo(403);
+        assertThatThrownBy(() -> reports.markRead(engA, Long.parseLong((String) engV1.get("id"))))
+                .isInstanceOf(ServiceException.class).extracting("code").isEqualTo(403);
 
         // 10. Detail view exposes version list (V2 latest, V1 superseded)
         Map<String, Object> detail = reports.getById(bossA, bizIdV2);
@@ -193,6 +235,15 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
         mvc.perform(post("/franchise/reports/" + bizIdV2 + "/read").header("Idempotency-Key", "idem-read-test-1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.alreadyRead").value(true));
+        currentPost.use(engA);
+        mvc.perform(get("/franchise/reports/periods").param("line", "ENG").param("reportType", "DAILY"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(12))
+                .andExpect(jsonPath("$.data[0].periodKey").value(todayKey))
+                .andExpect(jsonPath("$.data[0].label").isNotEmpty())
+                .andExpect(jsonPath("$.data[*].id").isEmpty())
+                .andExpect(jsonPath("$.data[*].version").isEmpty())
+                .andExpect(jsonPath("$.data[*].healthStatus").isEmpty());
         // Also verify storeA active store listing finds storeA/storeB cleanly
         assertThat(reports.listActiveStores()).extracting(WorkReportSnapshotService.StoreTarget::orgId)
                 .contains(storeA.orgId(), storeB.orgId());
