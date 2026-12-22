@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.franchise.api.ContentCustomerOutcomesPort;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.BeforeEach;
@@ -172,5 +173,32 @@ class WorkReportMetricsPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(metric(report,"projectDue").get("centsExact")).isEqualTo("200");
         assertThat(metric(report,"materialPayableReview")).containsEntry("total",1L).containsEntry("centsExact","900");
         assertThat(rows(report,"overdue").get(0).get("targetUrl")).isEqualTo("/pages/build/record/index?id=1&view=node&nodeId=2");
+    }
+
+    @Test
+    void signatureAlwaysUsesLinePeriodMetricsAlertsAndSectionsInThatOrder() {
+        for (String line : List.of("BIZ", "ENG", "FIN")) {
+            var report = aggregator.aggregateOrg(1, line, day);
+            String canonical = JsonUtils.toJsonString(List.of(line, day.periodKey(),
+                    report.metrics(), report.alerts(), report.sections()));
+            assertThat(report.sourceSignature()).as(line).isEqualTo(WorkReportEngine.signature(canonical));
+        }
+    }
+
+    @Test
+    void publicationScopeUsesActiveSalesPostsEvenWhenAuthorsHaveNoCustomers() {
+        var store = fixture.store();
+        var lead = fixture.post(store.orgId(), "sales-lead", store.salesTeamA());
+        var ownTeam = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        var otherTeam = fixture.post(store.orgId(), "sales", store.salesTeamB());
+        jdbc.update("INSERT INTO system_dept(id,tenant_id) VALUES (?,1)",store.orgId());
+        for (var post : List.of(lead, ownTeam, otherTeam)) {
+            jdbc.update("INSERT INTO system_users(id,tenant_id) VALUES (?,1)",post.userId());
+            jdbc.update("INSERT INTO fr_content_publication(id,company_id,author_user_id,status,published_at) VALUES (?,?,?,'published',now())",
+                    post.userId(),store.orgId(),post.userId());
+        }
+        assertThat(metric(aggregator.aggregatePersonal(lead,"BIZ",day),"publications").get("total")).isEqualTo(2L);
+        jdbc.update("UPDATE system_users SET status=1 WHERE id=?",ownTeam.userId());
+        assertThat(metric(aggregator.aggregatePersonal(lead,"BIZ",day),"publications").get("total")).isEqualTo(1L);
     }
 }

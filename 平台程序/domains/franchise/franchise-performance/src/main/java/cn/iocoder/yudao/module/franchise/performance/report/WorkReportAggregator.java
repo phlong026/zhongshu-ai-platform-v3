@@ -89,7 +89,7 @@ public class WorkReportAggregator {
         return aggregate(orgId, line, period, null);
     }
 
-    /** 按岗位实时聚合。团队和个人权限在查询时生效，不读组织快照。。 */
+    /** 按岗位实时聚合。团队和个人权限在查询时生效，不读组织快照。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AggregatedReport aggregatePersonal(PostSnapshot post, String line, WorkReportPeriod period) {
         return aggregate(post.orgId(), line, period, post);
@@ -102,6 +102,12 @@ public class WorkReportAggregator {
             case LINE_FIN -> aggregateFin(orgId, period);
             default -> throw new IllegalArgumentException("Unsupported report line: " + line);
         };
+    }
+
+    // Map.of 的键迭代顺序可能随 JVM 启动而改变。固定五项顺序，避免相同数据被识别成新版本。
+    private static String sourceSignature(String line, WorkReportPeriod period, List<Map<String, Object>> metrics,
+                                          List<Map<String, Object>> alerts, List<Map<String, Object>> sections) {
+        return signature(JsonUtils.toJsonString(List.of(line, period.periodKey(), metrics, alerts, sections)));
     }
 
     // ===================== BIZ 业务线 =====================
@@ -202,8 +208,7 @@ public class WorkReportAggregator {
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
                 + "（不含末日）· 跟进、移交与客户阶段按生成时存量，其余按所选周期或所标累计口径";
-        String sig = signature(JsonUtils.toJsonString(Map.of(
-                "line", LINE_BIZ, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
+        String sig = sourceSignature(LINE_BIZ, period, metrics, alerts, sections);
         return new AggregatedReport(LINE_BIZ, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
                 cutoffNote, highlights, metrics, alerts, sections, delta, sig);
     }
@@ -390,7 +395,7 @@ public class WorkReportAggregator {
                 JOIN fr_customer c ON c.id=w.customer_id AND c.company_id=w.company_id
                 WHERE w.company_id=?%s
                 GROUP BY w.status, reason
-                ORDER BY w.status, cnt DESC
+                ORDER BY w.status, cnt DESC, reason
                 LIMIT 12
                 """.formatted(customerFilter);
         List<Map<String, Object>> rows = jdbc.queryForList(sql, orgId);
@@ -519,8 +524,7 @@ public class WorkReportAggregator {
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
                 + "（不含末日）· 完工及按期按计划结束日归期。项目和风险按生成时存量，逾期看原基线";
-        String sig = signature(JsonUtils.toJsonString(Map.of(
-                "line", LINE_ENG, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
+        String sig = sourceSignature(LINE_ENG, period, metrics, alerts, sections);
         return new AggregatedReport(LINE_ENG, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
                 cutoffNote, highlights, metrics, alerts, sections, Map.of(), sig);
     }
@@ -753,8 +757,7 @@ public class WorkReportAggregator {
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
                 + "（不含末日）· 净收支不含内部转账。应收、应付截至 " + period.asOf() + "，资料、挂账和归属按生成时存量";
-        String sig = signature(JsonUtils.toJsonString(Map.of(
-                "line", LINE_FIN, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
+        String sig = sourceSignature(LINE_FIN, period, metrics, alerts, sections);
         return new AggregatedReport(LINE_FIN, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
                 cutoffNote, highlights, metrics, alerts, sections, Map.of(), sig);
     }
