@@ -213,7 +213,7 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
                 CREATE TEMP TABLE fr_commission_external_version(company_id bigint,commission_id bigint,customer_id bigint,version int,action text,created_at timestamptz);
                 CREATE TEMP TABLE fr_commission_handover(id bigint,company_id bigint,commission_id bigint,version int,status text,manager_user_id bigint,create_time timestamptz DEFAULT now());
                 CREATE TEMP TABLE fr_customer_engineering_handover(id bigint,tenant_id bigint,company_id bigint,customer_id bigint,version int,status text,manager_user_id bigint,created_at timestamptz DEFAULT now());
-                CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb);
+                CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb,actor_user_id bigint,actor_role_code text);
                 CREATE TEMP TABLE fr_fin_fund_movement(company_id bigint,kind text,receipt_id bigint,payment_id bigint);
                 CREATE TEMP TABLE fr_fin_receipt(id bigint,company_id bigint,amount_cents bigint,status text,received_date date,source_type text,source_ref text,name text,registrar_user_id bigint,deleted boolean DEFAULT false,book_id bigint,customer_id bigint,project_id bigint,transaction_no text,voucher_file_id bigint,method text DEFAULT 'bank');
                 CREATE TEMP TABLE fr_fin_book(id bigint,company_id bigint,project_id bigint,customer_id bigint,commission_id bigint);
@@ -222,9 +222,9 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
                 CREATE TEMP TABLE fr_fin_payable_terms(company_id bigint,payable_id bigint,version bigint,effective_date date,total_cents bigint,due_date date,kind text);
                 CREATE TEMP TABLE fr_fin_payable(id bigint,company_id bigint,total_cents bigint,source_type text,source_ref text,business_date date,create_time timestamptz DEFAULT now(),due_date date,recipient text,status text DEFAULT '进行中',update_time timestamptz,deleted boolean DEFAULT false,project_id bigint,customer_id bigint,stage text);
                 CREATE TEMP TABLE fr_sale_contract(id bigint,company_id bigint,customer_id bigint,status text,deleted boolean DEFAULT false,signed_date date,total_cents bigint);
-                CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,amount_cents bigint,deleted boolean DEFAULT false,due_date date,customer_id bigint,stage text);
+                CREATE TEMP TABLE fr_sale_payment_stage(id bigint,company_id bigint,contract_id bigint,amount_cents bigint,deleted boolean DEFAULT false,due_date date,customer_id bigint,stage text,plan_version bigint);
                 CREATE TEMP TABLE fr_sale_stage_receipt(company_id bigint,contract_id bigint,stage_id bigint,receipt_id bigint,amount_cents bigint);
-                CREATE TEMP TABLE fr_sale_collection_declaration(id bigint,company_id bigint,stage_id bigint,status text,received_date date,amount_cents bigint);
+                CREATE TEMP TABLE fr_sale_collection_declaration(id bigint,company_id bigint,stage_id bigint,status text,received_date date,amount_cents bigint,applicant_user_id bigint);
                 CREATE TEMP TABLE fr_eng_project(id bigint,company_id bigint,sale_contract_id bigint,customer_id bigint,source_commission_id bigint,name text,status text,manager_user_id bigint,assigned_engineer_user_id bigint);
                 CREATE TEMP TABLE fr_eng_collection_term(company_id bigint,project_id bigint,stage text,amount_cents bigint,create_time timestamptz,id bigint);
                 CREATE TEMP TABLE fr_eng_collection(company_id bigint,project_id bigint,stage text,amount_cents bigint,receipt_id bigint,occurred_at date,id bigint GENERATED ALWAYS AS IDENTITY);

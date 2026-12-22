@@ -653,7 +653,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         String payments=grouped?"unnest(payments.originals)":"fr_fin_payment";
         String refunds=grouped?"unnest(refunds.originals)":"fr_fin_refund";
         return """
-        chosen AS (SELECT p.id,p.company_id,p.source_commission_id,p.sale_contract_id FROM fr_eng_project p
+        chosen AS (SELECT p.id,p.company_id,p.customer_id,p.source_commission_id,p.sale_contract_id FROM fr_eng_project p
           JOIN scope_input i ON i.company_id=p.company_id AND i.project_id=p.id),
         qs AS (SELECT q.* FROM
         """ + payables + """
@@ -686,12 +686,21 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             + (SELECT COALESCE(sum(amount_cents),0) FROM engineering_expenses WHERE status='REGISTERED' AND payable_id IS NULL) AS cents),
         rs AS (SELECT r.* FROM
         """ + receipts + """
-         r CROSS JOIN scope_input i WHERE r.company_id=i.company_id AND NOT r.deleted AND r.status='已登记' AND (
+         r CROSS JOIN scope_input i WHERE r.company_id=i.company_id AND NOT r.deleted AND r.status='已登记' AND
+         -- A recorded engineering origin excludes contract fallback, even when the origin is inconsistent.
+         CASE WHEN r.source_type='business' AND r.source_ref LIKE 'sale:%' AND r.project_id IS NOT NULL THEN
+          r.project_id=i.project_id AND EXISTS(
+            SELECT 1 FROM chosen p JOIN fr_sale_stage_receipt s ON s.company_id=p.company_id AND s.receipt_id=r.id
+            JOIN fr_sale_contract c ON c.company_id=s.company_id AND c.id=s.contract_id
+            WHERE p.customer_id=r.customer_id AND c.customer_id=r.customer_id AND c.id::text=split_part(r.source_ref,':',2)
+              AND (p.sale_contract_id IS NULL OR p.sale_contract_id=c.id))
+         ELSE
           r.book_id IN(SELECT id FROM fr_fin_book WHERE company_id=r.company_id AND (id=i.book_id OR project_id=i.project_id)) OR r.project_id=i.project_id
           OR EXISTS(SELECT 1 FROM fr_sale_stage_receipt s JOIN chosen c ON c.sale_contract_id=s.contract_id WHERE s.receipt_id=r.id AND s.company_id=r.company_id)
           OR EXISTS(SELECT 1 FROM fr_eng_collection e JOIN chosen c ON c.id=e.project_id AND c.company_id=e.company_id WHERE e.receipt_id=r.id)
           OR (i.company_wide AND r.project_id IS NULL AND r.book_id IS NULL AND r.category IS NOT NULL
-            AND NOT EXISTS(SELECT 1 FROM fr_sale_stage_receipt s WHERE s.company_id=r.company_id AND s.receipt_id=r.id)))),
+            AND NOT EXISTS(SELECT 1 FROM fr_sale_stage_receipt s WHERE s.company_id=r.company_id AND s.receipt_id=r.id))
+         END),
         ms AS (SELECT m.*,q.stage,q.recipient,q.category,q.source_type,q.source_ref FROM
         """ + payments + """
          m JOIN qs q ON q.id=m.payable_id AND q.company_id=m.company_id WHERE m.status='已核实' AND NOT m.deleted),

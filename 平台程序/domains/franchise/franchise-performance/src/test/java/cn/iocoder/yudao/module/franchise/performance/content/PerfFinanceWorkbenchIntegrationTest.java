@@ -21,6 +21,39 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 @Import({PerfOperatingService.class, FranchiseCommands.class, CommandLogImpl.class})
 class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
+ @Test @org.springframework.transaction.annotation.Transactional
+ @SuppressWarnings("unchecked")
+ void pendingDeclarationsRetainOnlyTheVerifiedEngineeringProject() {
+  createHomeTables();
+  var store=fixture.store();
+  var finance=fixture.post(store.orgId(),"finance",null);
+  var boss=fixture.post(store.orgId(),"boss",null);
+  long org=store.orgId();
+  jdbc.execute("CREATE TEMP TABLE fr_sale_collection_declaration(id bigint,company_id bigint,stage_id bigint,received_date date,amount_cents bigint,status text,applicant_user_id bigint)");
+  jdbc.update("INSERT INTO fr_customer(id,company_id,name) VALUES(5,?,'同一客户')",org);
+  jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date) VALUES (6,?,5,'SIGNED','2026-11-01')",org);
+  jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,customer_id,stage,plan_version,amount_cents) VALUES (7,?,6,5,'tail',1,20000)",org);
+  jdbc.update("INSERT INTO fr_eng_project(id,company_id,sale_contract_id,customer_id,name) VALUES (8,?,6,5,'旧工程'),(9223372036854775806,?,NULL,5,'原工程')",org,org);
+  jdbc.update("INSERT INTO fr_sale_collection_declaration VALUES (91,?,7,'2026-11-25',7500,'PENDING',11),(92,?,7,'2026-11-25',3000,'PENDING',11)",org,org);
+  jdbc.update("""
+      INSERT INTO pf_command_event(domain,aggregate_type,aggregate_id,org_id,command,actor_user_id,actor_role_code,payload)
+      VALUES ('franchise','fr-eng-project',91,?,'eng-collection-declare',11,'engineer',
+              '{"projectId":"9223372036854775806","stageId":7,"stage":"tail","planVersion":1,"amountCents":7500}'),
+             ('franchise','fr-eng-project',92,?,'eng-collection-declare',11,'engineer',
+              '{"projectId":"8","stageId":7,"stage":"tail","planVersion":1,"amountCents":3000}')
+      """,org,org+1);
+  var home=new HomeMetricsService(jdbc);
+  for(var actor:List.of(finance,boss)) {
+   var detail=home.detail(actor,actor==boss?"owner":"finance","2026-11","verify",1);
+   var rows=(List<Map<String,Object>>)detail.get("rows");
+   assertThat(rows).hasSize(2);
+   assertThat(rows).filteredOn(r->r.get("id").equals("91")).singleElement().satisfies(row->
+       assertThat(row).containsEntry("project_id","9223372036854775806"));
+   assertThat(rows).filteredOn(r->r.get("id").equals("92")).singleElement().satisfies(row->
+       assertThat(row).containsEntry("project_id",null));
+  }
+ }
+
  @Test void ownerDepartmentProjectionOnlyQueriesVisibleCardsAndNeverExpandsRoleScope() {
   var store=fixture.store();
   var post=fixture.post(store.orgId(),"boss",null);
@@ -64,7 +97,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  void financePeriodCardsAndOriginalsCrossYearWithoutChangingCurrentUnsettled() throws Exception {
   createHomeCommissionTables();
   createHomeMaterialQueueTables();
-  jdbc.execute("CREATE TEMP TABLE fr_sale_collection_declaration(id bigint,company_id bigint,stage_id bigint,received_date date,amount_cents bigint,status text)");
+  jdbc.execute("CREATE TEMP TABLE fr_sale_collection_declaration(id bigint,company_id bigint,stage_id bigint,received_date date,amount_cents bigint,status text,applicant_user_id bigint)");
   var store=fixture.store();
   var finance=fixture.post(store.orgId(),"finance",null);
   long org=store.orgId(),other=fixture.store().orgId();
@@ -1660,7 +1693,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TEMP TABLE fr_customer(id bigint,company_id bigint,name text,summary text,create_time timestamptz)");
   jdbc.execute("ALTER TABLE fr_eng_project ADD name text");
   jdbc.execute("CREATE TEMP TABLE fr_eng_plan_node(id bigint,company_id bigint,project_id bigint,milestone text,status text,node_index int,start_date date,end_date date,baseline_end_date date)");
-  jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text");
+  jdbc.execute("ALTER TABLE fr_sale_payment_stage ADD customer_id bigint, ADD stage text, ADD plan_version bigint");
   jdbc.execute("ALTER TABLE fr_fin_receipt ADD transaction_no text, ADD voucher_file_id bigint, ADD method text DEFAULT 'bank'");
   jdbc.execute("ALTER TABLE fr_fin_payable ADD project_id bigint, ADD customer_id bigint, ADD stage text");
   jdbc.execute("ALTER TABLE fr_fin_payment ADD project_id bigint, ADD transaction_no text, ADD voucher_file_id bigint");
@@ -1998,7 +2031,7 @@ class PerfFinanceWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
 
  private void createTables(){
   createTablesWithMigratedCommands();
-  jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb)");
+  jdbc.execute("CREATE TEMP TABLE pf_command_event(domain text,aggregate_type text,aggregate_id bigint,org_id bigint,revision bigint,command text,occurred_at timestamptz,id bigint,payload jsonb,actor_user_id bigint,actor_role_code text)");
  }
 
  private void createTablesWithMigratedCommands(){

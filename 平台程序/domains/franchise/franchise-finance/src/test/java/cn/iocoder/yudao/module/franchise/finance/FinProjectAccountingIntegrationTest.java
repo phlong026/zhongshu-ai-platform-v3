@@ -594,6 +594,50 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
                 .containsEntry("profitCents","-5000");
     }
 
+    @Test void originalEngineeringReceiptAndRefundStayOnTheirProjectWhenAnotherProjectHasTheContract() {
+        long org = finance.orgId(), original = IdWorker.getId();
+        jdbc.update("UPDATE fr_sale_contract SET customer_id=? WHERE id=?", bookCustomer, contract);
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,customer_id,name,status) VALUES(?,?,?,'申报工程','IN_PROGRESS')",
+                original, org, bookCustomer);
+        long stage = refundStage("SIGN_AFTER", 10000);
+        long receipt = stageReceipt(stage, 7500);
+        jdbc.update("UPDATE fr_fin_receipt SET project_id=?,customer_id=?,source_ref=? WHERE id=?",
+                original, bookCustomer, "sale:" + contract + ":SIGN_AFTER:" + receipt, receipt);
+        long refund = stageRefund(receipt, 1000);
+        String month = java.time.YearMonth.now().toString();
+        var originalLedger = (Map<?,?>)workbench.ledger(org, "project:" + original).get("summary");
+        var otherLedger = (Map<?,?>)workbench.ledger(org, "project:" + project).get("summary");
+        Assertions.assertAll(
+                () -> assertThat(cash.entries(finance, month, "project:" + original, 1, 30).getList())
+                        .extracting(row -> row.get("id")).containsExactlyInAnyOrder(Long.toString(receipt), Long.toString(refund)),
+                () -> assertThat(cash.entries(finance, month, "project:" + project, 1, 30).getList()).isEmpty(),
+                () -> assertThat(((Number)originalLedger.get("received_cents")).longValue()).isEqualTo(7500),
+                () -> assertThat(((Number)originalLedger.get("refunded_cents")).longValue()).isEqualTo(1000),
+                () -> assertThat(((Number)otherLedger.get("received_cents")).longValue()).isZero(),
+                () -> assertThat(((Number)otherLedger.get("refunded_cents")).longValue()).isZero(),
+                () -> assertThat(stageNet(stage)).isEqualTo(6500));
+    }
+
+    @Test void directSaleWithoutProjectUsesContractButAConflictingProjectCannotClaimTheCash() {
+        long org = finance.orgId(), stage = refundStage("SIGN_AFTER", 10000);
+        jdbc.update("UPDATE fr_sale_contract SET customer_id=? WHERE id=?", bookCustomer, contract);
+        long receipt = stageReceipt(stage, 7500);
+        jdbc.update("UPDATE fr_fin_receipt SET project_id=NULL,customer_id=?,source_ref=? WHERE id=?",
+                bookCustomer, "sale:" + contract + ":SIGN_AFTER:" + receipt, receipt);
+        String month = java.time.YearMonth.now().toString(), scope = "project:" + project;
+        assertThat(cash.entries(finance, month, scope, 1, 30).getTotal()).isEqualTo(1);
+        assertThat((List<?>)workbench.ledger(org, scope).get("entries")).hasSize(1);
+
+        long unrelated = IdWorker.getId();
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,customer_id,name,status) VALUES(?,?,?,'其他客户工程','IN_PROGRESS')",
+                unrelated, org, IdWorker.getId());
+        jdbc.update("UPDATE fr_fin_receipt SET project_id=? WHERE id=?", unrelated, receipt);
+        assertThat(cash.entries(finance, month, "unassigned", 1, 30).getTotal()).isEqualTo(1);
+        assertThat((List<?>)workbench.ledger(org, scope).get("entries")).isEmpty();
+        assertThat((List<?>)workbench.ledger(org, "project:" + unrelated).get("entries")).isEmpty();
+        assertThat(stageNet(stage)).isEqualTo(7500);
+    }
+
     @Test void pairedNovemberCashKeepsReceiptsCostsObligationsAndCompanyCashOnTheirOwnBasis() throws Exception {
         LocalDate date=LocalDate.parse("2026-11-12");
         long org=finance.orgId(),stage=IdWorker.getId(), laterStage=IdWorker.getId();

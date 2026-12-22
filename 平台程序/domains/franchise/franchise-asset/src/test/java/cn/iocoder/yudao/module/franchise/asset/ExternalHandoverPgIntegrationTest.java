@@ -2503,8 +2503,9 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(jdbc.queryForMap("SELECT receipt_id,account_name,method,voucher_file_id,transaction_no FROM fr_sale_collection_declaration WHERE id=?",id))
                 .containsEntry("receipt_id",receipt).containsEntry("account_name",details.accountName()).containsEntry("method","bank")
                 .containsEntry("voucher_file_id",proof).containsEntry("transaction_no",transaction);
-        assertThat(jdbc.queryForMap("SELECT account_name,method,voucher_file_id,transaction_no,received_date,amount_cents FROM fr_fin_receipt WHERE id=?",receipt))
-                .containsEntry("account_name",details.accountName()).containsEntry("method","bank").containsEntry("voucher_file_id",proof)
+        assertThat(jdbc.queryForMap("SELECT project_id,account_name,method,voucher_file_id,transaction_no,received_date,amount_cents FROM fr_fin_receipt WHERE id=?",receipt))
+                .containsEntry("project_id",project).containsEntry("account_name",details.accountName())
+                .containsEntry("method","bank").containsEntry("voucher_file_id",proof)
                 .containsEntry("transaction_no",transaction).containsEntry("received_date",java.sql.Date.valueOf(today())).containsEntry("amount_cents",35000L);
         for(var actor:List.of(engineer,finance,boss)) assertThat(as(actor,()->collections.summary(actor,project)).get(0))
                 .containsEntry("confirmedCents",35000L).containsEntry("remainingCents",5000L);

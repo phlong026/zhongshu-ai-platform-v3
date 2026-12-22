@@ -16,6 +16,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -37,8 +38,8 @@ class PerfDashboardPgIntegrationTest extends FranchisePgIntegrationTest {
 
     private static final AtomicLong SEQ = new AtomicLong(9_500_000_000L + System.nanoTime() % 400_000_000L);
     private static final String PERIOD = "2026-11";
-    private static final String MONTH_START = "2026-11-01 00:00:00";
-    private static final String NEXT_MONTH_START = "2026-12-01 00:00:00";
+    private static final String MONTH_START = "2026-11-01 00:00:00+08";
+    private static final String NEXT_MONTH_START = "2026-12-01 00:00:00+08";
 
     @Resource
     private PerfDashboardService service;
@@ -125,7 +126,7 @@ class PerfDashboardPgIntegrationTest extends FranchisePgIntegrationTest {
     @Test
     void dashboardUsesHalfOpenMonthBoundary() {
         insertCustomer(orgId, "REGISTERED", MONTH_START);                 // 月初零点：计入
-        insertCustomer(orgId, "REGISTERED", "2026-10-31 23:59:59");       // 上月最后一秒：排除
+        insertCustomer(orgId, "REGISTERED", "2026-10-31 23:59:59+08");       // 上月最后一秒：排除
         insertCustomer(orgId, "REGISTERED", NEXT_MONTH_START);            // 次月零点：排除
         insertDesignCommand(orgId, "CREATE_PROJECT", MONTH_START);
         insertDesignCommand(orgId, "CREATE_PROJECT", NEXT_MONTH_START);
@@ -134,6 +135,34 @@ class PerfDashboardPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(number(crm.get("newCustomers"))).isEqualTo(1L);
         assertThat(number(map(service.dashboard(post, PERIOD).get("design")).get("serviceCommissions")))
                 .isEqualTo(1L);
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void dashboardUsesShanghaiMonthRegardlessOfDatabaseSessionTimeZone() {
+        String firstShanghaiInstant = "2026-10-31 16:00:00+00";
+        String firstNextMonthInstant = "2026-11-30 16:00:00+00";
+        insertCustomer(orgId, "REGISTERED", firstShanghaiInstant);
+        insertCustomer(orgId, "REGISTERED", firstNextMonthInstant);
+        insertCustomer(orgId, "REGISTERED", firstNextMonthInstant);
+        insertLead(orgId, firstShanghaiInstant);
+        insertLead(orgId, firstNextMonthInstant);
+        insertLead(orgId, firstNextMonthInstant);
+        insertProject(orgId, "PENDING_START", firstShanghaiInstant);
+        insertProject(orgId, "PENDING_START", firstNextMonthInstant);
+        insertProject(orgId, "PENDING_START", firstNextMonthInstant);
+        insertDesignCommand(orgId, "CREATE_PROJECT", firstShanghaiInstant);
+        insertDesignCommand(orgId, "CREATE_PROJECT", firstNextMonthInstant);
+        insertDesignCommand(orgId, "CREATE_PROJECT", firstNextMonthInstant);
+
+        for (String zone : List.of("UTC", "Asia/Shanghai")) {
+            jdbc.execute("SET LOCAL TIME ZONE '" + zone + "'");
+            Map<String, Object> view = service.dashboard(post, PERIOD);
+            assertThat(number(map(view.get("crm")).get("newCustomers"))).as(zone).isEqualTo(1L);
+            assertThat(number(map(view.get("crm")).get("newLeads"))).as(zone).isEqualTo(1L);
+            assertThat(number(map(view.get("engineering")).get("created"))).as(zone).isEqualTo(1L);
+            assertThat(number(map(view.get("design")).get("serviceCommissions"))).as(zone).isEqualTo(1L);
+        }
     }
 
     @Test
@@ -197,7 +226,7 @@ class PerfDashboardPgIntegrationTest extends FranchisePgIntegrationTest {
         insertDesignCommand(orgId, "CREATE_PROJECT", "2026-11-05 10:00:00");
         insertDesignCommand(orgId, "CREATE_FLAT_JOB", "2026-11-05 10:00:00");
         insertDesignCommand(orgId, "NOTE_POLISH", "2026-11-05 10:00:00");
-        insertDesignCommand(orgId, "CREATE_PROJECT", "2026-10-31 23:59:59");
+        insertDesignCommand(orgId, "CREATE_PROJECT", "2026-10-31 23:59:59+08");
         long otherOrg = fixture.store().orgId();
         insertDesignCommand(otherOrg, "CREATE_PROJECT", "2026-11-05 10:00:00");
 

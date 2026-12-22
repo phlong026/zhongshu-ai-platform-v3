@@ -311,7 +311,8 @@ public class FinReceiptService {
                     && java.util.Objects.equals(prior.getName(), cmd.name())
                     && java.util.Objects.equals(prior.getMethod(), cmd.method() == null ? "bank" : cmd.method())
                     && java.util.Objects.equals(prior.getTransactionNo(), normalize(cmd.transactionNo()))
-                    && java.util.Objects.equals(prior.getCustomerId(), cmd.customerId());
+                    && java.util.Objects.equals(prior.getCustomerId(), cmd.customerId())
+                    && java.util.Objects.equals(prior.getProjectId(), cmd.projectId());
             if (!same) {
                 throw exception(IDEMPOTENCY_KEY_REUSED);
             }
@@ -321,6 +322,7 @@ public class FinReceiptService {
         requireVoucherAsset(post,cmd.voucherFileId());
         FinReceiptDO receipt = new FinReceiptDO()
                 .setCompanyId(post.orgId()).setCustomerId(cmd.customerId())
+                .setProjectId(cmd.projectId())
                 .setVoucherFileId(cmd.voucherFileId()).setAccountName(cmd.accountName())
                 .setSourceType("business").setSourceRef(cmd.sourceRef()).setName(cmd.name())
                 .setAmountCents(cmd.amountCents()).setStatus(STATUS_REGISTERED)

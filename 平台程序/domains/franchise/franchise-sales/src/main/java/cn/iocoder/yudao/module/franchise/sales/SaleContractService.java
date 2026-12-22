@@ -4,6 +4,7 @@ import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.framework.common.util.json.JsonUtils;
 import cn.iocoder.yudao.module.franchise.sales.dal.*;
 import cn.iocoder.yudao.module.franchise.api.BusinessReceiptPort;
+import cn.iocoder.yudao.module.franchise.api.EngineeringDeclarationSource;
 import cn.iocoder.yudao.module.franchise.api.ContractCashSql;
 import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
 import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
@@ -544,7 +545,7 @@ public class SaleContractService {
      * 存量整期核销经迁移落为 SETTLED+首笔关联行，由「收满拒绝」兜底。
      */
     public Map<String, Object> collect(PostSnapshot post, long stageId, CollectCommand cmd, String idempotencyKey) {
-        return collect(post, stageId, cmd, idempotencyKey, null);
+        return collect(post, stageId, cmd, idempotencyKey, null, null);
     }
 
     /** 财务直接收款的原键核验；与登记共用命令锁，不把未提交的原单误报为未登记。 */
@@ -562,7 +563,8 @@ public class SaleContractService {
         return ids.isEmpty()?Map.of("state","NOT_REGISTERED"):Map.of("receiptId",Long.toString(ids.get(0)));
     }
 
-    private Map<String, Object> collect(PostSnapshot post, long stageId, CollectCommand cmd, String idempotencyKey, Long declarationId) {
+    private Map<String, Object> collect(PostSnapshot post, long stageId, CollectCommand cmd, String idempotencyKey,
+                                        Long declarationId, Long projectId) {
         String method = cmd.method() == null ? "" : cmd.method().trim();
         String transactionNo = cmd.transactionNo() == null || cmd.transactionNo().isBlank()
                 ? null : cmd.transactionNo().trim();
@@ -638,7 +640,7 @@ public class SaleContractService {
                     contract.getCustomerId(),
                     "sale:" + contract.getId() + ":" + stage.getStage() + ":" + IdWorker.getId(),
                     customerName(contract) + "·" + displayLabel(stage) + "回款",
-                    cmd.amountCents(), cmd.method(), cmd.transactionNo(), effectiveDate,cmd.voucherFileId(),cmd.accountName());
+                    cmd.amountCents(), cmd.method(), cmd.transactionNo(), effectiveDate,cmd.voucherFileId(),cmd.accountName(),projectId);
             var saved = businessReceipts.registerBusinessReceipt(post, cmd2);
             // ⑧分笔关联 + 期状态推进（R2 P1：SETTLED 补收保持 SETTLED——存量行 paid_* 非空，
             // 转 OPEN 违反 CHECK；仅 PENDING/OPEN 流转状态）
@@ -857,7 +859,7 @@ public class SaleContractService {
                         """.formatted(ENGINEERING_DECLARATION),replacementDeclarationId,post.orgId(),stageId,post.userId());
                 if(superseded!=1)throw exception(REFERENCE_INVALID);
             } else if (replacement!=null) {
-                var originals=jdbcTemplate.queryForList(cn.iocoder.yudao.module.franchise.api.EngineeringDeclarationSource.RETURNED
+                var originals=jdbcTemplate.queryForList(EngineeringDeclarationSource.RETURNED
                         +" AND d.id=? AND p.id=? AND s.id=? AND s.plan_version=?",
                         post.orgId(),post.userId(),replacement.originalId(),replacement.projectId(),stageId,replacement.planVersion());
                 if (originals.size()!=1) throw exception(REFERENCE_INVALID);
@@ -1020,13 +1022,15 @@ public class SaleContractService {
             SELECT d.id::text,d.stage_id::text,d.amount_cents,d.received_date,d.transaction_no,d.status,d.return_reason,
               d.account_name,d.method,d.voucher_file_id::text,s.contract_id::text,s.stage,c.customer_id::text,customer.name AS customer_name,
               c.status='VOIDED' AS contract_voided,
-              %s AS requires_method_confirmation
+              original_project.id::text AS project_id, original_project.name AS project_name,
+              evidence.engineering AS requires_method_confirmation
             FROM fr_sale_collection_declaration d
             JOIN fr_sale_payment_stage s ON s.id=d.stage_id AND s.company_id=d.company_id
             JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id
             LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
+            %s
             WHERE d.company_id=? AND d.status='PENDING' ORDER BY d.received_date,d.id
-            """.formatted(ENGINEERING_DECLARATION),post.orgId());
+            """.formatted(EngineeringDeclarationSource.ORIGINAL_PROJECT),post.orgId());
     }
     public void returnDeclaration(PostSnapshot post,long id,String reason,String key){
         if(!java.util.Set.of("finance","finance-lead").contains(post.roleCode()) || reason==null||reason.isBlank()||reason.length()>500)throw exception(REFERENCE_INVALID);
@@ -1048,12 +1052,14 @@ public class SaleContractService {
             jdbcTemplate.queryForMap("SELECT pg_advisory_xact_lock(?)",
                     FranchiseCommandKeys.lockKey(new FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),token));
             var rows=jdbcTemplate.queryForList("""
-                SELECT d.*, %s AS requires_method_confirmation,c.status='VOIDED' AS contract_voided
+                SELECT d.*, original_project.id AS project_id, evidence.engineering AS requires_method_confirmation,
+                       c.status='VOIDED' AS contract_voided
                 FROM fr_sale_collection_declaration d
                 LEFT JOIN fr_sale_payment_stage s ON s.company_id=d.company_id AND s.id=d.stage_id
                 LEFT JOIN fr_sale_contract c ON c.company_id=s.company_id AND c.id=s.contract_id
+                %s
                 WHERE d.id=? AND d.company_id=? FOR UPDATE OF d
-                """.formatted(ENGINEERING_DECLARATION),id,post.orgId());
+                """.formatted(EngineeringDeclarationSource.ORIGINAL_PROJECT),id,post.orgId());
             if(rows.isEmpty())throw exception(REFERENCE_INVALID);var d=rows.get(0);
             boolean confirmed = "CONFIRMED".equals(d.get("status"));
             if(!confirmed && !"PENDING".equals(d.get("status")))throw exception(REFERENCE_INVALID);
@@ -1079,7 +1085,11 @@ public class SaleContractService {
                     || !java.util.Set.of("bank","cash","other").contains(nullSafe(method))) {
                 throw PaymentPlanRules.invalid("请填写实际收款账户并选择收款方式");
             }
-            var result=collect(post,stageId,input,key,id);
+            Long projectId=(Long)d.get("project_id");
+            if (Boolean.TRUE.equals(d.get("requires_method_confirmation")) && projectId==null) {
+                throw PaymentPlanRules.invalid("工程申报来源与原期次不一致，请先核对原单");
+            }
+            var result=collect(post,stageId,input,key,id,projectId);
             jdbcTemplate.update("UPDATE fr_sale_collection_declaration SET status='CONFIRMED',receipt_id=?,account_name=?,method=? WHERE id=? AND company_id=?",
                     result.get("receiptId"),account,method,id,post.orgId());
             return result;

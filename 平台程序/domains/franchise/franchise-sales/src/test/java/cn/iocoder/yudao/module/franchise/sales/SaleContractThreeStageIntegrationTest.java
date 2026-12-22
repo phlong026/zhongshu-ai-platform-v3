@@ -147,6 +147,7 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
         finance = fixture.post(store.orgId(), "finance", null);
         // Only the engineering read contract is needed in the isolated sales module suite.
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_project(id bigint primary key,company_id bigint,customer_id bigint,source_commission_id bigint,sale_contract_id bigint)");
+        jdbc.execute("ALTER TABLE fr_eng_project ADD COLUMN IF NOT EXISTS name text");
     }
 
     @AfterEach void clearTenant() { TenantContextHolder.clear(); }
@@ -405,6 +406,7 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(pending.get("customer_id")).isEqualTo(String.valueOf(customerId));
         assertThat(pending.get("account_name")).isEqualTo("公司银行");
         assertThat(pending.get("transaction_no")).isEqualTo(cmd.transactionNo());
+        assertThat(pending.get("project_id")).isNull();
         assertThat(contracts.financialStages(finance)).anySatisfy(r->{
             assertThat(r.get("id")).isEqualTo(String.valueOf(stage));
             assertThat(r.get("customer_id")).isEqualTo(String.valueOf(customerId));
@@ -420,6 +422,56 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
         as(finance,()->contracts.confirmDeclaration(finance,id,idem()));
         assertThat(contracts.stageCollected(finance,stage)).isEqualTo(50000);
     }
+
+    @Test
+    void engineeringDeclarationKeepsTheExactOriginalProject() {
+        long customerId=newCustomer();
+        var contract=as(salesA1,()->contracts.create(salesA1,contract(customerId,100000,100000,0,0),idem()));
+        as(salesA1,()->contracts.sign(salesA1,contract.getId(),
+                new SaleContractService.SignCommand(java.time.LocalDate.now(),9001L),revisionOf(contract.getId()),idem()));
+        long stage=stageIdOf(contract.getId(),"SIGN_AFTER");
+        var engineer=fixture.post(store.orgId(),"engineer",store.engineeringTeam());
+        var declaration=as(engineer,()->contracts.declareCollection(engineer,stage,
+                new SaleContractService.CollectCommand(10000,"bank",txn(),java.time.LocalDate.now(),9002L,null),idem()));
+        long id=((Number)declaration.get("declarationId")).longValue();
+        long project=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
+        long other=project+1;
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,customer_id,sale_contract_id,name) VALUES(?,?,?,?,?),(?,?,?,?,?)",
+                project,store.orgId(),customerId,null,"原历史工程",
+                other,store.orgId(),customerId,contract.getId(),"同合同候选工程");
+        insertEngineeringDeclarationEvent(id,1,engineer,project);
+        var pending=contracts.collectionDeclarations(finance).stream()
+                .filter(row->String.valueOf(id).equals(row.get("id"))).findFirst().orElseThrow();
+        assertThat(pending).containsEntry("project_id",String.valueOf(project))
+                .containsEntry("project_name","原历史工程");
+        var confirmation=new SaleContractService.DeclarationConfirmation("公司银行","bank");
+        var confirmed=as(finance,()->contracts.confirmDeclaration(finance,id,confirmation,idem()));
+        assertThat(jdbc.queryForObject("SELECT project_id FROM fr_fin_receipt WHERE id=?",
+                Long.class,confirmed.get("receiptId"))).isEqualTo(project);
+
+        var conflict=as(engineer,()->contracts.declareCollection(engineer,stage,
+                new SaleContractService.CollectCommand(10000,"bank",txn(),java.time.LocalDate.now(),9003L,null),idem()));
+        long ambiguous=((Number)conflict.get("declarationId")).longValue();
+        insertEngineeringDeclarationEvent(ambiguous,1,engineer,project);
+        insertEngineeringDeclarationEvent(ambiguous,2,engineer,other);
+        assertThatThrownBy(()->as(finance,()->contracts.confirmDeclaration(finance,ambiguous,confirmation,idem())))
+                .isInstanceOf(ServiceException.class).hasMessageContaining("工程申报来源");
+        assertThat(contracts.stageCollected(finance,stage)).isEqualTo(10000);
+    }
+
+    private void insertEngineeringDeclarationEvent(long id,long revision,PostSnapshot actor,long projectId) {
+        jdbc.update("""
+            INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,revision,command,org_id,
+              actor_user_id,actor_post_id,actor_role_code,payload,payload_hash)
+            SELECT ?,'franchise','fr-eng-project',d.id,?,'eng-collection-declare',d.company_id,?,?,?,
+                   jsonb_build_object('projectId',?,'stageId',s.id,'stage',s.stage,'planVersion',s.plan_version,
+                                      'amountCents',d.amount_cents)::text,repeat('a',64)
+            FROM fr_sale_collection_declaration d JOIN fr_sale_payment_stage s ON s.id=d.stage_id
+            WHERE d.id=?
+            """,com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),revision,actor.userId(),
+                actor.postId(),actor.roleCode(),projectId,id);
+    }
+
     @Test
     void legacyChangeCannotCreateAnAfterDeliveryTailOrDuplicateReceipts(){
         long customerId=newCustomer();var c=as(salesA1,()->contracts.create(salesA1,contract(customerId,100000,100000,0,0),idem()));
