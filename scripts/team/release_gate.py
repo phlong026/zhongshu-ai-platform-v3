@@ -1,10 +1,16 @@
-"""Check mainline identity before asking for deployment approval. No production access."""
+"""Validate mainline metadata before production approval. Never open the package."""
 import json
 import os
 import re
 import subprocess
 
 REPO = "phlong026/zhongshu-ai-platform-v3"
+SCOPES = {
+    "preflight": "只预检，不发布",
+    "deploy": "仅部署后端 API 与管理台",
+    "wechat": "仅上传微信开发版，不提审、不发布正式版",
+    "combined": "部署后端与管理台，验证通过后上传微信开发版",
+}
 
 
 def api(path):
@@ -12,20 +18,26 @@ def api(path):
         ["gh", "api", "--hostname", "github.com", "repos/" + REPO + "/" + path], timeout=30))
 
 
-def verify(number, frontend, backend, get=api):
-    if not re.fullmatch("[1-9][0-9]{0,17}", number) or not all(
-            re.fullmatch("[0-9a-f]{40}", sha) for sha in (frontend, backend)):
-        raise ValueError("需要构建运行编号和两个完整提交号")
-    heads = {"main": frontend, "backend-main": backend}
-    for branch, sha in heads.items():
+def protected_heads(get):
+    heads = {}
+    for branch in ("main", "backend-main"):
         info = get("branches/" + branch)
-        if not info["protected"] or info["commit"]["sha"] != sha:
-            raise ValueError("候选已过期或主线缺少保护")
+        sha = info["commit"]["sha"]
+        if info["protected"] is not True or not re.fullmatch("[0-9a-f]{40}", sha):
+            raise ValueError("无法确认受保护主线")
+        heads[branch] = sha
+    return heads
+
+
+def artifact_for(number, heads, get, source=None):
+    if not re.fullmatch("[1-9][0-9]{0,17}", number):
+        raise ValueError("需要有效的构建运行编号")
     path = "actions/runs/" + number
     run = get(path)
     if not (run["id"] == int(number) and run["event"] == "push" and run["status"] == "completed"
             and run["head_repository"]["full_name"] == REPO and run["conclusion"] == "success"
             and run["path"] == ".github/workflows/paired-release.yml"
+            and (source is None or run["head_branch"] == source)
             and run["head_branch"] in heads and run["head_sha"] == heads[run["head_branch"]]):
         raise ValueError("只能使用受保护主线的配对构建")
     data = get(path + "/artifacts?per_page=100")
@@ -36,11 +48,90 @@ def verify(number, frontend, backend, get=api):
     return valid[0]
 
 
+def verify(number, frontend, backend, get=api):
+    heads = protected_heads(get)
+    if heads != {"main": frontend, "backend-main": backend}:
+        raise ValueError("候选已过期或提交号不完整")
+    return artifact_for(number, heads, get)
+
+
+def application_path(branch, path):
+    if path.lower().endswith((".md", ".rst", ".adoc")):
+        return False
+    if {"docs", ".github", "script", "scripts", "deploy", "test", "tests"} & set(path.split("/")):
+        return False
+    if branch == "main":
+        return path == "project.config.json" or path.startswith("miniprogram/")
+    if branch != "backend-main" or not path.startswith("平台程序/"):
+        return False
+    relative = path.removeprefix("平台程序/")
+    if relative.startswith("admin-ui/"):
+        ui = relative.removeprefix("admin-ui/")
+        return ui.startswith(("src/", "public/", "build/", "vendor/", "types/")) or ui in {
+            "index.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+            "postcss.config.js", "vite.config.ts", "uno.config.ts", "tsconfig.json",
+        }
+    return relative == "pom.xml" or (
+        relative.startswith(("yudao-", "platform/", "domains/", "design-capability-api/"))
+        and ("/src/main/" in relative or relative.endswith("/pom.xml")))
+
+
+def has_application_change(branch, sha, get):
+    # GitHub's commit endpoint limits the diff to 3,000 files. Never assume a truncated diff is empty.
+    for page in range(1, 31):
+        data = get(f"commits/{sha}?per_page=100&page={page}")
+        if data["sha"] != sha or not isinstance(data["files"], list):
+            raise ValueError("无法核对本次提交差异")
+        for change in data["files"]:
+            if (application_path(branch, change["filename"])
+                    or application_path(branch, change.get("previous_filename", ""))):
+                return True
+        if len(data["files"]) < 100:
+            return False
+    raise ValueError("变更文件过多，无法确认完整差异，请人工核对")
+
+
+def automatic(number, branch, sha, trusted_main, get=api):
+    heads = protected_heads(get)
+    if branch not in heads or heads[branch] != sha or heads["main"] != trusted_main:
+        raise ValueError("触发版本或控制工作流已过期")
+    artifact = artifact_for(number, heads, get, source=branch)
+    if not has_application_change(branch, sha, get):
+        return None
+    mode = "wechat" if branch == "main" else "deploy"
+    return mode, heads["main"], heads["backend-main"], artifact
+
+
+def report(summary, number, mode, frontend, backend, artifact):
+    print("## 发布候选\n", file=summary)
+    print(f"- MODE {mode} · {SCOPES[mode]}", file=summary)
+    print(f"- PAIR_RUN [{number}](https://github.com/{REPO}/actions/runs/{number})", file=summary)
+    print(f"- FRONTEND {frontend}\n- BACKEND {backend}", file=summary)
+    print("- Artifact", artifact["id"], artifact["digest"], file=summary)
+    print("\n这里列出当前受保护主线和工件元数据。云端还会核验包内实际配对、验收记录及生产状态，执行结果以服务器回执为准。", file=summary)
+
+
+def main(env, get=api):
+    number = env["PAIR_RUN"]
+    if env["GITHUB_EVENT_NAME"] == "workflow_run":
+        candidate = automatic(number, env["SOURCE_BRANCH"], env["SOURCE_SHA"], env["GITHUB_SHA"], get)
+    elif env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+        frontend, backend = env["FRONTEND"], env["BACKEND"]
+        candidate = env["MODE"], frontend, backend, verify(number, frontend, backend, get)
+    else:
+        raise ValueError("不支持的事件")
+    with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary, \
+            open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        if candidate is None:
+            print("无应用变更，已跳过生产发布", file=summary)
+            print("approve=false", file=output)
+            return
+        report(summary, number, *candidate)
+        mode = candidate[0]
+        if env["GITHUB_EVENT_NAME"] == "workflow_run":
+            print(f"label=production · {SCOPES[mode]} · 构建 {number}", file=output)
+        print("approve=false" if mode == "preflight" else "approve=true", file=output)
+
+
 if __name__ == "__main__":
-    artifact = verify(os.environ["PAIR_RUN"], os.environ["FRONTEND"], os.environ["BACKEND"])
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-        print("## 发布候选\n", file=summary)
-        for field in ("MODE", "PAIR_RUN", "FRONTEND", "BACKEND"):
-            print(f"- {field} {os.environ[field]}", file=summary)
-        print("- Artifact", artifact["id"], artifact["digest"], file=summary)
-        print("\n这里只核对构建来源。云端还会校验实际版本、验收记录及生产状态，执行结果以服务器回执为准。", file=summary)
+    main(os.environ)
