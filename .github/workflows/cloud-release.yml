@@ -1,0 +1,77 @@
+name: V3 cloud release request
+run-name: >-
+  ${{ github.event_name == 'workflow_run'
+      && format('V3 queue {0} {1} {2}', github.event.workflow_run.id, github.event.workflow_run.head_branch, github.event.workflow_run.head_sha)
+      || format('V3 {0} {1} {2} {3}', inputs.mode, inputs.pair_run, inputs.frontend, inputs.backend) }}
+
+on:
+  workflow_run:
+    workflows: [Paired frontend/backend verification, Paired release rehearsal]
+    branches: [main, backend-main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: 预检、后端与管理台、微信开发版或联合发布
+        options: [preflight, deploy, wechat, combined]
+        default: preflight
+        required: true
+      pair_run:
+        type: string
+        description: 已通过的主线配对运行编号
+        required: true
+      frontend:
+        type: string
+        description: main 完整提交号
+        required: true
+      backend:
+        type: string
+        description: backend-main 完整提交号
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'phlong026/zhongshu-ai-platform-v3' && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && github.actor_id == github.event.repository.owner.id) ||
+       (github.event_name == 'workflow_run' && github.event.repository.default_branch == 'main' &&
+        github.ref_protected && github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.id == github.event.repository.id &&
+        (github.event.workflow_run.head_branch == 'main' || github.event.workflow_run.head_branch == 'backend-main')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      approve: ${{ steps.gate.outputs.approve }}
+      label: ${{ steps.gate.outputs.label }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate protected heads and candidate source
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          PAIR_RUN: ${{ github.event.workflow_run.id || inputs.pair_run }}
+          SOURCE_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+          FRONTEND: ${{ inputs.frontend }}
+          BACKEND: ${{ inputs.backend }}
+        run: python3 -I -B scripts/team/release_gate.py
+  approve:
+    needs: check
+    if: needs.check.outputs.approve == 'true'
+    name: ${{ needs.check.outputs.label || 'approve' }}
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Record approved request
+        run: echo '生产请求已批准，实际执行结果请核对服务器回执。' >> "$GITHUB_STEP_SUMMARY"
