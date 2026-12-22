@@ -88,12 +88,14 @@ public class FinProjectAccountingService {
           SELECT r.id,r.name,r.received_date,a.contract_cents AS amount
           FROM rs r JOIN contract_receipt_claims a ON a.company_id=r.company_id AND a.receipt_id=r.id
           JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
+            -- rs 已核对申报工程、客户和合同。工程尚未绑定合同时，按原申报工程归集已确认的分期款。
+            OR (p.sale_contract_id IS NULL AND r.project_id=p.id AND r.source_type='business'
+                AND r.source_ref LIKE 'sale:%' AND a.contract_id IS NOT NULL)
           WHERE r.received_date<=(SELECT today FROM cfg)
         ), contract_refunds AS (
           SELECT f.id,f.date,fa.contract_cents AS amount
           FROM fs f JOIN contract_refund_claims fa ON fa.company_id=f.company_id AND fa.refund_id=f.id
-          JOIN contract_receipt_claims a ON a.company_id=f.company_id AND a.receipt_id=f.receipt_id
-          JOIN chosen p ON a.contract_id=p.sale_contract_id OR (a.contract_id IS NULL AND a.engineering_project_id=p.id)
+          -- 退款按原收款的归属及截止日处理，避免再次根据当前合同绑定筛掉申报工程。
           WHERE f.date<=(SELECT today FROM cfg) AND EXISTS (SELECT 1 FROM contract_receipts r WHERE r.id=f.receipt_id)
         ), cost_categories AS (
           SELECT category,sum(amount_cents) AS amount FROM (
