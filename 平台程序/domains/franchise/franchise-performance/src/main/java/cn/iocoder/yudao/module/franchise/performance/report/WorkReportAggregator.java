@@ -9,7 +9,7 @@ import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import java.util.HashSet;
 import org.springframework.beans.factory.annotation.Autowired;
 import cn.iocoder.yudao.module.franchise.performance.content.HomeMetricsService;
-import cn.iocoder.yudao.module.franchise.api.EmployeeRecoverySql;
+import cn.iocoder.yudao.module.franchise.api.CashAttributionSql;
 import cn.iocoder.yudao.module.franchise.api.MaterialPayableReviewSql;
 import cn.iocoder.yudao.module.franchise.performance.content.PerfOperatingService;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
@@ -661,6 +661,9 @@ public class WorkReportAggregator {
         Long unpostedExpense = longOrNull(stock, "unpostedExpenseCents");
 
         String health = healthFin(overdueDueCount, reimbursements, incomplete, unassigned);
+        if (HEALTH_GREEN.equals(health) && (receivable == null || payable == null || soonPayable == null)) {
+            health = HEALTH_UNKNOWN;
+        }
         String summary = summarizeFin(period.reportType(), received, paid, net,
                 overdueDueCount, overdueDueCents, reimbursements, unassigned);
 
@@ -672,17 +675,20 @@ public class WorkReportAggregator {
                         overdueDueCount != null && overdueDueCount > 0 ? "red" : "brand", null)
         );
 
+        var dueMetric = moneyMetric("dueReceipt", "到期待收", dueReceipt, "",
+                overdueDueCount == null ? "" : "其中逾期 " + overdueDueCount + " 笔",
+                overdueDueCount != null && overdueDueCount > 0 ? "red" : "", overdueDueCount);
+        dueMetric.put("overdueCentsExact", overdueDueCents == null ? null : overdueDueCents.toString());
+        dueMetric.put("overdueCount", overdueDueCount);
         List<Map<String, Object>> metrics = List.of(
                 moneyMetric("received", "已登记收款", received, formatMoneyDelta(received, longOrNull(prv, "receivedCents")), "", "green", null),
                 moneyMetric("paid", "已登记付款", paid, formatMoneyDelta(paid, longOrNull(prv, "paidCents")), "", "", null),
                 moneyMetric("net", "收支净额", net, formatMoneyDelta(net, prevNet), "", "brand", null),
                 moneyMetric("clientRefund", "客户退款", clientRefund, "", "", "", null),
                 moneyMetric("expenseRefund", "支出退回", expenseRefund, "", "", "", null),
-                moneyMetric("receivable", "待收余额", receivable, "", "当前存量", "", null),
-                moneyMetric("dueReceipt", "到期待收", dueReceipt, "",
-                        overdueDueCount == null ? "" : "其中逾期 " + overdueDueCount + " 笔",
-                        overdueDueCount != null && overdueDueCount > 0 ? "red" : "", overdueDueCount),
-                moneyMetric("payable", "待付余额", payable, "", "当前存量", "", null),
+                moneyMetric("receivable", "待收余额", receivable, "", receivable == null ? "含待核实期次" : "截至统计日", "", null),
+                dueMetric,
+                moneyMetric("payable", "待付余额", payable, "", payable == null ? "历史金额待核实" : "截至统计日", "", null),
                 moneyMetric("soonPayable", "近期需付(7天)", soonPayable, "", "", "amber", null),
                 moneyMetric("unpostedExpense", "待挂账费用", unpostedExpense, "", "当前存量", "", null),
                 countMetric("verify", "待核实收款", verify, "笔", "", "", ""),
@@ -718,7 +724,7 @@ public class WorkReportAggregator {
         }
 
         String cutoffNote = "口径：北京时间 " + period.startDate() + " ～ " + period.endDateExclusive()
-                + "（不含末日）· 财务已登记/已核实净口径（不含内部转账）";
+                + "（不含末日）· 净收支不含内部转账。应收、应付截至 " + period.asOf() + "，资料、挂账和归属按生成时存量";
         String sig = signature(JsonUtils.toJsonString(Map.of(
                 "line", LINE_FIN, "period", period.periodKey(), "metrics", metrics, "alerts", alerts, "sections", sections)));
         return new AggregatedReport(LINE_FIN, period, health, SUMMARY_SOURCE_TEMPLATE, summary,
@@ -756,61 +762,36 @@ public class WorkReportAggregator {
     private Map<String, Object> finCurrentStock(long orgId, LocalDate today) {
         String sql = """
                 WITH cfg AS (SELECT ?::bigint org, ?::date today),
-                valid_refunds AS (SELECT * FROM fr_fin_refund WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND replaced_by_id IS NULL AND NOT deleted),
-                receipts AS (SELECT * FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)),
-                signed_history AS (
-                  SELECT c.id, c.company_id, c.customer_id
-                  FROM fr_sale_contract c
-                  WHERE c.company_id=(SELECT org FROM cfg) AND NOT c.deleted AND c.status='SIGNED' AND c.signed_date<=(SELECT today FROM cfg)
-                ),
-                sale_terms AS (
-                  SELECT s.id, s.company_id, s.contract_id, s.amount_cents, s.due_date
-                  FROM signed_history c JOIN fr_sale_payment_stage s ON s.contract_id=c.id AND s.company_id=c.company_id AND NOT s.deleted
-                ),
-                stage_cash AS (%s),
                 debts AS (
-                  SELECT s.due_date AS date, GREATEST(0, s.amount_cents - COALESCE(n.collected,0))::bigint AS amount
-                  FROM sale_terms s LEFT JOIN stage_cash n ON n.company_id=s.company_id AND n.contract_id=s.contract_id AND n.stage_id=s.id
+                  SELECT due_date AS date, CASE WHEN collected_cents IS NOT NULL
+                    THEN GREATEST(0,amount_cents-collected_cents) END AS amount
+                  FROM (%s) receivables
                 ),
-                obligations AS (
-                  SELECT q.id, q.source_type, q.due_date AS date,
-                    (CASE WHEN q.source_type='reimbursement' THEN COALESCE((SELECT m.amount_cents
-                      - COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id AND f.funding_type='EMPLOYEE'),0)
-                      + %s
-                      FROM fr_fin_payment m WHERE m.id::text=q.source_ref AND m.company_id=q.company_id AND m.status='已核实' AND m.funding_type='EMPLOYEE' AND NOT m.deleted),0)
-                    ELSE q.total_cents END
-                    - COALESCE((SELECT sum(LEAST(m.amount_cents-COALESCE(m.pending_link_cents,0), m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM valid_refunds f WHERE f.payment_id=m.id),0)))
-                      FROM fr_fin_payment m WHERE m.payable_id=q.id AND m.company_id=q.company_id AND m.status='已核实' AND NOT m.deleted),0))::bigint AS amount
-                  FROM fr_fin_payable q WHERE q.company_id=(SELECT org FROM cfg) AND NOT q.deleted AND q.status<>'已作废'
-                )
+                obligations AS (%s),
+                originals AS (%s)
                 SELECT
-                  (SELECT COALESCE(sum(amount),0) FROM debts WHERE amount>0) AS receivable_cents,
+                  (SELECT CASE WHEN count(*)=count(amount) THEN COALESCE(sum(amount),0) END FROM debts) AS receivable_cents,
                   (SELECT COALESCE(sum(amount),0) FROM debts WHERE amount>0 AND date<=(SELECT today FROM cfg)) AS due_receipt_cents,
                   (SELECT count(*) FROM debts WHERE amount>0 AND date<(SELECT today FROM cfg)) AS overdue_due_count,
                   (SELECT COALESCE(sum(amount),0) FROM debts WHERE amount>0 AND date<(SELECT today FROM cfg)) AS overdue_due_cents,
-                  (SELECT COALESCE(sum(amount),0) FROM obligations WHERE amount>0) AS payable_cents,
-                  (SELECT COALESCE(sum(o.amount),0) FROM obligations o JOIN fr_fin_payable q ON q.id=o.id AND q.company_id=(SELECT org FROM cfg)
-                      WHERE o.amount>0 AND %s IS NULL AND o.date<=(SELECT today+6 FROM cfg)) AS soon_payable_cents,
-                  (SELECT count(*) FROM obligations WHERE amount>0 AND source_type='reimbursement') AS reimbursements,
+                  (SELECT CASE WHEN count(*)=count(due) THEN COALESCE(sum(due) FILTER (WHERE due>0),0) END FROM obligations) AS payable_cents,
+                  (SELECT CASE WHEN count(*)=count(o.due) THEN COALESCE(sum(o.due) FILTER (WHERE o.due>0),0) END
+                     FROM obligations o JOIN fr_fin_payable q ON q.id=o.id AND q.company_id=(SELECT org FROM cfg)
+                     WHERE %s IS NULL AND o.due_date<=(SELECT today+6 FROM cfg)) AS soon_payable_cents,
+                  (SELECT count(*) FROM obligations WHERE due>0 AND source_type='reimbursement') AS reimbursements,
                   (SELECT COALESCE(sum(e.amount_cents),0) FROM fr_eng_expense e
                       WHERE e.company_id=(SELECT org FROM cfg) AND e.status='REGISTERED' AND e.payable_id IS NULL) AS unposted_expense_cents,
                   (SELECT count(*) FROM fr_sale_collection_declaration d
                       WHERE d.company_id=(SELECT org FROM cfg) AND d.status='PENDING') AS verify_count,
-                  ((SELECT count(*) FROM receipts r WHERE r.status='已登记' AND NOT r.deleted
-                      AND (r.voucher_file_id IS NULL OR (COALESCE(r.method,'bank')<>'cash' AND NULLIF(trim(r.transaction_no),'') IS NULL)))
-                   + (SELECT count(*) FROM fr_fin_payment m WHERE m.company_id=(SELECT org FROM cfg) AND m.status='已核实' AND m.funding_type='COMPANY' AND NOT m.deleted
-                      AND (m.voucher_file_id IS NULL OR NULLIF(trim(m.transaction_no),'') IS NULL))
-                   + (SELECT count(*) FROM valid_refunds f WHERE (f.refund_direction='client' OR f.funding_type='COMPANY')
-                      AND (f.voucher_file_id IS NULL OR NULLIF(trim(f.transaction_no),'') IS NULL))) AS incomplete_count,
-                  (SELECT count(*) FROM receipts r WHERE r.status='已登记' AND NOT r.deleted AND %s
-                      AND r.project_id IS NULL AND r.customer_id IS NULL AND r.source_type IN ('manual','business','engineering')) AS unassigned_count
-                """.formatted(
-                ContractCashSql.STAGE_NET_AT_CUTOFF,
-                EmployeeRecoverySql.CURRENT,
-                MATERIAL_REVIEW_ID,
-                EXTERNAL_RECEIPT
-        );
-        Map<String, Object> row = jdbc.queryForMap(sql, orgId, today);
+                  (SELECT count(*) FROM originals o LEFT JOIN fr_fin_receipt r ON o.type='RECEIPT'
+                      AND r.company_id=(SELECT org FROM cfg) AND r.id=o.receipt_id
+                      WHERE o.voucher_file_id IS NULL OR
+                        (COALESCE(r.method,'bank')<>'cash' AND NULLIF(trim(o.transaction_no),'') IS NULL)) AS incomplete_count,
+                  (SELECT count(*) FROM originals WHERE group_type='UNASSIGNED') AS unassigned_count
+                """.formatted(PerfOperatingService.RECEIPT_BALANCES, PerfOperatingService.PAYMENT_BALANCES,
+                CashAttributionSql.CASH + "SELECT * FROM cash", MATERIAL_REVIEW_ID);
+        Map<String, Object> row = jdbc.queryForMap(sql, orgId, today, orgId, today, orgId, today,
+                orgId, today, today.plusDays(1), today);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("receivableCents", toLong(row.get("receivable_cents")));
         out.put("dueReceiptCents", toLong(row.get("due_receipt_cents")));
@@ -828,50 +809,55 @@ public class WorkReportAggregator {
 
     @SuppressWarnings("unchecked")
     private void appendMonthlyFinanceAnalytics(long orgId, String periodMonth, List<Map<String, Object>> sections) {
-        try {
-            PostSnapshot synthetic = new PostSnapshot(0L, 0L, orgId, "store", "boss", null, true, Set.of());
-            Map<String, Object> analytics = operating.analytics(synthetic, periodMonth);
-            Object trendObj = analytics.get("trend");
-            if (trendObj instanceof List<?> trendList && !trendList.isEmpty()) {
-                long maxVal = 1L;
-                for (Object item : trendList) {
-                    if (item instanceof Map<?, ?> m) {
-                        maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("incomeCents"))));
-                        maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("paidCents"))));
-                    }
+        PostSnapshot synthetic = new PostSnapshot(0L, 0L, orgId, "store", "boss", null, true, Set.of());
+        Map<String, Object> analytics = operating.analytics(synthetic, periodMonth);
+        Object trendObj = analytics.get("trend");
+        if (trendObj instanceof List<?> trendList && !trendList.isEmpty()) {
+            long maxVal = 1L;
+            for (Object item : trendList) {
+                if (item instanceof Map<?, ?> m) {
+                    maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("incomeCents"))));
+                    maxVal = Math.max(maxVal, Math.abs(toLongOrZero(m.get("paidCents"))));
                 }
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (Object item : trendList) {
-                    if (!(item instanceof Map<?, ?> m)) continue;
-                    String p = String.valueOf(m.get("period"));
-                    long inc = toLongOrZero(m.get("incomeCents"));
-                    long paid = toLongOrZero(m.get("paidCents"));
-                    Map<String, Object> r = new LinkedHashMap<>();
-                    r.put("key", p);
-                    r.put("label", p.length() >= 7 ? p.substring(5, 7) + "月" : p);
-                    r.put("incomeWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(inc) * 100.0 / maxVal)));
-                    r.put("paidWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(paid) * 100.0 / maxVal)));
-                    r.put("incomeText", "收 " + formatMoney(inc));
-                    r.put("paidText", "支 " + formatMoney(paid));
-                    rows.add(r);
-                }
-                sections.add(section("trend6m", "近 6 个月收支趋势", "bars", "复用经营分析同源口径", rows));
             }
-            Object agingObj = analytics.get("receivableAging");
-            if (agingObj instanceof Map<?, ?> aging) {
-                Map<String, Long> a = (Map<String, Long>) aging;
-                sections.add(section("aging", "应收账龄分布", "table", "截至期末", List.of(
-                        tableRow("notDue", "未到期", formatMoney(a.get("notDue")), ""),
-                        tableRow("d1_30", "逾期 1-30 天", formatMoney(a.get("d1_30")), ""),
-                        tableRow("d31_60", "逾期 31-60 天", formatMoney(a.get("d31_60")), ""),
-                        tableRow("d61_90", "逾期 61-90 天", formatMoney(a.get("d61_90")), ""),
-                        tableRow("d90Plus", "逾期 90 天以上", formatMoney(a.get("d90Plus")), ""),
-                        tableRow("undated", "未约定到期日", formatMoney(a.get("undated")), "")
-                )));
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (Object item : trendList) {
+                if (!(item instanceof Map<?, ?> m)) continue;
+                String p = String.valueOf(m.get("period"));
+                long inc = toLongOrZero(m.get("incomeCents"));
+                long paid = toLongOrZero(m.get("paidCents"));
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("key", p);
+                r.put("label", p.length() >= 7 ? p.substring(5, 7) + "月" : p);
+                r.put("incomeWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(inc) * 100.0 / maxVal)));
+                r.put("paidWidth", maxVal == 0 ? 0 : (int) Math.min(100, Math.round(Math.abs(paid) * 100.0 / maxVal)));
+                r.put("incomeText", "收 " + formatMoney(inc));
+                r.put("paidText", "支 " + formatMoney(paid));
+                rows.add(r);
             }
-        } catch (Exception ignored) {
-            // 经营分析不可用时不阻断基础财务报告生成
+            sections.add(section("trend6m", "近 6 个月收支趋势", "bars", "复用经营分析同源口径", rows));
         }
+        appendAging(sections, "aging", "应收账龄分布", analytics.get("receivableAging"));
+        var totals = (Map<String, Object>) analytics.get("totals");
+        boolean pending = toLongOrZero(totals.get("payableHistoryUnverifiedCount")) > 0;
+        appendAging(sections, "payableAging", "应付账龄分布", pending ? null : analytics.get("payableAging"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void appendAging(List<Map<String, Object>> sections, String key, String title, Object buckets) {
+        if (!(buckets instanceof Map<?, ?> aging)) {
+            sections.add(section(key, title, "table", "历史期次待核实，暂不展示合计", List.of()));
+            return;
+        }
+        Map<String, Long> a = (Map<String, Long>) aging;
+        sections.add(section(key, title, "table", "截至统计日", List.of(
+                tableRow("notDue", "未到期", formatMoney(a.get("notDue")), ""),
+                tableRow("d1_30", "逾期 1-30 天", formatMoney(a.get("d1_30")), ""),
+                tableRow("d31_60", "逾期 31-60 天", formatMoney(a.get("d31_60")), ""),
+                tableRow("d61_90", "逾期 61-90 天", formatMoney(a.get("d61_90")), ""),
+                tableRow("d90Plus", "逾期超过 90 天", formatMoney(a.get("d90Plus")), ""),
+                tableRow("undated", "未约定到期日", formatMoney(a.get("undated")), "")
+        )));
     }
 
     // ===================== 构造辅助方法 =====================

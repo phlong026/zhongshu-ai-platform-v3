@@ -116,4 +116,38 @@ class WorkReportMetricsPgIntegrationTest extends FranchisePgIntegrationTest {
             TenantContextHolder.clear();
         }
     }
+
+    @Test
+    void legacyAgreementsCountTowardsBalanceOnlyAndUncertainLinksNeverBecomeZero() {
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status) VALUES (1,1,'旧项目','IN_PROGRESS')");
+        jdbc.update("INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents,create_time) VALUES (1,1,1,'START',1234500,now())");
+        var finance = aggregator.aggregateOrg(1,"FIN",day);
+        assertThat(metric(finance,"receivable").get("centsExact")).isEqualTo("1234500");
+        assertThat(metric(finance,"dueReceipt")).containsEntry("centsExact","0")
+                .containsEntry("overdueCentsExact","0").containsEntry("overdueCount",0L);
+        jdbc.update("INSERT INTO fr_eng_collection(company_id,project_id,stage,amount_cents,receipt_id,occurred_at) VALUES (1,1,'START',500,77,?)",today);
+        var uncertain = aggregator.aggregateOrg(1,"FIN",day);
+        assertThat(metric(uncertain,"receivable")).containsEntry("known",false).containsEntry("centsExact",null);
+        assertThat(uncertain.healthStatus()).isNotEqualTo("GREEN");
+    }
+
+    @Test
+    void currentCashClassifiesCompanyReceiptsAndUnassignedPaymentsAndRefunds() {
+        jdbc.update("INSERT INTO fr_fin_receipt(id,company_id,source_type,category,status,amount_cents,received_date) VALUES (1,1,'manual','其他收入','已登记',1000,?)",today);
+        jdbc.update("INSERT INTO fr_fin_payable(id,company_id,source_type,total_cents) VALUES (1,1,'manual',500)");
+        jdbc.update("INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,funding_type,status,pay_date) VALUES (2,1,1,500,'COMPANY','已核实',?)",today);
+        jdbc.update("INSERT INTO fr_fin_refund(id,company_id,payment_id,refund_direction,funding_type,status,amount_cents,date) VALUES (3,1,2,'expense','COMPANY','已核实',50,?)",today);
+        assertThat(metric(aggregator.aggregateOrg(1,"FIN",day),"unassigned").get("total")).isEqualTo(2L);
+    }
+
+    @Test
+    void monthEndOutstandingAndAgingIgnoreLaterPayment() {
+        var past = WorkReportPeriod.resolve("MONTHLY",null,today).previous();
+        jdbc.update("INSERT INTO fr_fin_payable(id,company_id,source_type,total_cents,business_date,due_date) VALUES (1,1,'manual',500,?,?)",past.startDate(),past.asOf().minusDays(1));
+        jdbc.update("INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,funding_type,status,pay_date) VALUES (2,1,1,500,'COMPANY','已核实',?)",today);
+        var report = aggregator.aggregateOrg(1,"FIN",past);
+        assertThat(metric(report,"payable").get("centsExact")).isEqualTo("500");
+        assertThat(rows(report,"payableAging").get(1).get("value")).isEqualTo(WorkReportEngine.formatMoney(500L));
+        assertThat(metric(aggregator.aggregateOrg(1,"FIN",day),"payable").get("centsExact")).isEqualTo("0");
+    }
 }
