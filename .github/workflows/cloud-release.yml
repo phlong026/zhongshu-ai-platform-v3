@@ -1,0 +1,55 @@
+name: V3 cloud release request
+run-name: V3 ${{ inputs.mode }} ${{ inputs.pair_run }} ${{ inputs.frontend }} ${{ inputs.backend }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        description: 预检、后端与管理台、微信开发版或联合发布
+        options: [preflight, deploy, wechat, combined]
+        default: preflight
+        required: true
+      pair_run:
+        type: string
+        description: 已通过的主线配对运行编号
+        required: true
+      frontend:
+        type: string
+        description: main 完整提交号
+        required: true
+      backend:
+        type: string
+        description: backend-main 完整提交号
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    if: github.repository == 'phlong026/zhongshu-ai-platform-v3' && github.ref == 'refs/heads/main' && github.actor_id == github.event.repository.owner.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate protected heads and candidate source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          PAIR_RUN: ${{ inputs.pair_run }}
+          FRONTEND: ${{ inputs.frontend }}
+          BACKEND: ${{ inputs.backend }}
+        run: python3 -I -B scripts/team/release_gate.py
+  approve:
+    needs: check
+    if: inputs.mode != 'preflight'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Record approved request
+        run: echo '生产请求已批准，实际执行结果请核对服务器回执。' >> "$GITHUB_STEP_SUMMARY"

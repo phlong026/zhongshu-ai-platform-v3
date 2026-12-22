@@ -27,6 +27,8 @@ jobs:
           cache: npm
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
+      - name: Check worktree sync, PR policy and cloud release requests
+        run: python3 -I -B -m unittest discover -s scripts/team
       - name: Run all automated mini program checks
         run: npm run check
       - name: Check integrated workbenches and package limits
