@@ -1,5 +1,9 @@
 import unittest
-from io import StringIO
+import hashlib
+import json
+import zipfile
+from io import BytesIO, StringIO
+from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -16,12 +20,49 @@ class GateTest(unittest.TestCase):
                              path=".github/workflows/paired-release.yml",
                              status="completed", conclusion="success")
         self.pack = dict(name="delivery-lite", id=33, expired=False, digest="sha256:" + "1" * 64)
+        mock = patch.object(gate.subprocess, "run", side_effect=self.download)
+        self.fetch = mock.start()
+        self.addCleanup(mock.stop)
+        self.bundle(FRONT, BACK)
         self.data = {
             "branches/main": {"protected": True, "commit": {"sha": FRONT}},
             "branches/backend-main": {"protected": True, "commit": {"sha": BACK}},
             "actions/runs/17": self.run_info,
             "actions/runs/17/artifacts?per_page=100": {"total_count": 1, "artifacts": [self.pack]},
         }
+
+    def bundle(self, front, back):
+        stream = BytesIO()
+        with zipfile.ZipFile(stream,"w") as archive:
+            for name in ("manifest.json", "acceptance.json"):
+                archive.writestr(name, json.dumps(dict(frontendCommit=front, backendCommit=back)))
+        self.zip = stream.getvalue()
+        self.pack.update(size_in_bytes=len(self.zip),digest="sha256:"+hashlib.sha256(self.zip).hexdigest())
+
+    def download(self, args, **options):
+        self.assertTrue(args[-1].endswith("/actions/artifacts/33/zip"))
+        self.assertLessEqual(options["timeout"],180)
+        options["stdout"].write(self.zip)
+
+    def test_stale_untriggered_side_is_rejected_for_both_modes(self):
+        for branch, trigger, front, back in (("main", FRONT, FRONT, "c"*40),
+                                             ("backend-main", BACK, "d"*40, BACK)):
+            self.run_info.update(head_branch=branch,head_sha=trigger)
+            self.bundle(front,back)
+            self.diff(trigger,{"filename":"miniprogram/app.js" if branch=="main" else "平台程序/admin-ui/src/a.ts"})
+            with self.assertRaises(ValueError):
+                self.check()
+            with self.assertRaises(ValueError):
+                self.queue(branch,trigger)
+
+    def test_digest_mismatch_and_unauthenticated_extra_bytes_fail_closed(self):
+        self.pack.update(digest="sha256:"+"0"*64)
+        with self.assertRaises(ValueError):
+            self.check()
+        self.bundle(FRONT,BACK)
+        self.zip += b"extra"
+        with self.assertRaises(ValueError):
+            self.check()
 
     def check(self):
         return gate.verify("17", FRONT, BACK, self.data.__getitem__)

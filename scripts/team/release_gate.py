@@ -1,8 +1,11 @@
-"""Validate mainline metadata before production approval. Never open the package."""
+"""Bind each approval to the two verified commits. Never execute or extract the package."""
+import hashlib
 import json
 import os
 import re
 import subprocess
+import tempfile
+import zipfile
 
 REPO = "phlong026/zhongshu-ai-platform-v3"
 SCOPES = {
@@ -29,6 +32,41 @@ def protected_heads(get):
     return heads
 
 
+def unique(pairs):
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("配对记录存在重复字段")
+    return record
+
+
+def verify_pair(item, heads):
+    # GitHub records only the triggering branch. Read the other frozen SHA from
+    # the digest-bound evidence, without extracting the ZIP into the workspace.
+    size = item["size_in_bytes"]
+    if type(item["id"]) is not int or item["id"] <= 0 or not 0 < size <= 512 * 1024**2:
+        raise ValueError("制品编号或体积异常")
+    path = f"repos/{REPO}/actions/artifacts/{item['id']}/zip"
+    with tempfile.TemporaryFile() as file:
+        subprocess.run(["gh", "api", "--hostname", "github.com", path], stdout=file,
+                       stderr=subprocess.DEVNULL, check=True, timeout=150)
+        if file.tell() != size:
+            raise ValueError("制品大小与 GitHub 记录不符")
+        file.seek(0)
+        digest = hashlib.sha256()
+        while chunk := file.read(1024**2):
+            digest.update(chunk)
+        if "sha256:" + digest.hexdigest() != item["digest"]:
+            raise ValueError("制品摘要与 GitHub 记录不符")
+        with zipfile.ZipFile(file) as bundle:
+            for name in ("manifest.json", "acceptance.json"):
+                entries = [i for i in bundle.infolist() if i.filename == name]
+                if len(entries) != 1 or entries[0].orig_filename != name or not 0 < entries[0].file_size <= 8 * 1024**2:
+                    raise ValueError("配对证据缺失、重复或过大")
+                record = json.loads(bundle.read(entries[0]), object_pairs_hook=unique)
+                if (record["frontendCommit"], record["backendCommit"]) != (heads["main"], heads["backend-main"]):
+                    raise ValueError("制品中的前后端版本与当前主线不一致")
+
+
 def artifact_for(number, heads, get, source=None):
     if not re.fullmatch("[1-9][0-9]{0,17}", number):
         raise ValueError("需要有效的构建运行编号")
@@ -45,6 +83,11 @@ def artifact_for(number, heads, get, source=None):
     if (len(valid) != 1 or data["total_count"] != len(data["artifacts"]) or valid[0]["expired"]
             or not re.fullmatch("sha256:[0-9a-f]{64}", valid[0]["digest"])):
         raise ValueError("构建包缺失、过期、重复或没有摘要")
+    if source is not None and not has_application_change(source, heads[source], get):
+        return None
+    verify_pair(valid[0], heads)
+    if protected_heads(get) != heads:
+        raise ValueError("验证期间主线已更新")
     return valid[0]
 
 
@@ -96,7 +139,7 @@ def automatic(number, branch, sha, trusted_main, get=api):
     if branch not in heads or heads[branch] != sha or heads["main"] != trusted_main:
         raise ValueError("触发版本或控制工作流已过期")
     artifact = artifact_for(number, heads, get, source=branch)
-    if not has_application_change(branch, sha, get):
+    if artifact is None:
         return None
     mode = "wechat" if branch == "main" else "deploy"
     return mode, heads["main"], heads["backend-main"], artifact
@@ -108,7 +151,7 @@ def report(summary, number, mode, frontend, backend, artifact):
     print(f"- PAIR_RUN [{number}](https://github.com/{REPO}/actions/runs/{number})", file=summary)
     print(f"- FRONTEND {frontend}\n- BACKEND {backend}", file=summary)
     print("- Artifact", artifact["id"], artifact["digest"], file=summary)
-    print("\n这里列出当前受保护主线和工件元数据。云端还会核验包内实际配对、验收记录及生产状态，执行结果以服务器回执为准。", file=summary)
+    print("\n已核对受保护主线、工件摘要及包内两份配对记录。云端仍会复核来源、审批及生产状态，执行结果以服务器回执为准。", file=summary)
 
 
 def main(env, get=api):
