@@ -460,6 +460,8 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     private void insertEngineeringDeclarationEvent(long id,long revision,PostSnapshot actor,long projectId) {
+        // 手工补入的工程事件使用负主键，避开业务命令在同一毫秒生成的正主键。
+        long fixtureEventId = -com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
         jdbc.update("""
             INSERT INTO pf_command_event(id,domain,aggregate_type,aggregate_id,revision,command,org_id,
               actor_user_id,actor_post_id,actor_role_code,payload,payload_hash)
@@ -468,7 +470,7 @@ class SaleContractThreeStageIntegrationTest extends FranchisePgIntegrationTest {
                                       'amountCents',d.amount_cents)::text,repeat('a',64)
             FROM fr_sale_collection_declaration d JOIN fr_sale_payment_stage s ON s.id=d.stage_id
             WHERE d.id=?
-            """,com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),revision,actor.userId(),
+            """,fixtureEventId,revision,actor.userId(),
                 actor.postId(),actor.roleCode(),projectId,id);
     }
 
