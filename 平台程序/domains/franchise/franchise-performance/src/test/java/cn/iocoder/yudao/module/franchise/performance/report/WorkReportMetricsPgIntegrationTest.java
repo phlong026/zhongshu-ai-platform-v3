@@ -201,4 +201,25 @@ class WorkReportMetricsPgIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.update("UPDATE system_users SET status=1 WHERE id=?",ownTeam.userId());
         assertThat(metric(aggregator.aggregatePersonal(lead,"BIZ",day),"publications").get("total")).isEqualTo(1L);
     }
+
+    @Test
+    void replacingLegacyAgreementWithContractStagesDoesNotDoubleTheReceivable() {
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status,sale_contract_id,customer_id) VALUES (1,1,'工程','IN_PROGRESS',5,4)");
+        jdbc.update("INSERT INTO fr_eng_collection_term(id,company_id,project_id,stage,amount_cents,create_time) VALUES (1,1,1,'START',1234500,now())");
+        jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date,total_cents) VALUES (5,1,4,'SIGNED',?,9900)",today.minusDays(4));
+        jdbc.update("INSERT INTO fr_sale_payment_stage(id,company_id,contract_id,amount_cents,due_date,customer_id,stage) VALUES (7,1,5,9900,?,4,'START')",today.minusDays(1));
+        var report = aggregator.aggregateOrg(1,"FIN",day);
+        assertThat(metric(report,"receivable")).containsEntry("centsExact","9900");
+        assertThat(metric(report,"dueReceipt")).containsEntry("overdueCount",1L).containsEntry("overdueCentsExact","9900");
+    }
+
+    @Test
+    void laterRefundOnlyReopensThePayableInItsOwnMonth() {
+        var past = WorkReportPeriod.resolve("MONTHLY",null,today).previous();
+        jdbc.update("INSERT INTO fr_fin_payable(id,company_id,source_type,total_cents,business_date,due_date) VALUES (1,1,'manual',500,?,?)",past.startDate(),past.asOf());
+        jdbc.update("INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,funding_type,status,pay_date) VALUES (2,1,1,500,'COMPANY','已核实',?)",past.asOf());
+        jdbc.update("INSERT INTO fr_fin_refund(id,company_id,payment_id,refund_direction,funding_type,status,amount_cents,date) VALUES (3,1,2,'expense','COMPANY','已核实',50,?)",today);
+        assertThat(metric(aggregator.aggregateOrg(1,"FIN",past),"payable")).containsEntry("centsExact","0");
+        assertThat(metric(aggregator.aggregateOrg(1,"FIN",day),"payable")).containsEntry("centsExact","50");
+    }
 }
