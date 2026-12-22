@@ -54,13 +54,13 @@ public final class WorkReportEngine {
     /** 项目、个人及分组主管按当前岗位实时计算，历史链接也不得绕过范围限制。 */
     public static boolean isPersonalOnly(PostSnapshot post, String line) {
         if (post == null) return false;
-        return isScopedRole(post.roleCode(), post.teamId(), line);
+        return isScopedRole(post.roleCode(), post.teamId(), post.lead(), line);
     }
 
-    static boolean isScopedRole(String role, Long teamId, String line) {
+    static boolean isScopedRole(String role, Long teamId, boolean lead, String line) {
         return switch (line) {
             case LINE_BIZ -> FranchiseRoles.SALES.equals(role)
-                    || (FranchiseRoles.SALES_LEAD.equals(role) && teamId != null);
+                    || (FranchiseRoles.SALES_LEAD.equals(role) && (!lead || teamId != null));
             case LINE_ENG -> FranchiseRoles.ENGINEER.equals(role) || FranchiseRoles.PROJECT_MANAGER.equals(role);
             default -> false;
         };

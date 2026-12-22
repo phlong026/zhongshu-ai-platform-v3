@@ -474,7 +474,7 @@ public class WorkReportSnapshotService {
                 List.of(leadRoleForLine(line), FranchiseRoles.BOSS, FranchiseRoles.OWNER));
         for (StaffOwner r : receivers) {
             // 受限岗位只投递周期提醒，打开时按当前项目或团队重新计算。
-            Long visibleId = isScopedRole(r.roleCode(), r.teamId(), line) ? null : reportId;
+            Long visibleId = isScopedRole(r.roleCode(), r.teamId(), r.lead(), line) ? null : reportId;
             jdbc.update("""
                     INSERT INTO fr_work_report_delivery (
                       id, tenant_id, company_id, report_id, batch_key, report_type, period_key,
@@ -545,17 +545,18 @@ public class WorkReportSnapshotService {
         params.add(tenantId);
         params.addAll(roles);
         return jdbc.query("""
-                SELECT DISTINCT ON (s.user_id) s.user_id, s.role_code, s.team_id, COALESCE(NULLIF(trim(u.nickname),''), '员工 ' || s.user_id) AS name
+                SELECT DISTINCT ON (s.user_id) s.user_id, s.role_code, s.team_id, t.lead, COALESCE(NULLIF(trim(u.nickname),''), '员工 ' || s.user_id) AS name
                 FROM pf_staff_post s
+                JOIN pf_post_template t ON t.role_code=s.role_code
                 JOIN system_users u ON u.id=s.user_id AND u.deleted=0 AND u.status=0
                 WHERE s.org_id=? AND u.tenant_id=? AND s.status='ACTIVE' AND s.role_code IN (%s)
                 ORDER BY s.user_id, (s.role_code IN ('boss','owner')) DESC, s.role_code, s.team_id NULLS LAST
                 """.formatted(placeholders),
-                (rs, i) -> new StaffOwner(rs.getLong("user_id"), rs.getString("role_code"), rs.getObject("team_id", Long.class), rs.getString("name")),
+                (rs, i) -> new StaffOwner(rs.getLong("user_id"), rs.getString("role_code"), rs.getObject("team_id", Long.class), rs.getBoolean("lead"), rs.getString("name")),
                 params.toArray());
     }
 
-    private record StaffOwner(long userId, String roleCode, Long teamId, String name) {
+    private record StaffOwner(long userId, String roleCode, Long teamId, boolean lead, String name) {
     }
 
     private record SnapshotRow(

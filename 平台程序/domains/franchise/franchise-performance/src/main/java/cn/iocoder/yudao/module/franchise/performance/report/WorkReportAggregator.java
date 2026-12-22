@@ -115,7 +115,7 @@ public class WorkReportAggregator {
     private static String visibility(PostSnapshot scope, String owner, String team) {
         if (scope == null) return "";
         String own = owner + "=" + scope.userId();
-        if (!"sales-lead".equals(scope.roleCode()) || scope.teamId() == null || scope.managedTeamIds().isEmpty()) {
+        if (!scope.lead() || !"sales-lead".equals(scope.roleCode()) || scope.teamId() == null || scope.managedTeamIds().isEmpty()) {
             return " AND " + own;
         }
         String teams = scope.managedTeamIds().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
