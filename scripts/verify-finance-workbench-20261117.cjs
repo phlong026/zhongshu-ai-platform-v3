@@ -16,13 +16,16 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  const todoModule={exports:{}};
  vm.runInNewContext(fs.readFileSync('miniprogram/utils/platform-todos-page.js','utf8'),{module:todoModule,
   require:n=>n.endsWith('/http')?http:n.endsWith('/auth')?auth:n.endsWith('/todos')?{list:post=>state.listTodos?state.listTodos(post):Promise.resolve({items:[],actionableCount:0,failedDomains:[]})}:n==='./platform-todos'?require('../miniprogram/utils/platform-todos'):{}});
+ const reportModule={exports:{}};
+ vm.runInNewContext(fs.readFileSync('miniprogram/utils/work-reports-page.js','utf8'),{module:reportModule,
+  require:n=>n.endsWith('/http')?http:n.endsWith('/auth')?auth:n.endsWith('/franchise/reports')?{card:(...args)=>state.readReport?.(...args)}:require('../miniprogram/utils/work-reports')});
  const scopeModule={exports:{}};vm.runInNewContext(fs.readFileSync('miniprogram/utils/api-scope.js','utf8'),{module:scopeModule,require:p=>p.endsWith('/http')?http:auth});
  const call=(kind,args)=>{const value=kind==='reconciliation'?{month:args[0],grossReceiptsCents:state.receipts.length*10000,netReceivedCents:state.receipts.length*10000}:kind==='receipts'?structuredClone(args[0]?state.pendingReceipts||[]:state.receipts):kind==='bankFlows'?structuredClone(state.bankFlows||[]):[];
   const request={kind,args,value};requests.push(request);return state.hold?new Promise((resolve,reject)=>Object.assign(request,{resolve,reject})):Promise.resolve(value);};
  const api=Object.fromEntries(['receipts','payments','refunds','bankFlows','payables','reconciliation'].map(kind=>[kind,(...args)=>call(kind,args)]));
  const req=n=>n==='./month-reconciliation-export'?require('../miniprogram/pages/admin/finance-desk/month-reconciliation-export'):
   n.endsWith('/api/franchise/performance')?{operating:{reconciliation:month=>state.closing(month)}}:
-  n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?todoModule.exports:n.endsWith('/work-reports-page')?{init(){},invalidate(){},load(){return Promise.resolve();}}:n.endsWith('/profile/profile-page')?()=>state.profileController||({onShow(){},onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
+  n.endsWith('/api/http')?http:n.endsWith('/api/auth')?auth:n.endsWith('/api/finance')?api:n.endsWith('/api-scope')?scopeModule.exports:n.endsWith('/finance-workbench-view')?require('../miniprogram/utils/finance-workbench-view'):n.endsWith('/accounting/model')?require('../miniprogram/pages/admin/accounting/model'):n.endsWith('/finance-date')?require('../miniprogram/utils/finance-date'):n.endsWith('/account')?{localDate:()=> '2026-11-27'}:n.endsWith('/platform-finance')?PF:n.endsWith('/finance-desk')?{url:()=>'/finance'}:n.endsWith('/view-container')?{routeValue:v=>v||''}:n.endsWith('/platform-todos-page')?todoModule.exports:n.endsWith('/work-reports-page')?reportModule.exports:n.endsWith('/profile/profile-page')?()=>state.profileController||({onShow(){},onHide(){},onUnload(){}}):n.endsWith('/finance-keyboard')?{start(){},stop(){}}:{};
  vm.runInNewContext(fs.readFileSync('miniprogram/pages/admin/finance-desk/index.js','utf8'),{Page:p=>spec=p,require:req,Date,Promise,console,...timers,wx:{pageScrollTo({complete}={}){complete?.();},showToast(){},...wxOverrides}});
  const page={...spec,__designFinance:true,__platformActions:true,__workbench:true,__journey:true,data:structuredClone(spec.data),
   setData(patch,done){patches.push(structuredClone(patch));for(const[k,v]of Object.entries(patch)){const keys=k.replace(/\[(\d+)\]/g,'.$1').split('.');let d=this.data;for(const key of keys.slice(0,-1))d=d[key]||(d[key]={});d[keys.at(-1)]=v;}if(done)done();},
@@ -30,6 +33,73 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  page.onLoad({view:'flows',tab:'ledger',month:'2026-11'});
  return {page,state,requests,patches,http,api,req,scope:scopeModule.exports,release(start=0){for(const r of requests.slice(start))if(r.resolve)r.resolve(r.value);}};
 }
+
+function financeReportHarness(t){
+ const h=refreshHarness(0), reports=[];
+ h.state.post.orgType='store';
+ h.state.readReport=(line,reportType,periodKey)=>new Promise((resolve,reject)=>reports.push({
+  reportType,reject,ok:summaryText=>resolve({line,reportType,periodKey,summaryText,healthStatus:'GREEN',highlights:[]})
+ }));
+ h.page.onLoad({view:'desk'});h.page.onShow();
+ t.after(()=>h.page.onUnload());
+ return {...h,reports};
+}
+
+test('财务工作报告离开首页作废旧请求，返回刷新所选周期，拒绝访问清空两处卡片',async t=>{
+ const {page,reports}=financeReportHarness(t);
+ assert.equal(reports[0].reportType,'DAILY');
+ page.switchFinReportType({detail:{type:'WEEKLY'}});
+ reports[0].ok('迟到的日报');await tick();
+ assert.equal(page.data.deskHome.finReport.status,'loading');
+ for(const key of ['finance-books','profile']){
+  const pending=reports.at(-1),count=reports.length;
+  page.switchWorkspaceTab({key});pending.ok('离开后才返回');await tick();
+  assert.equal(page.data.finReport.status,'idle');
+  assert.equal(page.data.deskHome.finReport.card,null);
+  page.retryFinReport();assert.equal(reports.length,count);
+  page.switchWorkspaceTab({key:'finance-home'});
+  assert.equal(reports.length,count+1);assert.equal(reports.at(-1).reportType,'WEEKLY');
+ }
+ reports.at(-1).ok('最新周报');await tick();
+ assert.equal(page.data.deskHome.finReport.card.summaryText,'最新周报');
+ page.retryFinReport();page.onHide();reports.at(-1).ok('隐藏后返回');await tick();
+ assert.equal(page.data.finReport.card,null);assert.equal(page.data.deskHome.finReport.card,null);
+ page.onShow();assert.equal(reports.at(-1).reportType,'WEEKLY');
+ reports.at(-1).reject({statusCode:403});await tick();
+ assert.equal(page.data.finReport.status,'idle');assert.equal(page.data.deskHome.finReport.status,'idle');
+});
+
+test('财务工作报告岗位或权限变化后先清空再加载日报，撤权后拒绝迟到响应',async t=>{
+ const {page,state,reports,patches}=financeReportHarness(t);
+ for(const change of [{permissions:['changed']},{postId:'post-2',roleCode:'finance-lead'}]){
+  page.switchFinReportType({detail:{type:'MONTHLY'}});
+  reports.at(-1).ok('旧岗位月报');await tick();
+  assert.equal(page.data.deskHome.finReport.card.summaryText,'旧岗位月报');
+  const start=patches.length;
+  Object.assign(state.post,change);page.onShow();
+  assert.equal(patches.slice(start).some(p=>p.deskHome?.finReport?.card||p['deskHome.finReport']?.card),false);
+  assert.equal(reports.at(-1).reportType,'DAILY');
+ }
+ page.invalidateFinanceAccess({statusCode:403});reports.at(-1).ok('撤权后返回');await tick();
+ assert.equal(page.data.finReport.status,'idle');assert.equal(page.data.deskHome,null);
+ state.post.orgType='headquarters';const count=reports.length;
+ page.onShow();page.retryFinReport();assert.equal(reports.length,count);
+ assert.equal(page.data.deskHome.finReport.card,null);
+});
+
+test('财务工作报告本地返回时核对身份，权限在请求中变化不写回首页',async t=>{
+ const {page,state,reports,patches}=financeReportHarness(t);
+ page.switchFinReportType({detail:{type:'MONTHLY'}});
+ page.switchWorkspaceTab({key:'profile'});
+ state.post.postId='post-2';
+ page.switchWorkspaceTab({key:'finance-home'});
+ assert.equal(reports.length,3);assert.equal(reports.at(-1).reportType,'DAILY');
+ const start=patches.length;
+ state.post.permissions=['changed'];
+ reports.at(-1).ok('权限变化前的日报');await tick();
+ assert.equal(patches.slice(start).some(p=>p['deskHome.finReport']?.card),false);
+ assert.equal(page.data.finReport.status,'idle');assert.equal(page.data.deskHome,null);
+});
 
 test('V3 03 前期账只使用右侧入口，并区别真空、搜索无结果、无权和等待',()=>{
  const file=path.resolve('miniprogram/pages/admin/finance-desk/index.wxml'),root={
