@@ -324,3 +324,31 @@ test('同周期刷新失败保留旧数据，跨日周月失败必须移除上�
     assert.equal(page.data.report.status,'error');
   }
 });
+
+test('同岗位变更团队后，断网不保留原团队卡片，详情不复用原快照编号', async t => {
+  loginReportPost('sales-lead');
+  const post = {...auth.currentApiPost(), teamId:'100'};
+  t.mock.method(auth, 'currentApiPost', () => post);
+  const raw = {id:'93',line:'BIZ',reportType:'DAILY',periodKey:WR.defaultPeriodKey('DAILY'),highlights:[]};
+  const page = makePage();
+  const options = {key:'report', line:'BIZ', api:{card:async()=>raw}};
+  await WRPage.load(page, options);
+  assert.equal(page.data.report.card.id, '93');
+  t.mock.method(reports, 'periods', async () => [raw.periodKey]);
+  const get = t.mock.method(reports, 'getById', async () => raw);
+  t.mock.method(reports, 'detail', async () => ({...raw, id:null, status:'LIVE'}));
+  const detail = detailPage({line:'BIZ', id:'93'});
+  detail.onShow();
+  await tick();
+  detail.onHide();
+  post.teamId='101';
+  options.api.card = async () => { throw Error('offline'); };
+  await WRPage.load(page, options);
+  assert.equal(page.data.report.card, null);
+  detail.onShow();
+  assert.equal(detail.data.detail, null);
+  assert.equal(detail.data.reportId, '');
+  await tick();
+  assert.equal(get.mock.callCount(), 1);
+  assert.match(detail.data.detail.statusText, /实时/);
+});

@@ -4,7 +4,7 @@ const WR = require('../../../utils/work-reports');
 const nav = require('../../../utils/page-navigation');
 
 const currentPost = () => { try { return http.token() ? require('../../../api/auth').currentApiPost() : null; } catch (_) { return null; } };
-const scopeOf = post => [http.sessionGeneration(), post?.tenantId || '', post?.orgId || '', post?.postId || '', post?.roleCode || ''].join(':');
+const scopeOf = post => http.sessionGeneration() + ':' + WR.postKeyOf(post);
 
 const pickerDateOf = (type, key) => type === 'MONTHLY'
   ? (WR.validMonth(key) ? key : WR.todayShanghai().slice(0, 7))

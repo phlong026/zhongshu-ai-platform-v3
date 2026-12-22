@@ -57,6 +57,11 @@ function periodLabel(type, key) {
   return String(key);
 }
 
+// 同一岗位的团队和授权可以在会话期间调整，旧数据不可跨授权范围复用。
+const postKeyOf = post => post ? JSON.stringify([
+  post.userId, post.tenantId, post.orgId, post.orgType, post.postId, post.roleCode,
+  post.teamId, post.lead, post.permissions
+]) : '';
 const canReadLine = (post, line) => !!post && validLine(line) && post.orgType === 'store' && ALLOWED_ROLES[line].includes(post.roleCode);
 const canReadOverview = post => !!post && post.orgType === 'store' && ['boss', 'owner'].includes(post.roleCode);
 const isDenied = err => !!err && (err.postInvalid || [err.code, err.status, err.statusCode].some(c => [401, 403, 1103000002].includes(Number(c))));
@@ -321,7 +326,7 @@ module.exports = {
   TYPE_TABS, LINE_META, HEALTH_META,
   isId, validType, validLine, validDay, validMonth, validWeek,
   todayShanghai, weekKeyOf, defaultPeriodKey, periodLabel, formatHHMMShanghai,
-  canReadLine, canReadOverview, isDenied, isUnavailable,
+  postKeyOf, canReadLine, canReadOverview, isDenied, isUnavailable,
   formatMetric, normalizeCard, normalizeOverview, normalizeDetail,
   detailUrl, safeTargetUrl, initialState
 };

@@ -3,7 +3,7 @@ const http = require('../api/http');
 const reportsApi = require('../api/franchise/reports');
 const WR = require('./work-reports');
 
-const postKeyOf = post => post ? [post.tenantId || '', post.orgId || '', post.postId || '', post.roleCode || ''].join(':') : '';
+const { postKeyOf } = WR;
 
 function currentPost() {
   try { return http.token() ? require('../api/auth').currentApiPost() : null; }
