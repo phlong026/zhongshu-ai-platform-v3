@@ -80,6 +80,8 @@ module.exports=initial=>({
   this.syncWorkspaceScope();
   if(!engineering()||!['engineering','projects','materials','profile'].includes(tab.key))return false;
   if(this.workspaceProfileRecoveryActive())return true;
+  const wasHome=this.data.workspaceView==='home';
+  if(wasHome&&(tab.key==='projects'||tab.key==='materials'))this.invalidateEngReport();
   this.__skipProjectTick=false;
   if(tab.key!=='projects')this.cancelProjectSearch();
   if(tab.key!=='materials'){
@@ -88,7 +90,7 @@ module.exports=initial=>({
   }
   if(tab.key==='profile'){
    // Retire hidden requests, but keep the verified same-role list and its scroll anchor.
-   if(this.data.workspaceView==='home'){
+   if(wasHome){
     this.invalidateHome();
     this.__homeVisited=!!this.data.eng?.loaded;
    }else if(this.data.workspaceView==='projects'){
@@ -99,6 +101,7 @@ module.exports=initial=>({
   }else if(tab.key==='engineering'){
    this.setData({workspaceView:'home',view:'home',homeMounted:true,navigationIndex:2});
    if(!this.__homeVisited){this.__homeVisited=true;this.showHome();}
+   else if(!wasHome)this.loadEngReport();
   }else if(tab.key==='materials'){
    this.setData({workspaceView:'materials',view:'materials',materialsMounted:true,navigationIndex:9});
    this.showMaterialPanel();
@@ -123,6 +126,7 @@ module.exports=initial=>({
    this.switchWorkspaceTab({key:'materials'});
    return true;
   }
+  if(this.data.workspaceView==='home')this.invalidateEngReport();
   this.stopMaterialRead();
   this.cancelProjectSearch();
   const previousQuery=this.data.filter+'\n'+this.data.keyword;

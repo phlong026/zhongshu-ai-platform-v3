@@ -164,6 +164,93 @@ for (const role of ['engineer', 'project-manager']) {
   });
 }
 
+test('工程报告在首页和项目直链两个工作台入口均注册', () => {
+  for (const entry of ['home', 'projects']) {
+    const config = require('../miniprogram/pages/build/' + entry + '/index.json');
+    assert.equal(config.usingComponents['work-report-card'], '/components/work-report-card/index', entry);
+  }
+});
+
+for (const destination of ['profile', 'projects', 'materials', 'shortcut']) {
+  test('工程报告未返回时切到 ' + destination + '，回首页只刷新已选周期的报告', async () => {
+    const h = await setup(), request = wx.request, reports = [];
+    wx.request = o => o.url.endsWith('/franchise/reports/card') ? reports.push(o) : request(o);
+    await h.open('/pages/build/home/index');
+    const page = current();
+    assert.ok(page.data.eng.loaded);
+    request(reports.shift());
+    await flush();
+    page.switchEngReportType({detail:{type:'WEEKLY'}});
+    await flush();
+    const pending = reports.shift();
+    if (destination === 'shortcut') page.openWorkspaceUrl('/pages/build/projects/index?destination=schedule');
+    else page.switchWorkspaceTab({key:destination});
+    pending.success({statusCode:200,data:{code:0,data:{highlights:[],summaryText:'旧请求'}}});
+    await flush();
+    assert.equal(page.data.engReport.card, null, '离开首页后不能写回旧请求');
+    const reads = h.projectRequests.length;
+    page.switchWorkspaceTab({key:'engineering'});
+    page.switchWorkspaceTab({key:'engineering'});
+    await flush();
+    assert.equal(h.projectRequests.length, reads, '保留已加载的项目概览');
+    assert.deepEqual(reports.map(o => o.data.reportType), ['WEEKLY']);
+    reports[0].success({statusCode:200,data:{code:0,data:{highlights:[],summaryText:'本周报告'}}});
+    await flush();
+    assert.equal(page.data.engReport.status, 'ready');
+    assert.equal(page.data.engReport.card.summaryText, '本周报告');
+    page.onUnload();
+  });
+}
+
+test('工程报告在项目直链切回首页后随切岗清空，非门店岗位不发起报告请求', async () => {
+  const h = await setup('project-manager'), auth = require('../miniprogram/api/auth');
+  const request = wx.request, reports = [];
+  wx.request = o => o.url.endsWith('/franchise/reports/card') ? reports.push(o) : request(o);
+  await h.open('/pages/build/projects/index');
+  const page = current();
+  page.switchWorkspaceTab({key:'engineering'});
+  await flush();
+  assert.equal(reports.length, 1);
+  reports[0].success({statusCode:200,data:{code:0,data:{highlights:[],summaryText:'旧门店'}}});
+  await flush();
+  assert.equal(page.data.engReport.status, 'ready');
+  page.switchWorkspaceTab({key:'profile'});
+  const post = {...auth.currentApiPost(), orgType:'headquarters', postId:'other-post'};
+  auth.savePosts([post]); auth.switchPost(post.postId);
+  page.switchWorkspaceTab({key:'engineering'});
+  await flush();
+  assert.equal(page.data.engReport.card, null);
+  assert.equal(page.data.engReport.status, 'idle');
+  assert.equal(reports.length, 1);
+  page.onUnload();
+});
+
+test('工程报告在首页拒权清空后随手动重试恢复，页面隐藏不响应卡片操作', async () => {
+  const h = await setup(), request = wx.request, reports = [];
+  let denied = true;
+  wx.request = o => {
+    if (o.url.endsWith('/franchise/reports/card')) reports.push(o.data.reportType);
+    if (denied && o.data?.projection === 'home') return setImmediate(() => o.success({statusCode:403,data:{code:403,msg:'无权查看'}}));
+    return request(o);
+  };
+  await h.open('/pages/build/home/index');
+  const page = current();
+  assert.ok(page.data.homeError);
+  assert.equal(page.data.engReport.status, 'idle');
+  denied = false;
+  page.retryLoad();
+  await flush();
+  assert.ok(page.data.eng.loaded);
+  assert.deepEqual(reports, ['DAILY','DAILY']);
+  page.onHide();
+  page.switchEngReportType({detail:{type:'MONTHLY'}});
+  page.retryEngReport();
+  page.onShow();
+  await flush();
+  assert.deepEqual(reports, ['DAILY','DAILY','DAILY']);
+  page.onUnload();
+});
+
 test('旧项目直链保留筛选、destination 和 mode，随后仍在原 Page 切换工作台', async t => {
   const h = await setup();
   await h.open('/pages/build/projects/index?filter=' + encodeURIComponent('在建') + '&destination=schedule&mode=tasks');
