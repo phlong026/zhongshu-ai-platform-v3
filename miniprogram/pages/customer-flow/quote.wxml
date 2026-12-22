@@ -70,12 +70,12 @@
           <view class="q-value zs-select-trigger">{{form.occurredOn||'选择日期'}}</view>
         </picker>
       </view>
-      <view id="flow-field-nextFollowOn" class="q-row has-select has-select-clear {{step.canWrite&&form.nextFollowOn?'has-clear-value':''}}">
+      <view id="flow-field-nextFollowOn" class="q-row has-select has-select-clear {{step.canWrite&&(form.nextFollowOn||form.overdueFollowOn)?'has-clear-value':''}}">
         <text class="q-label">下次跟进</text>
         <picker class="zs-select-control" mode="date" start="{{todayStr}}" data-key="nextFollowOn" value="{{form.nextFollowOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
-          <view class="q-value zs-select-trigger">{{form.nextFollowOn||'选填'}}</view>
+          <view class="q-value zs-select-trigger">{{form.nextFollowOn||(form.overdueFollowOn?form.overdueFollowOn+' 已逾期':'选填')}}</view>
         </picker>
-        <button wx:if="{{step.canWrite&&form.nextFollowOn}}" class="q-action" catchtap="clearFollowUp" aria-label="清除本步跟进日期">清除</button>
+        <button wx:if="{{step.canWrite&&(form.nextFollowOn||form.overdueFollowOn)}}" class="q-action" catchtap="clearFollowUp" aria-label="清除本步跟进日期">清除</button>
       </view>
     </view>
     <view id="flow-field-result" class="q-row {{step.canWrite&&!expanded.result?'has-select':''}}">

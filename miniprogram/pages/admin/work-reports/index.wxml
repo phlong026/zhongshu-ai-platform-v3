@@ -26,6 +26,7 @@
           <text class="wr-badge {{detail.health.tone}}">{{detail.statusText}}</text>
         </view>
         <text class="wr-cutoff">{{detail.cutoffNote}}</text>
+        <text wx:if="{{receiptError}}" class="wr-cutoff">{{receiptError}}</text>
         <view wx:if="{{detail.versions.length>1}}" class="wr-version">
           <picker range="{{versionLabels}}" value="{{versionIndex}}" bindchange="pickVersion">
             <view class="wr-version-pill zs-select-trigger zs-select-compact"><text>版本：{{versionLabels[versionIndex]}}</text></view>
@@ -48,7 +49,7 @@
         <view class="wr-sec-head">
           <view class="wr-bar" aria-hidden="true" />
           <text class="wr-sec-title">{{item.title}}</text>
-          <text wx:if="{{item.note}}" class="wr-sec-note">{{item.note}}</text>
+          <text wx:if="{{item.note&&!item.isEmpty}}" class="wr-sec-note">{{item.note}}</text>
         </view>
 
         <block wx:if="{{item.kind==='grid'}}">
@@ -97,7 +98,7 @@
             <view wx:if="{{r.url}}" class="wr-chev" aria-hidden="true" />
           </button>
         </block>
-        <text wx:if="{{item.isEmpty}}" class="wr-empty">本周期暂无记录</text>
+        <text wx:if="{{item.isEmpty}}" class="wr-empty">{{item.note||'本周期暂无记录'}}</text>
       </view>
 
       <view wx:if="{{detail.alerts.length}}" class="wr-card">
@@ -119,7 +120,7 @@
   </view>
 
   <view class="wr-footer">
-    <button class="wr-btn ghost" bindtap="retry">刷新快照</button>
+    <button class="wr-btn ghost" bindtap="retry">刷新报告</button>
     <button class="wr-btn solid" bindtap="goBack">返回工作台</button>
   </view>
 </view>

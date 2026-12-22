@@ -303,7 +303,7 @@ function invitationView(step = {}, workflow, now = Date.now(), editing) {
     if (view.awaiting && intro && intro.status !== 'COMPLETED') view.hint = '客户确认并约定到店后，可进入店面讲解。';
     // 自动带入的邀约日期和客户提醒不能单独产生沟通记录。
     const hasEntry = !!(result || editing.fields.contactMethod || editing.note.trim() || editing.attachments.length);
-    view.saved = step.status === 'DRAFT' && sameInvitationDraft(editing, form(step, workflow?.nextFollowOn));
+    view.saved = !editing.clearNextFollowOn && step.status === 'DRAFT' && sameInvitationDraft(editing, form(step, workflow?.nextFollowOn));
     // 只填一半的预约不能写入后端。保留在当前页面的草稿里，等业务员补齐。
     view.partialAppointment = result === 'CONFIRMED' && Boolean(editing.appointmentDate) !== Boolean(editing.appointmentTime);
     view.canSave = hasEntry && !view.saved && !view.partialAppointment;

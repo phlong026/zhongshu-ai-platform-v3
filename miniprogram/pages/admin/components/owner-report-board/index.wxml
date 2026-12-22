@@ -43,7 +43,7 @@
     </view>
 
     <view class="orb-foot">
-      <text class="orb-foot-note">业务 18:00 · 工程 18:30 · 财务 19:00 自动合稿</text>
+      <text class="orb-foot-note">{{report.status==='stale'?report.message:report.overview.summaryNote}}</text>
       <button wx:if="{{report.status==='stale'}}" class="orb-retry" bindtap="retry">重试</button>
     </view>
   </block>

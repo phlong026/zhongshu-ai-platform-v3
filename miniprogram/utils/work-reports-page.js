@@ -3,7 +3,7 @@ const http = require('../api/http');
 const reportsApi = require('../api/franchise/reports');
 const WR = require('./work-reports');
 
-const postKeyOf = post => post ? [post.tenantId || '', post.orgId || '', post.postId || '', post.roleCode || ''].join(':') : '';
+const { postKeyOf } = WR;
 
 function currentPost() {
   try { return http.token() ? require('../api/auth').currentApiPost() : null; }
@@ -41,7 +41,8 @@ function load(page, { key, line, mode = 'card', reportType, api = reportsApi, on
   const periodKey = WR.defaultPeriodKey(nextType);
   page.__wrGen = page.__wrGen || {};
   const loadGen = page.__wrGen[key] = (page.__wrGen[key] || 0) + 1;
-  const preserve = sameScope && state.reportType === nextType && (mode === 'overview' ? state.overview : state.card);
+  const samePeriod = sameScope && state.line === line && state.reportType === nextType && state.periodKey === periodKey;
+  const preserve = samePeriod && (mode === 'overview' ? state.overview : state.card);
   emit({
     ...state,
     line,
@@ -51,7 +52,7 @@ function load(page, { key, line, mode = 'card', reportType, api = reportsApi, on
     postKey,
     status: preserve ? 'refreshing' : 'loading',
     message: '',
-    ...(sameScope && state.reportType === nextType ? {} : { card: null, overview: null })
+    ...(samePeriod ? {} : { card: null, overview: null })
   });
   const alive = () => page.__wrGen[key] === loadGen && http.sessionGeneration() === sessionGen && postKeyOf(currentPost()) === postKey;
   const req = mode === 'overview' ? api.overview(nextType, periodKey) : api.card(line, nextType, periodKey);
@@ -63,16 +64,16 @@ function load(page, { key, line, mode = 'card', reportType, api = reportsApi, on
         ...page.data[key],
         status: overview ? 'ready' : 'empty',
         overview,
-        message: overview ? '' : '报告将于每日 19:05 自动汇总生成'
+        message: overview ? '' : nextType === 'DAILY' ? '日报每日 19:05 汇总' : '本期报告尚未生成'
       });
     } else {
-      const card = WR.normalizeCard(raw, { line, reportType: nextType, periodKey });
+      const card = WR.normalizeCard(raw, { line, reportType: nextType, periodKey, post });
       const dailyAt = WR.LINE_META[line]?.dailyAt || '18:00';
       emit({
         ...page.data[key],
         status: card ? 'ready' : 'empty',
         card,
-        message: card ? '' : '本周期报告尚未生成（日报每日 ' + dailyAt + ' 自动生成）'
+        message: card ? '' : nextType === 'DAILY' ? '日报每日 ' + dailyAt + ' 自动生成' : '本期报告尚未生成'
       });
     }
   }).catch(err => {
