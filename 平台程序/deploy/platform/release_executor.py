@@ -134,11 +134,13 @@ def curl(origin, path, public=False):
                *resolve, origin + path)
 
 
-def api_health(period):
+def api_health(period, direct=False):
+    # Nginx still serves the standby during primary startup and recovery.
+    origin = LOCAL_API if direct else PUBLIC_HOST
     readiness = json.loads(curl(LOCAL_API, '/actuator/health/readiness'))['status']
-    login = json.loads(curl(PUBLIC_HOST, '/admin-api/platform/auth/login-policy', True))['code']
-    posts = json.loads(curl(PUBLIC_HOST, '/admin-api/platform/posts/mine', True))['code']
-    focus = json.loads(curl(PUBLIC_HOST, '/admin-api/franchise/home/team/focus?area=engineering&period=' + period, True))['code']
+    login = json.loads(curl(origin, '/admin-api/platform/auth/login-policy', not direct))['code']
+    posts = json.loads(curl(origin, '/admin-api/platform/posts/mine', not direct))['code']
+    focus = json.loads(curl(origin, '/admin-api/franchise/home/team/focus?area=engineering&period=' + period, not direct))['code']
     assert (readiness, login, posts, focus) == ('UP', 0, 401, 401), 'API health or authorization probe failed'
     return {'readiness': readiness, 'login_policy': login, 'anonymous_posts': posts, 'anonymous_focus': focus}
 
@@ -192,7 +194,7 @@ def wait_ready(jar, period):
         try:
             process, active = active_api()
             if active == jar:
-                return process, api_health(period)
+                return process, api_health(period, direct=True)
         except (AssertionError, OSError, ValueError, KeyError, subprocess.SubprocessError):
             pass
         time.sleep(1)
@@ -442,6 +444,13 @@ def recover(root, spec, period, dropin, before):
     return outcomes
 
 
+def new_bridge(jar, period):
+    # The controller copies this module from the reviewed installation. Never load ZIP code.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from bridge import Bridge
+    return Bridge(jar, period)
+
+
 def deploy(root, expected, spec, period, preview):
     before = preflight(root, expected, spec, period)
     if preview:
@@ -450,7 +459,12 @@ def deploy(root, expected, spec, period, preview):
     dropin, definition = api_candidate_dropin(root, Path(before['active_jar']), spec)
     new_web, retained = stage_web(root, Path(before['web']['path']))
     installed = False
+    handover = new_bridge(jar, period)
+    serving = False
+    returning = False
     try:
+        handover.open()
+        serving = True
         descriptor = os.open(dropin, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         installed = True
         with os.fdopen(descriptor, 'w') as output:
@@ -458,14 +472,21 @@ def deploy(root, expected, spec, period, preview):
             output.flush()
             os.fsync(output.fileno())
         restart()
-        process, health = wait_ready(jar, period)
+        process, _ = wait_ready(jar, period)
         assert schema_signature() == spec['flyway_signature'], 'Unexpected Flyway history after activation'
         assert protected_processes() == before['protected_pids'], 'Protected services changed during activation'
         switch_web(new_web)
         web = web_health(new_web, expected['web_index_sha256'], before['candidate_web_probes'], spec=spec)
         assert protected_processes() == before['protected_pids'], 'Protected services changed after Web switch'
         assert active_api() == (process, jar), 'Unexpected active API after Web switch'
+        # Once the proxy can point at the new primary, do not restart it on a
+        # cleanup/receipt error. Preserve both generations for reconciliation.
+        returning = True
+        handover.close()
+        assert active_api() == (process, jar), 'Primary changed during handover'
+        health = api_health(period)
         return write_receipt(root, 'deployment.json', {
+            'handover': handover.events,
             **({'main_merge_commit': expected['main_merge_commit']} if 'main_merge_commit' in expected else {}),
             'source': expected['commit'], 'source_tree': expected['tree'], 'web_source_tree': expected['web_source_tree'],
             'previous_jar': before['active_jar'], 'previous_web': before['web'], 'previous_pid': before['pid'],
@@ -477,10 +498,13 @@ def deploy(root, expected, spec, period, preview):
             'at': datetime.now(timezone.utc).isoformat()
         })
     except BaseException as failure:
-        rollback = {}
-        if installed:
+        rollback = {'manual_reconciliation_required': True} if returning else {}
+        if serving and not returning:
             try:
-                rollback = recover(root, spec, period, dropin, before)
+                if installed:
+                    rollback = recover(root, spec, period, dropin, before)
+                if 'api_error' not in rollback:
+                    handover.close()
             except Exception as error:
                 rollback['error'] = type(error).__name__
         write_receipt(root, 'deployment-failed.json',
@@ -504,7 +528,16 @@ def rollback(root, spec, period):
     previous_web = Path(before['web']['path'])
     assert WEB.is_symlink() and WEB.resolve(strict=False) in (root / 'web', previous_web), \
         'Another Web rollout is currently active'
+    # Older receipts predate standby support. For a new release its own known
+    # candidate can keep serving requests while its predecessor is restored.
+    handover = new_bridge(root / 'platform.jar', period) if 'handover' in deployed and dropin.exists() else None
+    if handover:
+        handover.open()
     outcome = recover(root, spec, period, dropin, before)
+    if handover and 'api_error' not in outcome:
+        handover.close()
+        assert active_api() == (outcome['pid'], Path(before['active_jar'])), 'Primary changed during rollback'
+        outcome['health'] = api_health(period)
     write_receipt(root, 'rollback.json', outcome)
     return int(any(name.endswith('error') for name in outcome))
 

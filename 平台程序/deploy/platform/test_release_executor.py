@@ -242,5 +242,85 @@ class ManualRollbackTest(unittest.TestCase):
                     receipt.assert_called_once_with(root, 'rollback.json', {})
 
 
+class HandoverTest(unittest.TestCase):
+    def exercise(self, failure=None):
+        from contextlib import ExitStack
+        events = []
+        with TemporaryDirectory() as directory, ExitStack() as mocks:
+            root = Path(directory)
+            _, _, _, expected = minimal_manifest()
+            spec = minimal_spec()
+            before = dict(active_jar="/previous/platform.jar", pid=41, web={'path':'/previous/web'}, protected_pids={},
+                          candidate_web_probes={}, migration_resources=9)
+            slot = Mock(events={'standby_pid': 76})
+            def action(name, result=None):
+                def run(*args, **kwargs):
+                    events.append(name)
+                    if name == failure:
+                        raise RuntimeError(name)
+                    return result
+                return run
+            slot.open.side_effect = action('serve-standby')
+            slot.close.side_effect = action('return-to-main')
+            for name, result in [('preflight',before),('api_candidate_dropin',(root/'new.conf','definition')),
+                                ('stage_web',(root/'web', 0)),('new_bridge',slot),('restart',None),
+                                ('wait_ready',(42,{'readiness':'UP'})),('schema_signature',spec['flyway_signature']),
+                                ('protected_processes',{}),('switch_web',None),('web_health',{}),('api_health',{}),
+                                ('active_api',(42,root/'platform.jar')),('recover',{'health':{'readiness':'UP'}})]:
+                mocks.enter_context(patch.object(release_executor,name,side_effect=action(name,result)))
+            mocks.enter_context(patch.object(release_executor,'write_receipt',side_effect=lambda root,name,d:events.append(name)))
+            release_executor.deploy(root,expected,spec,'2026-12',False)
+            return events
+
+    def test_new_primary_only_restarts_behind_standby(self):
+        events = self.exercise()
+        self.assertLess(events.index('serve-standby'),events.index('restart'))
+        self.assertLess(events.index('wait_ready'),events.index('switch_web'))
+        self.assertLess(events.index('web_health'),events.index('return-to-main'))
+        self.assertEqual(events[-3:],['active_api', 'api_health', 'deployment.json'])
+
+    def test_wait_ready_and_recovery_do_not_use_the_standby_proxy(self):
+        jar = Path('/previous/platform.jar')
+        def curl(origin, path, public=False):
+            self.assertEqual((origin, public), (release_executor.LOCAL_API, False))
+            if 'readiness' in path:
+                return b'{"status":"UP"}'
+            return b'{"code":0}' if 'login-policy' in path else b'{"code":401}'
+        with patch.object(release_executor, 'active_api', return_value=(42, jar)), \
+                patch.object(release_executor.subprocess, 'run', return_value=Mock(returncode=1)), \
+                patch.object(release_executor, 'curl', side_effect=curl) as calls, \
+                patch.object(release_executor.time, 'monotonic', side_effect=[0, 1, 200]), \
+                patch.object(release_executor.time, 'sleep'):
+            pid, health = release_executor.wait_ready(jar, '2026-12')
+        self.assertEqual((pid, health['login_policy'], calls.call_count), (42, 0, 4))
+
+    def test_unhealthy_primary_recovers_before_web_switch(self):
+        events = self.exercise('wait_ready')
+        self.assertNotIn('switch_web', events)
+        self.assertLess(events.index('recover'), events.index('return-to-main'))
+        self.assertEqual(events[-1], 'deployment-failed.json')
+
+    def test_bad_proxy_after_return_requires_reconciliation(self):
+        events = self.exercise('api_health')
+        self.assertNotIn('recover', events)
+        self.assertEqual(events[-1], 'deployment-failed.json')
+
+    def test_standby_failure_leaves_old_service_untouched(self):
+        events = self.exercise('serve-standby')
+        self.assertNotIn('restart',events)
+        self.assertNotIn('recover',events)
+        self.assertEqual(events[-1],'deployment-failed.json')
+
+    def test_recovery_runs_behind_standby(self):
+        events = self.exercise('web_health')
+        self.assertLess(events.index('recover'),events.index('return-to-main'))
+        self.assertEqual(events[-1],'deployment-failed.json')
+
+    def test_ambiguous_switch_back_does_not_restart_serving_primary(self):
+        events = self.exercise('return-to-main')
+        self.assertNotIn('recover',events)
+        self.assertEqual(events[-1],'deployment-failed.json')
+
+
 if __name__ == '__main__':
     unittest.main()
