@@ -172,7 +172,7 @@ def worker_command(project, frontend, version):
             "--property=RestrictSUIDSGID=yes", "--property=LockPersonality=yes", "--property=LimitCORE=0",
             "--property=MemoryMax=6G", "--property=MemoryHigh=5G", "--property=MemorySwapMax=0",
             "--property=TasksMax=96", "--property=CPUQuota=200%", "--property=Nice=10",
-            "--property=RuntimeMaxSec=215", "--property=UMask=0077",
+            "--property=RuntimeMaxSec=660", "--property=UMask=0077",
             "--property=InaccessiblePaths=/etc/zhongshu-platform-b-integration /mnt/datadisk0 "
             "/etc/credstore.encrypted /var/lib/zhongshu-v3-cloud -/run/docker.sock -/run/dbus",
             "--property=RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
@@ -181,6 +181,36 @@ def worker_command(project, frontend, version):
             "--property=LoadCredentialEncrypted=wechat:" + str(WX),
             "--property=BindReadOnlyPaths=" + str(project) + ":/run/zs-project",
             "/usr/bin/python3", "-I", "-B", str(BASE / "wx_worker.py"), frontend, version]
+
+
+def timings(result):
+    data = {}
+    if result.get("stage") in ("transfer", "receipt"):
+        data["stage"] = result["stage"]
+        for field in ("compile_ms", "elapsed_ms"):
+            value = result.get(field)
+            if type(value) is int and 0 <= value <= 690000:
+                data[field] = value
+    return data
+
+
+def run_upload(project, frontend, version, key):
+    try:
+        output = command(worker_command(project, frontend, version), timeout=690)
+    except subprocess.CalledProcessError as exc:
+        # A worker exit is not proof that WeChat rejected the version. Keep the in-flight lock.
+        failure = {}
+        if exc.stdout and len(exc.stdout) <= 1024:
+            try:
+                value = json.loads(exc.stdout)
+            except (ValueError, UnicodeError):
+                value = None
+            if isinstance(value, dict) and value.get("status") == "failed":
+                failure = value
+        reason = "wechat_upload_timeout" if failure.get("reason") == "upload_timeout" else "wechat_unconfirmed"
+        save(STATE / (key + "-wechat-diagnostic.json"), dict(at=timestamp(), reason=reason, **timings(failure)))
+        raise src.Block(reason) from None
+    return json.loads(output)
 
 
 def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
@@ -227,15 +257,14 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
         confirm(api, pkg, key, mode)
         need(available_kib() >= 9 * 1024**2, "wechat_memory_low")
         once(key + "-wechat", frontend=frontend, version=version, robot=1)
-        output = command(worker_command(project, frontend, version), timeout=230)
-        result = json.loads(output)
+        result = run_upload(project, frontend, version, key)
         fields = ("robot", "main_bytes", "total_bytes", "package_count")
         need(isinstance(result, dict) and result.get("status") == "uploaded"
              and result.get("frontend") == frontend and result.get("version") == version
              and all(type(result.get(k)) is int and result[k] > 0 for k in fields)
              and result["robot"] == 1 and result["total_bytes"] >= result["main_bytes"], "wechat_unconfirmed")
         receipt = dict(status="wechat_uploaded", version=version, files=count,
-                       **{name:result[name] for name in fields})
+                       **{name:result[name] for name in fields}, **timings(result))
         if mode == "auto_wechat":
             receipt.update(source_id=source["id"], source_digest=source["digest"])
         save(baseline, dict(receipt, frontend=frontend, request=key, at=timestamp()))

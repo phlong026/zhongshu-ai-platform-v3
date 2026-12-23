@@ -8,6 +8,7 @@ const { spawnSync } = require('node:child_process');
 const APPID = 'wxe584f6fad7b54487';
 const SDK_DIR = path.join(__dirname, 'node_modules/miniprogram-ci');
 const SDK_VERSION = '2.1.31';
+const UPLOAD_LIMIT_MS = 600000;
 const PROJECT_FIELDS = new Set(['appid', 'compileType', 'miniprogramRoot', 'projectname', 'description',
   'libVersion', 'setting', 'packOptions', 'watchOptions', 'condition', 'simulatorPluginLibVersion', 'editorSetting']);
 const BUILD_FLAGS = new Set(['urlCheck', 'es6', 'postcss', 'minified', 'minifyWXSS', 'minifyWXML', 'enhance',
@@ -117,7 +118,7 @@ function packageSizes(response) {
   return [main, total, sizes.size - 1];
 }
 
-async function upload(args) {
+async function upload(args, onProgressUpdate) {
   validate(args, process.env);
   const [projectPath, frontend, version] = args;
   check(JSON.parse(fs.readFileSync(path.join(SDK_DIR, 'package.json'), 'utf8')).version === SDK_VERSION);
@@ -128,12 +129,13 @@ async function upload(args) {
   });
   const response = await ci.upload({
     project, version, robot: Number(process.env.WX_ROBOT), desc: 'V3 main ' + frontend.slice(0, 12),
-    setting: { useProjectConfig: true }, threads: 1, onProgressUpdate() {},
+    // Keep this a single direct transfer. The SDK otherwise changes transport above 5 MiB.
+    setting: { useProjectConfig: true }, threads: 1, useCOS: false, onProgressUpdate,
   });
   return packageSizes(response);
 }
 
-function run(args, env, timeout = 180000) {
+function run(args, env, timeout = UPLOAD_LIMIT_MS) {
   if (!env.WX_APPID || !env.WX_ROBOT || !env.WX_KEY_PATH || !fs.existsSync(env.WX_KEY_PATH)) {
     return { code: 20, receipt: { status: 'pending', reason: 'wechat_not_configured' } };
   }
@@ -143,25 +145,45 @@ function run(args, env, timeout = 180000) {
     if (env[name]) isolated[name] = env[name];
   }
   // The SDK creates a compiler cache relative to cwd. Its installation remains read-only.
+  const started = Date.now();
   const child = spawnSync(process.execPath, [__filename, ...args], {
     cwd: env.HOME, env: isolated, stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
-    timeout, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 64,
+    timeout, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 160,
   });
-  const [status, ...values] = (child.output?.[3] || '').split(' ');
+  const events = (child.output?.[3] || '').split('\n');
+  const [status, ...values] = events.pop().split(' ');
+  const timings = {};
+  const first = Number(events[0]);
+  if (Number.isSafeInteger(first) && first >= 0 && first <= timeout) {
+    timings.stage = events[1] === 'done' ? 'receipt' : 'transfer';
+    timings.compile_ms = first;
+    timings.elapsed_ms = Date.now() - started;
+  }
   const [main_bytes, total_bytes, package_count] = values.map(Number);
   if (child.error || child.status !== 0 || status !== 'uploaded' || values.length !== 3 ||
       ![main_bytes, total_bytes, package_count].every(positiveInteger) || total_bytes < main_bytes) {
     const reason = child.error?.code === 'ETIMEDOUT' ? 'upload_timeout' : 'upload_unconfirmed';
-    return { code: 1, receipt: { status: 'failed', reason } };
+    return { code: 1, receipt: { status: 'failed', reason, ...timings } };
   }
   return { code: 0, receipt: { status: 'uploaded', frontend: args[1], version: args[2], robot: 1,
-    main_bytes, total_bytes, package_count } };
+    main_bytes, total_bytes, package_count, ...timings } };
 }
 
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (process.env.ZS_UPLOAD_CHILD === '1') {
-    upload(args).then(sizes => {
+    const start = Date.now();
+    let sending = false;
+    function progress(item) {
+      if (!['upload', '上传'].includes(item?.message)) return;
+      if (item.status === 'doing' && !sending) {
+        sending = true;
+        fs.writeSync(3, (Date.now() - start) + '\n');
+      } else if (item.status === 'done' && sending) {
+        fs.writeSync(3, 'done\n');
+      }
+    }
+    upload(args, progress).then(sizes => {
       fs.writeSync(3, 'uploaded ' + sizes.join(' '));
       process.exit(0);
     }).catch(() => process.exit(1));
@@ -172,4 +194,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run, privateMode };
+module.exports = { run, privateMode, UPLOAD_LIMIT_MS };

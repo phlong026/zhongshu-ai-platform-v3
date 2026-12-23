@@ -27,12 +27,12 @@ function fakeSdk(reply) {
   console.error('untrusted-sdk-diagnostic');
   return {
     Project: class { constructor(options) { this.options = options; } },
-    async upload({ project, robot, version, desc, setting, threads }) {
+    async upload({ project, robot, version, desc, setting, threads, useCOS, onProgressUpdate }) {
       const { appid, projectPath, type, privateKeyPath } = project.options;
       if (process.env.UNRELATED_SECRET || privateKeyPath !== process.env.WX_KEY_PATH) throw Error('unexpected');
       fs.writeFileSync('invoked.json', JSON.stringify({ appid, projectPath, type, robot, version, desc,
-        setting, threads, cwd: process.cwd(), tmpdir: process.env.TMPDIR }));
-      return reply();
+        setting, threads, useCOS, cwd: process.cwd(), tmpdir: process.env.TMPDIR }));
+      return reply(onProgressUpdate);
     },
   };
 }
@@ -91,6 +91,7 @@ test('uploads in a private working directory and reports only approved package m
   assert.equal(recorded.cwd, f.env.HOME);
   assert.equal(recorded.tmpdir, f.env.HOME);
   assert.equal(recorded.threads, 1);
+  assert.equal(recorded.useCOS, false);
   assert.deepEqual(recorded.setting, { useProjectConfig: true });
   assert.equal(recorded.type, 'miniProgram');
   assert.equal(recorded.projectPath, f.project);
@@ -239,4 +240,34 @@ test('only a root-owned systemd credential may carry the dynamic user ACL mask',
   for (const change of [{ mode: 0o644 }, { mode: 0o460 }, { uid: 99 }, { gid: 67 }]) {
     assert.equal(privateMode(key, { ...info, ...change }), false);
   }
+});
+
+test('record only the upload stage and durations when a direct transfer stalls', t => {
+  const f = fixture(t);
+  f.setReply(progress => {
+    progress({ message: 'untrusted-diagnostic', status: 'doing' });
+    progress({ message: 'upload', status: 'doing', id: 'UNTRUSTED' });
+    return new Promise(resolve => setTimeout(resolve, 20000));
+  });
+  const tool = require(f.script);
+  assert.equal(tool.UPLOAD_LIMIT_MS, 600000);
+  const result = tool.run(f.args, f.env, 900);
+  assert.equal(result.receipt.reason, 'upload_timeout');
+  assert.equal(result.receipt.stage, 'transfer');
+  assert.ok(Number.isSafeInteger(result.receipt.compile_ms));
+  assert.ok(result.receipt.elapsed_ms >= result.receipt.compile_ms);
+  assert.doesNotMatch(JSON.stringify(result), /UNTRUSTED|untrusted/);
+});
+
+test('a completed transfer still requires validated package sizes', t => {
+  const f = fixture(t);
+  f.setReply(progress => {
+    progress({ message: '上传', status: 'doing' });
+    progress({ message: '上传', status: 'done' });
+    return {};
+  });
+  const receipt = f.invoke(1);
+  assert.equal(receipt.stage, 'receipt');
+  assert.equal(receipt.status, 'failed');
+  assert.equal(receipt.reason, 'upload_unconfirmed');
 });
