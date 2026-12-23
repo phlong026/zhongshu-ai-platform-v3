@@ -209,17 +209,33 @@ def approved(history):
     return env.get("id") == PRODUCTION and row["state"] == "approved" and row["user"]["id"] == OWNER
 
 
-def auto_display(api, row):
-    """Only the reviewed workflow's complete first attempt may grant display eligibility."""
-    if row["event"] != "workflow_run" or row["run_attempt"] != 1:
+def auto_job(api, row, mode):
+    """The two first-attempt permissions are mutually exclusive and bound to the source branch."""
+    if mode not in ("deploy", "wechat") or row["event"] != "workflow_run" or row["run_attempt"] != 1:
         return False
     jobs = api.listing("actions/runs/%d/attempts/1/jobs" % row["id"], "jobs")
-    expected = {"check": "success", "auto-display": "success", "approve": "skipped"}
+    expected = {"check": "success", "auto-display": "skipped", "auto-wechat": "skipped", "approve": "skipped"}
+    expected["auto-wechat" if mode == "wechat" else "auto-display"] = "success"
     # The attempt-specific endpoint also covers skipped jobs which can omit run_attempt.
     return (len(jobs) == len(expected)
             and all(job["run_id"] == row["id"] and job.get("run_attempt", 1) == 1
                     and job["head_sha"] == row["head_sha"] and job["status"] == "completed" for job in jobs)
             and {job["name"]: job["conclusion"] for job in jobs} == expected)
+
+
+def wechat_source(api, key, frontend):
+    need(re.fullmatch(r"request-[1-9][0-9]{0,17}", key), "invalid_wechat_request")
+    run = int(key.removeprefix("request-"))
+    artifacts = api.listing(f"actions/runs/{run}/artifacts", "artifacts")
+    items = [item for item in artifacts if item["name"] == "wechat-source"]
+    need(len(items) == 1, "missing_wechat_source")
+    item = items[0]
+    source = item["workflow_run"]
+    need(source["id"] == run and source["head_sha"] == frontend and item["expired"] is False
+         and type(item["id"]) is int and item["id"] > 0
+         and type(item["size_in_bytes"]) is int and 0 < item["size_in_bytes"] <= 80 * 1024**2
+         and re.fullmatch("sha256:[0-9a-f]{64}", item["digest"] or ""), "invalid_wechat_source")
+    return dict(id=item["id"], size=item["size_in_bytes"], digest=item["digest"][7:])
 
 
 def modified_blobs(api, before, after, files):

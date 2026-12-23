@@ -12,10 +12,11 @@ def main():
     # The SDK may create build files; keep them in the anonymous worker's private tmpfs.
     import shutil
     import tempfile
-    work = Path(tempfile.mkdtemp(prefix="upload-"))
+    work = Path(tempfile.mkdtemp(prefix="upload-")).resolve()
     project = work / "project"
-    shutil.copytree("/run/zs-project", project)
-    env = dict(PATH="/usr/bin:/bin", HOME=str(work), LANG="C.UTF-8", WX_APPID="wxe584f6fad7b54487",
+    # Preserve symlinks for the uploader to reject without reading their targets.
+    shutil.copytree("/run/zs-project", project, symlinks=True)
+    env = dict(PATH="/usr/bin:/bin", HOME=str(work), TMPDIR=str(work), LANG="C.UTF-8", WX_APPID="wxe584f6fad7b54487",
                WX_KEY_PATH=str(key), WX_ROBOT="1")
     os.execve("/usr/bin/node", ["node", str(base / "wechat.cjs"), str(project), *sys.argv[1:]], env)
 
