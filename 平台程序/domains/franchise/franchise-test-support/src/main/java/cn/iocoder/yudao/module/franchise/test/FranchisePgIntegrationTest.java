@@ -35,6 +35,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestPropertySource(properties = "platform.test.extra-flyway-locations=,classpath:db/migration/franchise")
 public abstract class FranchisePgIntegrationTest extends PlatformPgIntegrationTest {
 
+    // 只给显式的对照实验复用连接，每次业务调用仍使用自己的真实事务。
+    @org.springframework.test.context.DynamicPropertySource
+    static void benchmarkPool(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        if (Boolean.getBoolean("franchise.benchmark") && Boolean.getBoolean("franchise.benchmark.pool")) {
+            registry.add("spring.datasource.type", () -> "com.zaxxer.hikari.HikariDataSource");
+            registry.add("spring.datasource.hikari.maximum-pool-size", () -> 4);
+        }
+    }
+
     @TestConfiguration
     public static class Config {
         @Bean
