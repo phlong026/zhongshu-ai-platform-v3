@@ -195,7 +195,11 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
         return manual("wechat_backend_mismatch")
     previous = json.loads(baseline.read_bytes()) if baseline.is_file() else {}
     if previous.get("status") == "wechat_uploaded" and previous.get("frontend") == frontend:
-        return dict(status="wechat_already_uploaded", version=previous["version"], robot=previous["robot"])
+        # Older successful receipts predate the robot field. Never infer it or replay an upload.
+        receipt = dict(status="wechat_already_uploaded", version=previous["version"])
+        if "robot" in previous:
+            receipt["robot"] = previous["robot"]
+        return receipt
     # The worker is a separate, unprivileged service. Its credentials and dependencies
     # are never loaded into the GitHub client, nor is project code run by this service.
     spool = STATE / "wechat"

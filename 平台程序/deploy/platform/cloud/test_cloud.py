@@ -429,6 +429,20 @@ class DisplayTierTest(unittest.TestCase):
         self.assertEqual(repeated["status"], "wechat_already_uploaded")
         self.api.download.assert_called_once()
 
+    def test_pre_upgrade_receipt_without_robot_suppresses_replay_including_combined(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        old = dict(status="wechat_uploaded", frontend=FRONT, request="request-10", version="1.0.20261222.215847")
+        cloud.save(self.home/"wechat-last-upload.json", old)
+        with patch.object(cloud, "command") as worker:
+            for mode in ("auto_wechat", "wechat", "combined"):
+                receipt = cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode, "none")
+                self.assertEqual(receipt, dict(status="wechat_already_uploaded", version=old["version"]))
+            worker.assert_not_called()
+        self.api.copy.assert_not_called()
+        self.api.download.assert_not_called()
+        self.assertEqual(json.loads((self.home/"wechat-last-upload.json").read_bytes()), old)
+
     def test_incompatible_runtime_before_start_or_uncertain_result_blocks_replay(self):
         with self.assertRaisesRegex(src.Block, "wechat_backend_mismatch"):
             self.auto_upload({}, "manual")
