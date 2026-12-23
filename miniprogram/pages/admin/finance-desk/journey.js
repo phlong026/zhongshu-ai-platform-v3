@@ -128,6 +128,8 @@ module.exports=function(page,api){
    return go('/pages/admin/finance-desk/index?view=flows&tab=ledger&messageType=design_fee&messageObject='+key.slice(key.lastIndexOf(':')+1));
   }
   if(!this.data.journeyEnabled)return go(task?.path||d.url);
+  if(this.data.view==='desk'&&!this.__financeFacts&&this.loadDeskDetails&&
+     (legacyPayable(key)||this.financeTaskTarget(key)))return this.loadDeskDetails(()=>this.openFinanceTask(e));
   const target=this.financeTaskTarget(key);
   if(task&&legacyPayable(key)&&(!matchesPayable(task,target?.row)||this.data.financeRefreshing||this.data.platformTodos.refreshing||this.data.platformTodos.refreshError)){
    // Never pass a stale amount/state to payment or silently fall through to a generic payment picker.
@@ -172,12 +174,18 @@ module.exports=function(page,api){
   if(!this.data.journeyEnabled)return;
   const books=this.data.workbenchBooks||[],exact=!!homeStageRoute(this);
   const originals=(this.data.financialStages||[]).filter(s=>!exact||stageId(s.id));
-  const stages=originals.map(s=>{
-   const matchingBooks=books.filter(b=>exact?stageId(s.contract_id)&&stageId(s.contract_id)===stageId(b.sale_contract_id):String(s.contract_id)===String(b.sale_contract_id));
-   const projects=exact?[...new Set(matchingBooks.map(b=>stageId(b.project_id)).filter(Boolean))]:[];
-   return {...s,project_id:s.project_id||(exact?(projects.length===1?projects[0]:undefined):matchingBooks[0]?.project_id)};
-  }),facts=this.__financeFacts;
-  const payables=facts?J.payableRows(facts,books,stages,this.data.reimbursementRows).map(q=>{if(q.sourceType!=='performance'&&q.stage!=='performance'&&!String(q.agreementRef||'').startsWith('perf-commission:'))return q;const stage=(this.__commissionStages||[]).find(s=>String(s.payableId)===q.id),hold=!stage||stage.reviewDue||!stage.eligible;return {...q,sourceType:'performance',name:stage?.label||'项目回款提成',label:(stage?.label||'项目回款提成')+' · '+q.counterparty+' · 待付 ¥'+q.remainingText,canPay:q.canPay&&!hold,canAdjust:false,contractCommission:stage?.contractCommission===true||String(q.agreementRef||'').startsWith('perf-commission:contract:'),commissionHold:hold&&q.remainingCents>0,holdReason:hold&&q.remainingCents>0?(!stage?'提成状态未能核实，请刷新重试':stage.contractCommission?stage.holdReason||'原单待核对':stage.reviewDue?'回款已变化，请由老板核对提成':'阶段回款尚未达到付款条件'):''};}):[];
+  // 普通列表沿用首条归属。指定期次只接受唯一有效工程，冲突时不自动选中。
+  const projects=new Map();
+  for(const book of books){
+   const contract=exact?stageId(book.sale_contract_id):String(book.sale_contract_id);
+   const project=exact?stageId(book.project_id):book.project_id;
+   if(exact&&(!contract||!project))continue;
+   if(!projects.has(contract))projects.set(contract,project);
+   else if(exact&&projects.get(contract)!==project)projects.set(contract,undefined);
+  }
+  const stages=originals.map(s=>({...s,project_id:s.project_id||
+   projects.get(exact?stageId(s.contract_id):String(s.contract_id))})),facts=this.__financeFacts;
+  const payables=J.payableRows(facts,books,stages,this.data.reimbursementRows,this.__deskPayables).map(q=>{if(q.sourceType!=='performance'&&q.stage!=='performance'&&!String(q.agreementRef||'').startsWith('perf-commission:'))return q;const stage=(this.__commissionStages||[]).find(s=>String(s.payableId)===q.id),hold=!stage||stage.reviewDue||!stage.eligible;return {...q,sourceType:'performance',name:stage?.label||'项目回款提成',label:(stage?.label||'项目回款提成')+' · '+q.counterparty+' · 待付 ¥'+q.remainingText,canPay:q.canPay&&!hold,canAdjust:false,contractCommission:stage?.contractCommission===true||String(q.agreementRef||'').startsWith('perf-commission:contract:'),commissionHold:hold&&q.remainingCents>0,holdReason:hold&&q.remainingCents>0?(!stage?'提成状态未能核实，请刷新重试':stage.contractCommission?stage.holdReason||'原单待核对':stage.reviewDue?'回款已变化，请由老板核对提成':'阶段回款尚未达到付款条件'):''};});
   const cash=facts?J.cashRows(facts,books,stages,auth.currentApiPost()?.roleCode):[];
   this.__journeyCash=cash;
   const month=this.data.flowScope==='all'?'':this.data.selectedMonth||this.data.platformFinance?.month||today().slice(0,7);

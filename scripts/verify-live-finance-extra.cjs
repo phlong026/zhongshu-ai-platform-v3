@@ -139,7 +139,7 @@ test('门店财务范围、待补归属、实际快捷跳转同周，返回首�
   const switchTo=range=>page.financeRange({detail:{value:range}});
   await page.loadPlatformFinance();
   const week=switchTo('week');
-  const query=range=>({range,period:h.period,asOf:h.asOf,rangeView:'finance',groupKey:'unassigned',pageNo:1,pageSize:1});
+  const query=range=>({range,period:h.period,asOf:h.asOf,rangeView:'finance',groupKey:'unassigned',pageNo:1,pageSize:1,countOnly:true});
   assert.deepEqual({...requests[0].params},query('month'));
   assert.deepEqual({...requests[1].params},query('week'));
   requests[1].resolve({...h,range:'week',startDate:'2025-12-29',total:2});await week;

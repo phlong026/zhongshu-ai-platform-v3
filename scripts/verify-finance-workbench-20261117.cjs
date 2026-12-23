@@ -34,6 +34,48 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  return {page,state,requests,patches,http,api,req,scope:scopeModule.exports,release(start=0){for(const r of requests.slice(start))if(r.resolve)r.resolve(r.value);}};
 }
 
+test('门店首页仅取办理摘要，点击办理后重新取原单，切岗和拒绝访问都阻止旧办理',async t=>{
+ const {page,state,requests,http,release}=refreshHarness();
+ state.post.orgType='store';
+ let summaries=0,opened=0,deny=false;
+ http.get=async path=>{
+  if(path.endsWith('/desk')){
+   summaries++;
+   if(deny)throw {status:403};
+   return {payables:[{id:'25',remainingCents:800}],corrections:[]};
+  }
+  return {nickname:'门店出纳'};
+ };
+ page.onLoad({view:'desk'});
+ t.after(()=>page.onUnload());
+ page.onShow();await tick();
+ assert.equal(summaries,1);
+ assert.equal(requests.length,0);
+ assert.equal(page.data.platformFinance.status,'ready');
+ const click=()=>page.openFinanceShortcut({currentTarget:{dataset:{type:'payment'}}});
+ page.openRegister=()=>{assert.equal(page.__financeFacts.receipts.length,2);opened++;};
+ state.hold=true;
+ const stale=click();click();
+ assert.equal(requests.length,7);
+ state.post={...state.post,postId:'post-2',orgId:'org-2'};
+ release();await stale;await tick();
+ assert.equal(opened,0);
+ assert.equal(page.__financeFacts,null);
+ state.hold=false;
+ page.onShow();await tick();
+ assert.equal(summaries,2);
+ deny=true;
+ await page.loadPlatformFinance(true);
+ assert.equal(page.__financeFacts,null);
+ assert.equal(page.data.platformFinance.status,'degraded');
+ assert.deepEqual(Array.from(page.data.journeyPayables),[]);
+ deny=false;
+ page.onShow();await tick();
+ await click();await tick();
+ assert.equal(opened,1);
+ assert.equal(page.data.view,'flows');
+});
+
 function financeReportHarness(t){
  const h=refreshHarness(0), reports=[];
  h.state.post.orgType='store';
@@ -144,6 +186,28 @@ test('V3 03 真实项目账本直达时发布建账权限，权限撤回后旧�
  assert.equal(page.data.wbForm,null);
  assert.equal(sourceReads,1);
  assert.equal(h.buttons().filter(n=>n.attrs?.bindtap==='createFinanceBook').length,0);
+});
+
+test('合同匹配保留普通入口首条、指定入口唯一工程和原单显式归属',()=>{
+ const {page}=receivableHarness();
+ page.openHomeStage=()=>{};
+ page.openHomePayable=()=>{};
+ page.openMessageSource=()=>{};
+ const stages=['11','12','13','14','15'].map((id,i)=>({id,contract_id:i===4?'':String(i+1),project_id:i===3?'95':undefined}));
+ Object.assign(page.data,{journeyEnabled:true,view:'desk',selectedMonth:'2026-11',workbenchBooks:[
+  {sale_contract_id:1,project_id:'51'},{sale_contract_id:'1',project_id:'52'},
+  {sale_contract_id:'2',project_id:'53'},{sale_contract_id:2,project_id:'53'},
+  {sale_contract_id:3,project_id:null},{sale_contract_id:3,project_id:'54'},
+  {sale_contract_id:'4',project_id:'55'},{sale_contract_id:'',project_id:'56'}
+ ]});
+ const ids=()=>Array.from(page.data.financialStages,row=>row.project_id);
+ page.data.financialStages=stages;
+ page.refreshJourney();
+ assert.deepEqual(ids(),['51','53',null,'95','56']);
+ page.options={homeStage:'11'};
+ Object.assign(page.data,{view:'flows',flowTab:'receivables',financialStages:stages});
+ page.refreshJourney();
+ assert.deepEqual(ids(),[undefined,'53','54','95',undefined]);
 });
 
 const receivableId='9007199254740992',receivableContract='9007199254740987',receivableVersion='3';

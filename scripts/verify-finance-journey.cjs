@@ -1,5 +1,19 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm'),{createRequire}=require('module'),path=require('path');
 const J=require('../miniprogram/pages/admin/finance-desk/finance-journey-view'),V=require('../miniprogram/utils/finance-workbench-view'),PF=require('../miniprogram/utils/platform-finance');
+test('流水按日期和原单数字顺序倒排，收付同号时只扣各自有效退款',()=>{
+ const date='2026-12-01',id='9007199254740993';
+ const receipt={id,status:'已登记',receivedDate:date,amountCents:900};
+ const refund={id:'9',receiptId:id,status:'已核实',date,amountCents:100};
+ const rows=J.cashRows({
+  receipts:[receipt,{...receipt,id:'9007199254740992'},{...receipt,id:'1',receivedDate:'2026-12-02'}],
+  payments:[{id,status:'已核实',payDate:date,amountCents:700}],
+  refunds:[refund,{...refund,id:'10',paymentId:id,refundDirection:'expense',amountCents:250},
+   {...refund,id:'11',deleted:true},{...refund,id:'12',replacedById:'9'},{...refund,id:'13',status:'已作废'}]
+ },[],[],'finance');
+ assert.deepEqual(rows.map(r=>r.id),['1',id,id,'9007199254740992','10','9']);
+ assert.equal(rows.find(r=>r.sourceKind==='receipt'&&r.id===id).refundableCents,800);
+ assert.equal(rows.find(r=>r.sourceKind==='payment'&&r.id===id).refundableCents,450);
+});
 test('employee recoveries stay in cash, not customer refund or revision; only the legacy mistake can be voided',()=>{
  const source={id:'9007199254740993',sourceType:'manual',sourceRef:'employee-recovery:9',status:'已登记',amountCents:50000,receivedDate:'2026-11-17'};
  const other={...source,id:'9007199254740994',sourceRef:null,name:'员工归还 · 同名普通收款'};

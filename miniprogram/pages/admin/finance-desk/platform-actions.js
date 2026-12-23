@@ -338,6 +338,8 @@ module.exports = function attach(page, financeApi, PF) {
     });
   };
   page.resumeRefundCorrection = function (e) {
+    if (this.data.view === 'desk' && this.data.journeyEnabled && !this.__financeFacts && this.loadDeskDetails)
+      return this.loadDeskDetails(() => this.resumeRefundCorrection(e));
     if (!canEnterCorrection(this) || this.data.registerType || this.data.wbForm) return;
     const refundId = String(e.currentTarget.dataset.id || '');
     if (!refundId || !(this._refundRows || []).some(row => String(row.id) === refundId && pendingCorrection(row) && !recoveryRefund(row, this.__financeFacts?.receipts))) return;

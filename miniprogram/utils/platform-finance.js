@@ -44,6 +44,18 @@ function isEmployeeRecovery(row) {
 function isActiveRefund(row) {
   return row?.status === '已核实' && !row.deleted && row.replacedById == null && row.replaced_by_id == null;
 }
+// 收款和付款可能使用相同编号，两类原单必须分别累计。
+function refundTotals(refunds) {
+  const receipts = new Map(), payments = new Map();
+  for (const refund of refunds || []) {
+    if (!isActiveRefund(refund)) continue;
+    const expense = refund.refundDirection === 'expense';
+    const totals = expense ? payments : receipts;
+    const id = String(expense ? refund.paymentId : refund.receiptId);
+    totals.set(id, (totals.get(id) ?? 0) + Number(refund.amountCents));
+  }
+  return { receipts, payments };
+}
 function ledgerRows(receipts, payments, refunds, month) {
   const recoveries = new Set((receipts || []).filter(isEmployeeRecovery).map(r => String(r.id)));
   const monthOf = r => financeDay(r.receivedDate || r.payDate || r.date).slice(0, 7);
@@ -244,6 +256,6 @@ function voidNoticeText(row) {
 
 module.exports = {
   pageMode, registrationIssue, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
-  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, isEmployeeRecovery, isActiveRefund, canVoidPayment, voidReasonError, voidNoticeText,
+  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, isEmployeeRecovery, isActiveRefund, refundTotals, canVoidPayment, voidReasonError, voidNoticeText,
   SEALED
 };
