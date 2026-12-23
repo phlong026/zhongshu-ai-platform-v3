@@ -11,6 +11,7 @@ lines.on('line', line => {
     if (measured) bytes += Buffer.byteLength(line);
     const result = JSON.parse(line, (key, value, context) =>
       typeof value === 'number' && !Number.isSafeInteger(value) ? context.source : value);
+    if (result.code === 409) throw Object.assign(new Error(result.msg), { status: result.code });
     assert.equal(result.code, 0);
     resolve(result.data);
   } catch (error) {

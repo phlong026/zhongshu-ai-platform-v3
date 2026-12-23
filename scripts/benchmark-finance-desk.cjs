@@ -191,7 +191,9 @@ async function concurrent() {
   }
 }
 async function scale() {
-  const [, w, id, count, base, samples, mode] = process.argv[2].split(':');
+  const [, w, id, count, base, samples, mode, writes] = process.argv[2].split(':');
+  const period = writes === 'month' ? { month: '2025-05' } : {};
+  const mixed = writes === 'mixed', days = period.month ? 28 : 365;
   const churn = mode === 'true';
   const workers = Number(w), worker = Number(id), size = Number(count);
   const expected = [], groups = Array.from({ length: 100 }, () => []);
@@ -200,7 +202,7 @@ async function scale() {
       expected.push({ key: kind + '-' + (BigInt(base) + BigInt(n)), n, kind });
     }
   }
-  expected.sort((a, b) => a.n % 365 - b.n % 365 || b.n - a.n);
+  expected.sort((a, b) => a.n % days - b.n % days || b.n - a.n);
   const payments = expected.filter(r => r.kind === 'p');
   for (const r of payments) groups[r.n % 100].push(r);
   const amount = whole => whole.toLocaleString('en-US') + '.00';
@@ -210,21 +212,33 @@ async function scale() {
   const api = require('../miniprogram/api/finance');
   const runOnce = async round => {
     if (churn && round) await wire.get('/franchise/benchmark/gate', { phase: 'step' });
-    const extra = churn ? round + (workers === 1 ? 0 : Number(samples) * 2 + 1) : 0;
-    const total = { incoming: amount(size * 60 + extra), outgoing: amount(size * 31), net: amount(size * 29 + extra) };
+    const extra = churn || mixed ? round + (workers === 1 ? 0 : Number(samples) * 2 + 1) : 0;
+    const totals = n => ({ incoming: amount(size * 60 + n), outgoing: amount(size * 31), net: amount(size * 29 + n) });
+    const total = totals(extra);
     const page = newPage();
     const start = performance.now();
-    page.onLoad({ view: 'flows', tab: 'ledger', scope: 'all' });
+    page.onLoad({ view: 'flows', tab: 'ledger', ...period, scope: period.month ? 'period' : 'all' });
     page.onShow();
     await page.__financeFlight?.promise;
     await settle();
     const opened = performance.now();
     assert.equal(page.data.platformFinance.status, 'ready', page.data.ledgerError);
     assert.equal(page.data.journeyCashTotal, size);
-    assert.deepEqual(page.data.journeyTotals, total);
+    assert.deepEqual(page.data.journeyTotals, totals(mixed && round ? extra - 1 : extra));
     check(page.data.journeyCashRows, expected);
-    const revision = page.__financeFlowRevision;
+    let revision = page.__financeFlowRevision;
     assert.ok(revision);
+    if (writes && round) assert.equal(revision, previousRevision);
+    if (mixed && round) {
+      await wire.get('/franchise/benchmark/gate', { phase: 'step' });
+      await page.loadMoreLedger();
+      assert.match(page.data.ledgerError, /流水已变化/);
+      assert.equal(page.data.journeyCashRows.length, 100);
+      await page.loadFinanceFlows({ reset: true, withSummary: true });
+      assert.deepEqual(page.data.journeyTotals, total);
+      assert.notEqual(page.__financeFlowRevision, revision);
+      revision = page.__financeFlowRevision;
+    }
     if (churn && round) assert.notEqual(revision, previousRevision);
     previousRevision = revision;
     await page.loadMoreLedger();
@@ -233,7 +247,7 @@ async function scale() {
     check(page.data.journeyCashRows, expected, 0, 200);
     // 按真实页码直取 90% 处，避免把此前数百页的下载和渲染算作单次深页。
     const offset = size * 9 / 10;
-    const deep = await api.flows({ pageNo: offset / 100 + 1, pageSize: 100, revision });
+    const deep = await api.flows({ ...period, pageNo: offset / 100 + 1, pageSize: 100, revision });
     const jumped = performance.now();
     check(deep.list, expected, offset);
     assert.equal(deep.total, size);
@@ -246,12 +260,12 @@ async function scale() {
     check(page.data.journeyCashRows, groups[group]);
     assert.equal(page.data.journeyCashTotal, groups[group].length);
     assert.deepEqual(page.data.journeyTotals, total);
-    const last = await api.flows({ keyword: '运费', pageNo: payments.length / 100, pageSize: 100, revision });
+    const last = await api.flows({ ...period, keyword: '运费', pageNo: payments.length / 100, pageSize: 100, revision });
     const broad = performance.now();
     check(last.list, payments, payments.length - 100);
     assert.equal(last.total, payments.length);
     assert.equal(last.revision, revision);
-    const summary = await api.flowSummary({});
+    const summary = await api.flowSummary(period);
     const ended = performance.now();
     assert.equal(summary.revision, revision);
     assert.deepEqual([summary.incomingCents, summary.outgoingCents, summary.netCents].map(Number),
@@ -269,7 +283,7 @@ async function scale() {
   const n = workers === 1 ? Number(samples) * 2 + 1 : Number(samples);
   for (let i = 1; i <= n; i++) times.push(await runOnce(i));
   await wire.get('/franchise/benchmark/gate', { phase: 'end' });
-  process.stdout.write('BENCH ' + JSON.stringify({ view: 'scale', size, workers, worker, churn, cold, times }) + '\n');
+  process.stdout.write('BENCH ' + JSON.stringify({ view: 'scale', size, workers, worker, churn, writes, cold, times }) + '\n');
 }
 
 wire.run(process.argv[2]?.startsWith('scale:') ? scale : /^(reads|cycle):/.test(process.argv[2]) ? concurrent : main);
