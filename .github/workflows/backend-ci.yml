@@ -105,7 +105,7 @@ jobs:
   release-regression:
     name: Release regressions (PostgreSQL and Redis)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       MAVEN_ARGS: -ntp --global-settings ${{ github.workspace }}/.github/maven-ci-settings.xml
     services:

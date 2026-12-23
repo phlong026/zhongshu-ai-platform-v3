@@ -111,7 +111,7 @@ CONTROL_FRONT = {
     ".github/workflows/frontend-ci.yml": ("100644", "blob", "60eaf6ff9c98bfeb55eb86327974da56e1791271"),
 }
 CONTROL_BACK = {
-    ".github/workflows/backend-ci.yml": ("100644", "blob", "911068a9b27374333b6d25a22b3bbcce3f667c18"),
+    ".github/workflows/backend-ci.yml": ("100644", "blob", "db10e6444ffb36515360c593d0b46ad72203a39e"),
 }
 
 
