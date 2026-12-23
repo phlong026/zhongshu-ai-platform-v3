@@ -27,7 +27,8 @@ function allocation(size, customers, linked) {
   if (linked) Object.assign(books[1], { saleContractId: stage.contractId, commissionId: 'free-0' });
   const input = { stageId: stage.id, stages: [stage], receipts, refunds: [], books };
   const result = measure('miniprogram/pages/admin/finance-desk/allocation-candidates.js', 'candidates',
-    [input], { receipts: size, books: books.length, customers, linked });
+    [input], { receipts: size, books: books.length, customers, linked },
+    'scripts/allocation-candidates-oracle.cjs');
   assert.equal(result.items.length, linked ? 1 : Math.ceil(size / customers));
 }
 
@@ -46,9 +47,9 @@ function reimbursement(size, interval) {
   result.forEach((row, i) => assert.equal(row.remainingCents, i % interval === 0 ? 900 : 1000));
 }
 
-function measure(entry, method, input, dimensions) {
+function measure(entry, method, input, dimensions, currentEntry = entry) {
   const before = require(path.resolve(process.argv[2], entry))[method];
-  const after = require(path.resolve(__dirname, '..', entry))[method];
+  const after = require(path.resolve(__dirname, '..', currentEntry))[method];
   const expected = before(...input);
   assert.deepEqual(after(...input), expected);
 

@@ -1,5 +1,5 @@
 'use strict';
-const { finance:stageMoney } = require('../../../utils/contract-stage-money');
+const { finance:stageMoney } = require('../miniprogram/utils/contract-stage-money');
 
 function id(value) {
   if (value === null || value === undefined || value === '') return '';
