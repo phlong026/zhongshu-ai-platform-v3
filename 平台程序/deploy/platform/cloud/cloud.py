@@ -55,7 +55,7 @@ def save(path, record):
     sync_directory(path.parent)
 
 
-def once(key):
+def once(key, **details):
     # Never replay an ambiguous cutover or upload after losing the acknowledgement.
     path = STATE / (key + ".started")
     with path.open("x") as file:
@@ -63,7 +63,7 @@ def once(key):
         file.flush()
         os.fsync(file.fileno())
     sync_directory(STATE)
-    save(STATE / "inflight.json", dict(request=key, at=timestamp()))
+    save(STATE / "inflight.json", dict(request=key, at=timestamp(), **details))
 
 
 def live():
@@ -155,6 +155,34 @@ def activate(api, pkg, root, key, mode="deploy", previous=None):
     return {"status": "deployed", "release": root.name}
 
 
+def available_kib():
+    for row in Path("/proc/meminfo").read_text().splitlines():
+        if row.startswith("MemAvailable:"):
+            return int(row.split()[1])
+    raise src.Block("wechat_memory_unknown")
+
+
+def worker_command(project, frontend, version):
+    # Some SDK builds start extra compiler workers even with threads=1. Bound the entire process tree.
+    return ["systemd-run", "--quiet", "--collect", "--wait", "--pipe",
+            "--property=DynamicUser=yes", "--property=PrivateTmp=yes", "--property=PrivateDevices=yes",
+            "--property=ProtectSystem=strict", "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes",
+            "--property=ProtectProc=invisible", "--property=ProtectKernelModules=yes",
+            "--property=ProtectKernelTunables=yes", "--property=ProtectControlGroups=yes",
+            "--property=RestrictSUIDSGID=yes", "--property=LockPersonality=yes", "--property=LimitCORE=0",
+            "--property=MemoryMax=6G", "--property=MemoryHigh=5G", "--property=MemorySwapMax=0",
+            "--property=TasksMax=96", "--property=CPUQuota=200%", "--property=Nice=10",
+            "--property=RuntimeMaxSec=215", "--property=UMask=0077",
+            "--property=InaccessiblePaths=/etc/zhongshu-platform-b-integration /mnt/datadisk0 "
+            "/etc/credstore.encrypted /var/lib/zhongshu-v3-cloud -/run/docker.sock -/run/dbus",
+            "--property=RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
+            "--property=IPAddressDeny=169.254.0.0/16 fe80::/10 10.0.0.0/8 172.16.0.0/12 "
+            "192.168.0.0/16 127.0.0.1/32 ::1/128 fc00::/7",
+            "--property=LoadCredentialEncrypted=wechat:" + str(WX),
+            "--property=BindReadOnlyPaths=" + str(project) + ":/run/zs-project",
+            "/usr/bin/python3", "-I", "-B", str(BASE / "wx_worker.py"), frontend, version]
+
+
 def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
     if not WX.is_file():
         return {"status": "wechat_pending", "reason": "wechat_credentials_missing"}
@@ -163,48 +191,55 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
     # A backend pairing receipt cannot stand in for a successful WeChat upload.
     baseline = STATE / "wechat-last-upload.json"
     frontend = pkg["frontend"]
-    if mode == "auto_wechat":
-        if backend_risk != "none":
-            return manual("wechat_backend_mismatch")
-        previous = json.loads(baseline.read_bytes()) if baseline.is_file() else {}
-        if previous.get("status") != "wechat_uploaded" or not prepare.hex_value(previous.get("frontend"), 40):
-            return manual("wechat_baseline_missing")
-        if classification(api, "main", previous["frontend"], frontend) != "auto":
-            return manual("cumulative_changes_require_approval")
+    if mode == "auto_wechat" and backend_risk not in ("none", "control"):
+        return manual("wechat_backend_mismatch")
+    previous = json.loads(baseline.read_bytes()) if baseline.is_file() else {}
+    if previous.get("status") == "wechat_uploaded" and previous.get("frontend") == frontend:
+        # Older successful receipts predate the robot field. Never infer it or replay an upload.
+        receipt = dict(status="wechat_already_uploaded", version=previous["version"])
+        if "robot" in previous:
+            receipt["robot"] = previous["robot"]
+        return receipt
     # The worker is a separate, unprivileged service. Its credentials and dependencies
     # are never loaded into the GitHub client, nor is project code run by this service.
     spool = STATE / "wechat"
     spool.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=spool) as temp:
         archive = Path(temp) / "project.tar.gz"
-        api.copy("https://codeload.github.com/" + src.REPO + "/tar.gz/" + frontend,
-                 archive, mini_source.MAX_SOURCE)
+        if mode == "auto_wechat":
+            wrapper = Path(temp) / "wechat-source.zip"
+            source = src.wechat_source(api, key, frontend)
+            api.download(source, wrapper)
+            mini_source.unwrap(wrapper, archive)
+        else:
+            api.copy("https://codeload.github.com/" + src.REPO + "/tar.gz/" + frontend,
+                     archive, mini_source.MAX_SOURCE)
         project = Path(temp) / "project"
         count = mini_source.extract(archive, lite, frontend, project)
         for entry in project.rglob("*"):
             entry.chmod(0o755 if entry.is_dir() else 0o644)
         project.chmod(0o755)
         need(src.heads(api) == (frontend, pkg["backend"]), "stale_wechat")
-        compatible = ("none",) if mode == "auto_wechat" else ("none", "control")
+        compatible = ("none", "control")
         need(classification(api, "backend-main", live()["backend"], pkg["backend"]) in compatible,
              "wechat_backend_mismatch")
         version = datetime.now(timezone.utc).strftime("1.0.%Y%m%d.%H%M%S")
         confirm(api, pkg, key, mode)
-        once(key + "-wechat")
-        output = command(["systemd-run", "--quiet", "--collect", "--wait", "--pipe",
-            "--property=DynamicUser=yes", "--property=PrivateTmp=yes", "--property=ProtectSystem=strict",
-            "--property=ProtectHome=yes", "--property=NoNewPrivileges=yes",
-            "--property=InaccessiblePaths=/etc/zhongshu-platform-b-integration /mnt/datadisk0",
-            "--property=LoadCredentialEncrypted=wechat:" + str(WX),
-            "--property=MemoryMax=1G",
-            "--property=RuntimeMaxSec=215", "--property=UMask=0077",
-            "--property=BindReadOnlyPaths=" + str(project) + ":/run/zs-project",
-            "/usr/bin/python3", "-I", "-B", str(BASE / "wx_worker.py"), frontend, version],
-            timeout=230)
+        need(available_kib() >= 9 * 1024**2, "wechat_memory_low")
+        once(key + "-wechat", frontend=frontend, version=version, robot=1)
+        output = command(worker_command(project, frontend, version), timeout=230)
         result = json.loads(output)
-        need(result["status"] == "uploaded" and result["frontend"] == frontend, "wechat_unconfirmed")
-        save(baseline, dict(status="wechat_uploaded", frontend=frontend, request=key, version=version))
-        return {"status": "wechat_uploaded", "version": version, "files": count}
+        fields = ("robot", "main_bytes", "total_bytes", "package_count")
+        need(isinstance(result, dict) and result.get("status") == "uploaded"
+             and result.get("frontend") == frontend and result.get("version") == version
+             and all(type(result.get(k)) is int and result[k] > 0 for k in fields)
+             and result["robot"] == 1 and result["total_bytes"] >= result["main_bytes"], "wechat_unconfirmed")
+        receipt = dict(status="wechat_uploaded", version=version, files=count,
+                       **{name:result[name] for name in fields})
+        if mode == "auto_wechat":
+            receipt.update(source_id=source["id"], source_digest=source["digest"])
+        save(baseline, dict(receipt, frontend=frontend, request=key, at=timestamp()))
+        return receipt
 
 
 def intent(api, pair, now, consumed, since=0):
@@ -223,7 +258,7 @@ def intent(api, pair, now, consumed, since=0):
         if mode != "preflight":
             reviews = api.get("actions/runs/%d/approvals" % row["id"])
             if reviews == [] and row.get("event") == "workflow_run":
-                if not src.auto_display(api, row):
+                if not src.auto_job(api, row, mode):
                     return None  # Documentation or infrastructure changes may skip both jobs.
                 mode = "auto_" + mode
             else:
@@ -321,7 +356,7 @@ def reconcile(api):
     mode = intent_mode.removeprefix("auto_")
     meta = dict(pkg, mode=mode, request=key, at=timestamp(), mini_risk=mini, backend_risk=backend)
     if mode != intent_mode:
-        meta["authorization"] = "auto-display"
+        meta["authorization"] = "auto-wechat" if mode == "wechat" else "auto-display"
     manual_deploy = intent_mode == "auto_deploy" and (backend != "auto" or mini not in ("none", "auto"))
     if mode == "unchanged":
         save(pair_path, dict(meta, status="unchanged"))

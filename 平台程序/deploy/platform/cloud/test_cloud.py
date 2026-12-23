@@ -246,7 +246,7 @@ class DisplayTierTest(unittest.TestCase):
     def test_auto_tier_needs_explicit_success_marker_no_approval_and_real_push(self):
         def select(reviews, source, marker=True):
             self.api.get.side_effect = [{"workflow_runs": [self.pending]}, reviews, source]
-            with patch.object(src, "auto_display", return_value=marker):
+            with patch.object(src, "auto_job", return_value=marker):
                 return cloud.intent(self.api, PAIR, 1797940810, set())
         self.assertEqual(select([], self.source), ("auto_deploy", 333, "request-77"))
         self.assertIsNone(select([], self.source, False))
@@ -355,59 +355,107 @@ class DisplayTierTest(unittest.TestCase):
                 for path in self.home.glob("*.json"):
                     path.unlink()
 
-    def test_auto_wechat_stays_pending_without_key_and_cannot_invent_a_baseline(self):
-        self.previous["backend"] = BACK
-        for expected in ("wechat_credentials_missing", "isolated_sdk_review_required", "wechat_baseline_missing"):
+    def test_low_memory_blocks_before_attempt_and_never_claims_upload(self):
+        with self.assertRaisesRegex(src.Block, "wechat_memory_low"):
+            self.auto_upload({}, available=8*1024**2)
+        self.assertFalse((self.home/"inflight.json").exists())
+        self.assertFalse((self.home/"request-77-wechat.started").exists())
+
+    def test_auto_upload_is_bound_to_main_and_can_never_approve_backend(self):
+        row = dict(self.pending, display_title=f"V3 queue 333 main {FRONT}")
+        push = dict(self.source, head_sha=FRONT, head_branch="main")
+        self.api.get.side_effect = [{"workflow_runs":[row]}, [], push]
+        with patch.object(src, "auto_job", return_value=True) as check:
+            self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()), ("auto_wechat",333,"request-77"))
+            check.assert_called_once_with(self.api, row, "wechat")
+
+    def test_auto_wechat_non_display_stays_pending_without_credentials_and_never_deploys(self):
+        for expected in ("wechat_credentials_missing", "isolated_sdk_review_required"):
             self.api.reset_mock()
-            result, order = self.simulate(mini="auto", backend="none", mode="auto_wechat")
+            result, order = self.simulate(mini="manual", backend="control", mode="auto_wechat")
             self.assertEqual(result["reason"], expected)
-            self.assertEqual(result["status"], "manual_release_required" if expected == "wechat_baseline_missing"
-                             else "wechat_pending")
+            self.assertEqual(result["status"], "wechat_pending")
+            self.assertEqual(result["authorization"], "auto-wechat")
             self.assertEqual(order, ["preflight"])
             self.api.copy.assert_not_called()
             for path in self.home.glob("*.json"):
                 path.unlink()
-            (cloud.WX if expected == "wechat_credentials_missing" else cloud.UPLOAD).touch()
+            cloud.WX.touch()
 
-    def test_auto_wechat_needs_compatible_backend_even_when_only_control_files_differ(self):
-        result, _ = self.simulate("auto", "manual", mode="auto_wechat")
-        self.assertEqual(result["status"], "wechat_pending")
-        for path in self.home.glob("*.json"):
-            path.unlink()
-        self.api.reset_mock()
+    def test_auto_wechat_requires_a_compatible_live_backend(self):
         cloud.WX.touch()
         cloud.UPLOAD.touch()
-        result, order = self.simulate("auto", "control", mode="auto_wechat")
+        result, order = self.simulate("manual", "manual", mode="auto_wechat")
         self.assertEqual(result["reason"], "wechat_backend_mismatch")
         self.assertEqual(order, ["preflight"])
         self.api.copy.assert_not_called()
 
-    def test_auto_wechat_uses_only_previous_successful_upload_and_live_compatible_backend(self):
+    def auto_upload(self, response, second_risk="control", available=10*1024**2):
         cloud.UPLOAD.touch()
         cloud.WX.touch()
-        old = "c"*40
-        cloud.save(self.home/"wechat-last-upload.json", dict(status="wechat_uploaded", frontend=old,
-                                                             request="request-9"))
-        with patch.object(cloud, "classification", return_value="manual") as diff, \
-                patch.object(cloud, "live", return_value={"backend":BACK}):
-            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_wechat", "none")
-            self.assertEqual(result["reason"], "cumulative_changes_require_approval")
-            diff.assert_called_once_with(self.api, "main", old, FRONT)
-            self.api.copy.assert_not_called()
         def project(archive, lite, sha, target):
             target.mkdir()
-            return 1
-        with patch.object(cloud, "classification", side_effect=["auto", "none"]), \
+            return 1279
+        def worker(args, **opts):
+            last = json.loads((self.home/"inflight.json").read_bytes())
+            self.assertEqual((last["version"], last["robot"], last["frontend"]), (args[-1], 1, FRONT))
+            self.assertIn("--property=DynamicUser=yes", args)
+            self.assertIn("--property=PrivateTmp=yes", args)
+            self.assertIn("--property=MemoryMax=6G", args)
+            self.assertIn("--property=MemorySwapMax=0", args)
+            self.assertIn("--property=PrivateDevices=yes", args)
+            return json.dumps(dict(dict(status="uploaded", frontend=FRONT, version=args[-1], robot=1,
+                                         total_bytes=203, main_bytes=100, package_count=18), **response))
+        with patch.object(cloud, "classification", return_value=second_risk), \
                 patch.object(cloud, "live", return_value={"backend":BACK}), \
-                patch.object(cloud.mini_source, "extract", side_effect=project), \
+                patch.object(src, "wechat_source", return_value={"id":8, "digest":"f"*64}), \
+                patch.object(cloud.mini_source, "unwrap"), patch.object(cloud.mini_source, "extract", side_effect=project), \
                 patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "confirm") as confirm, \
-                patch.object(cloud, "command", return_value=json.dumps(dict(status="uploaded", frontend=FRONT))):
-            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_wechat", "none")
-            self.assertEqual(result["status"], "wechat_uploaded")
+                patch.object(cloud, "available_kib", return_value=available), \
+                patch.object(cloud, "command", side_effect=worker):
+            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_wechat", "control")
             confirm.assert_called_once_with(self.api, PKG, "request-77", "auto_wechat")
-            baseline = json.loads((self.home/"wechat-last-upload.json").read_bytes())
-            self.assertEqual(baseline["frontend"], FRONT)
-            self.assertEqual(baseline["request"], "request-77")
+            return result
+
+    def test_first_upload_accepts_control_only_difference_and_deduplicates_next_request(self):
+        result = self.auto_upload({})
+        baseline = json.loads((self.home/"wechat-last-upload.json").read_bytes())
+        self.assertEqual(result["status"], "wechat_uploaded")
+        self.assertEqual(baseline["frontend"], FRONT)
+        self.assertEqual(baseline["request"], "request-77")
+        self.assertEqual(result["total_bytes"], 203)
+        self.api.copy.assert_not_called()
+        repeated = cloud.upload(self.api, PKG, self.home/"lite", "request-78", "auto_wechat", "none")
+        self.assertEqual(repeated["status"], "wechat_already_uploaded")
+        self.api.download.assert_called_once()
+
+    def test_pre_upgrade_receipt_without_robot_suppresses_replay_including_combined(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        old = dict(status="wechat_uploaded", frontend=FRONT, request="request-10", version="1.0.20261222.215847")
+        cloud.save(self.home/"wechat-last-upload.json", old)
+        with patch.object(cloud, "command") as worker:
+            for mode in ("auto_wechat", "wechat", "combined"):
+                receipt = cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode, "none")
+                self.assertEqual(receipt, dict(status="wechat_already_uploaded", version=old["version"]))
+            worker.assert_not_called()
+        self.api.copy.assert_not_called()
+        self.api.download.assert_not_called()
+        self.assertEqual(json.loads((self.home/"wechat-last-upload.json").read_bytes()), old)
+
+    def test_incompatible_runtime_before_start_or_uncertain_result_blocks_replay(self):
+        with self.assertRaisesRegex(src.Block, "wechat_backend_mismatch"):
+            self.auto_upload({}, "manual")
+        self.assertFalse((self.home/"inflight.json").exists())
+        for invalid in (dict(version="other"), dict(frontend=BACK), dict(status="failed"), dict(robot=True),
+                        dict(main_bytes=0), dict(total_bytes=75), dict(package_count=0)):
+            with self.assertRaisesRegex(src.Block, "wechat_unconfirmed"):
+                self.auto_upload(invalid)
+            self.assertFalse((self.home/"wechat-last-upload.json").exists())
+            with self.assertRaisesRegex(src.Block, "manual_reconciliation_required"):
+                cloud.reconcile(self.api)
+            (self.home/"inflight.json").unlink()
+            (self.home/"request-77-wechat.started").unlink()
 
     def test_stage_copies_trusted_bridge_and_extends_only_switch_timeout(self):
         ex = self.home/"release_executor.py"

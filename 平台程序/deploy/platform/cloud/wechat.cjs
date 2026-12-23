@@ -8,6 +8,11 @@ const { spawnSync } = require('node:child_process');
 const APPID = 'wxe584f6fad7b54487';
 const SDK_DIR = path.join(__dirname, 'node_modules/miniprogram-ci');
 const SDK_VERSION = '2.1.31';
+const PROJECT_FIELDS = new Set(['appid', 'compileType', 'miniprogramRoot', 'projectname', 'description',
+  'libVersion', 'setting', 'packOptions', 'watchOptions', 'condition', 'simulatorPluginLibVersion', 'editorSetting']);
+const BUILD_FLAGS = new Set(['urlCheck', 'es6', 'postcss', 'minified', 'minifyWXSS', 'minifyWXML', 'enhance',
+  'compileWorklet', 'uglifyFileName', 'uploadWithSourceMap', 'disableUseStrict', 'condition',
+  'ignoreUploadUnusedFiles', 'ignoreDevUnusedFiles']);
 
 function check(ok) {
   if (!ok) throw Error('invalid input');
@@ -15,10 +20,29 @@ function check(ok) {
 
 function checkTree(dir) {
   for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+    const name = item.name.toLowerCase();
+    check(!name.startsWith('.') && !name.startsWith('babel.config.') && !name.startsWith('postcss.config.') &&
+          name !== 'package.json' && name !== 'node_modules');
     const file = path.join(dir, item.name);
     if (item.isDirectory()) checkTree(file);
     else check(item.isFile() && fs.lstatSync(file).nlink === 1);
   }
+}
+
+function emptyList(value) {
+  return Array.isArray(value) && value.length === 0;
+}
+
+function checkBuildConfig(project) {
+  // This native project uses only the built-in compiler. No hooks, npm builds or injected plugins.
+  check(Object.keys(project).every(key => PROJECT_FIELDS.has(key)));
+  const { useCompilerPlugins = false, localPlugins = false, packNpmManually = false,
+    packNpmRelationList = [], babelSetting = {}, ...flags } = project.setting;
+  check(useCompilerPlugins === false && localPlugins === false && packNpmManually === false);
+  check(emptyList(packNpmRelationList) && emptyList(project.packOptions?.include ?? []));
+  check(Object.entries(flags).every(([key, value]) => BUILD_FLAGS.has(key) && typeof value === 'boolean'));
+  check(Object.entries(babelSetting).every(([key, value]) =>
+    key === 'outputPath' ? value === '' : ['ignore', 'disablePlugins'].includes(key) && emptyList(value)));
 }
 
 function checkProduction(source) {
@@ -42,15 +66,25 @@ function checkProduction(source) {
   check(fields.get('ADMIN_WEB_BASE') === 'https://platform.zszhj.com/admin');
 }
 
+function privateMode(key, info) {
+  if ((info.mode & 0o077) === 0) return true;
+  // systemd may grant DynamicUser read access with an ACL. Its mask is reflected in group bits.
+  return info.uid === 0 && info.gid === 0 && (info.mode & 0o777) === 0o440 &&
+    path.dirname(path.dirname(key)) === '/run/credentials' && path.dirname(key).endsWith('.service') &&
+    path.basename(key) === 'wechat';
+}
+
 function validate(args, env) {
   const [root, frontend, version] = args;
   check(args.length === 3 && path.isAbsolute(root) && path.resolve(root) === fs.realpathSync(root));
   check(/^[0-9a-f]{40}$/.test(frontend) && version.length <= 32 && /^[0-9]+(?:\.[0-9]+){2,3}$/.test(version));
-  check(env.WX_APPID === APPID && /^(?:[1-9]|[12][0-9]|30)$/.test(env.WX_ROBOT));
+  check(env.WX_APPID === APPID && env.WX_ROBOT === '1');
+  check(env.HOME === path.dirname(root) && env.TMPDIR === env.HOME && process.cwd() === env.HOME);
+  check((fs.statSync(env.HOME).mode & 0o077) === 0);
   const key = env.WX_KEY_PATH;
   check(path.isAbsolute(key) && fs.realpathSync(key) === key && !key.startsWith(path.resolve(root) + path.sep));
   const info = fs.lstatSync(key);
-  check(info.isFile() && info.nlink === 1 && info.size > 0 && info.size <= 16384 && (info.mode & 0o077) === 0);
+  check(info.isFile() && info.nlink === 1 && info.size > 0 && info.size <= 16384 && privateMode(key, info));
   fs.accessSync(key, fs.constants.R_OK);
 
   const mini = path.join(root, 'miniprogram');
@@ -59,9 +93,28 @@ function validate(args, env) {
   const project = JSON.parse(fs.readFileSync(path.join(root, 'project.config.json'), 'utf8'));
   check(project.compileType === 'miniprogram' && project.appid === APPID &&
         project.miniprogramRoot === 'miniprogram/' && project.setting?.urlCheck === true);
+  checkBuildConfig(project);
   const app = JSON.parse(fs.readFileSync(path.join(mini, 'app.json'), 'utf8'));
   check(Array.isArray(app.pages) && app.pages.length > 0);
   checkProduction(fs.readFileSync(path.join(mini, 'config/env.js'), 'utf8'));
+}
+
+function positiveInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+function packageSizes(response) {
+  check(Array.isArray(response?.subPackageInfo) && !response.errCode && !response.errcode);
+  const sizes = new Map();
+  for (const { name, size } of response.subPackageInfo) {
+    check(typeof name === 'string' && name.trim() && !sizes.has(name) && positiveInteger(size));
+    sizes.set(name, size);
+  }
+  const main = sizes.get('__APP__');
+  const total = sizes.get('__FULL__');
+  check(main && total && total >= main);
+  // __FULL__ summarizes all packages. Do not double-count it as an extra package.
+  return [main, total, sizes.size - 1];
 }
 
 async function upload(args) {
@@ -75,9 +128,9 @@ async function upload(args) {
   });
   const response = await ci.upload({
     project, version, robot: Number(process.env.WX_ROBOT), desc: 'V3 main ' + frontend.slice(0, 12),
-    setting: { useProjectConfig: true }, onProgressUpdate() {},
+    setting: { useProjectConfig: true }, threads: 1, onProgressUpdate() {},
   });
-  check(response && typeof response === 'object' && !response.errCode && !response.errcode);
+  return packageSizes(response);
 }
 
 function run(args, env, timeout = 180000) {
@@ -89,22 +142,27 @@ function run(args, env, timeout = 180000) {
   for (const name of ['PATH', 'HOME', 'TMPDIR', 'LANG', 'WX_APPID', 'WX_ROBOT', 'WX_KEY_PATH']) {
     if (env[name]) isolated[name] = env[name];
   }
+  // The SDK creates a compiler cache relative to cwd. Its installation remains read-only.
   const child = spawnSync(process.execPath, [__filename, ...args], {
-    cwd: __dirname, env: isolated, stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+    cwd: env.HOME, env: isolated, stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
     timeout, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 64,
   });
-  if (child.error || child.status !== 0 || child.output?.[3] !== 'uploaded') {
+  const [status, ...values] = (child.output?.[3] || '').split(' ');
+  const [main_bytes, total_bytes, package_count] = values.map(Number);
+  if (child.error || child.status !== 0 || status !== 'uploaded' || values.length !== 3 ||
+      ![main_bytes, total_bytes, package_count].every(positiveInteger) || total_bytes < main_bytes) {
     const reason = child.error?.code === 'ETIMEDOUT' ? 'upload_timeout' : 'upload_unconfirmed';
     return { code: 1, receipt: { status: 'failed', reason } };
   }
-  return { code: 0, receipt: { status: 'uploaded', frontend: args[1], version: args[2], robot: Number(env.WX_ROBOT) } };
+  return { code: 0, receipt: { status: 'uploaded', frontend: args[1], version: args[2], robot: 1,
+    main_bytes, total_bytes, package_count } };
 }
 
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (process.env.ZS_UPLOAD_CHILD === '1') {
-    upload(args).then(() => {
-      fs.writeSync(3, 'uploaded');
+    upload(args).then(sizes => {
+      fs.writeSync(3, 'uploaded ' + sizes.join(' '));
       process.exit(0);
     }).catch(() => process.exit(1));
   } else {
@@ -114,4 +172,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { run };
+module.exports = { run, privateMode };
