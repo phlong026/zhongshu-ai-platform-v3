@@ -192,6 +192,120 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(flows.page(lead, null, null, "all", "receipt", foreign, 1, 20, null).list()).isEmpty();
     }
 
+    @Test
+    void revisionOnlyTracksThisStoreAndTheSelectedMonthRelations() {
+        day = day.minusMonths(1).withDayOfMonth(15);
+        String month = day.toString().substring(0, 7);
+        long first = base + 1;
+        long second = base + 2;
+        seedReceipt(company, first, null, "本月一", 1_000, day, "manual", "local-1", "客户", "L-1");
+        seedReceipt(company, second, null, "本月二", 2_000, day.minusDays(1), "manual", "local-2", "客户", "L-2");
+        long outside = base + 3;
+        seedReceipt(company, outside, null, "上月独立流水", 3_000, day.minusMonths(1), "manual", "old", "客户", "OLD");
+
+        var initial = flows.page(lead, month, null, "all", null, null, 1, 1, null);
+        long foreignCompany = fixture.store().orgId();
+        companies.add(foreignCompany);
+        seedReceipt(foreignCompany, base + 4, null, "外店写入", 9_000, day, "manual", "foreign", "外店", "F-1");
+        jdbc.update("UPDATE fr_fin_receipt SET name='上月独立更正' WHERE id=?", outside);
+        assertThat(flows.summary(lead, month).revision()).isEqualTo(initial.revision());
+
+        seedRefund(company, base + 5, first, null, 100, day.minusMonths(1), "client", "COMPANY", "跨月退款");
+        var related = flows.page(lead, month, null, "all", null, null, 1, 1, null);
+        assertThat(related.revision()).isNotEqualTo(initial.revision());
+
+        jdbc.update("UPDATE fr_fin_receipt SET deleted=true WHERE id=?", second);
+        assertThatThrownBy(() -> flows.page(lead, month, null, "all", null, null, 2, 1, related.revision()))
+                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+
+        long refund = base + 6;
+        seedRefund(company, refund, first, null, 200, day, "client", "COMPANY", "原退款");
+        var beforeReplacement = flows.page(lead, month, null, "all", null, null, 1, 1, null);
+        jdbc.update("UPDATE fr_fin_refund SET replaced_by_id=? WHERE id=?", base + 7, refund);
+        assertThatThrownBy(() -> flows.page(lead, month, null, "all", null, null, 2, 1, beforeReplacement.revision()))
+                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+    }
+
+    @Test
+    void searchKeepsJoinedFieldsLiteralCharactersStablePagesAndRoleFlags() {
+        long project = base + 10;
+        long sameId = base + 20;
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status) VALUES(?,?, 'MiX%_松柏项目','ACTIVE')", project, company);
+        seedReceipt(company, sameId, project, "跨字段收款", 10_000, day, "manual", "same", "客户甲", "CASE-%_");
+        long payable = seedPayable(company, sameId, project, "engineering", "MiX%_供应商", "manual", "same");
+        seedPayment(company, sameId, payable, 4_000, day, "COMPANY", "CASE-%_");
+        seedRefund(company, sameId, sameId, null, 1_000, day, "client", "COMPANY", "客户退款");
+        seedReceipt(company, base + 30, null, "MiX%_无日期", 500, null, "manual", "undated", "客户乙", "CASE-%_2");
+
+        assertThat(keys(flows.page(lead, null, "跨字段收款 mix%_松柏项目", "all", null, null, 1, 20, null).list()))
+                .containsExactly("r-" + sameId, "f-" + sameId);
+        var first = flows.page(lead, null, "CASE-%_", "all", null, null, 1, 2, null);
+        var second = flows.page(lead, null, "case-%_", "all", null, null, 2, 2, first.revision());
+        assertThat(keys(first.list())).containsExactly("r-" + sameId, "p-" + sameId);
+        assertThat(keys(second.list())).containsExactly("r-" + (base + 30));
+        assertThat(first.total()).isEqualTo(3);
+        assertThat(second.total()).isEqualTo(3);
+        assertThat(keys(flows.page(lead, null, "%_", "out", null, null, 1, 20, null).list()))
+                .containsExactly("p-" + sameId, "f-" + sameId);
+
+        PostSnapshot finance = fixture.post(company, "finance", null);
+        var leadPage = flows.page(lead, null, null, "all", null, null, 1, 20, null);
+        var financePage = flows.page(finance, null, null, "all", null, null, 1, 20, null);
+        assertThat(row(leadPage, "r-" + sameId)).containsEntry("canRevise", true);
+        assertThat(row(financePage, "r-" + sameId)).containsEntry("canRevise", true);
+        assertThat(row(leadPage, "p-" + sameId)).containsEntry("canVoid", true);
+        assertThat(row(financePage, "p-" + sameId)).containsEntry("canVoid", false);
+        assertThat(row(leadPage, "f-" + sameId)).containsEntry("canCorrect", true);
+        assertThat(row(financePage, "f-" + sameId)).containsEntry("canCorrect", false);
+    }
+
+    @Test
+    void committedRevisionIsRepeatableAndUncommittedOrRolledBackCorrectionsStayInvisible() throws Exception {
+        day = day.minusMonths(1).withDayOfMonth(15);
+        String month = day.toString().substring(0, 7);
+        long first = base + 1;
+        seedReceipt(company, first, null, "并发更正", 10_000, day, "manual", "concurrent", "客户", "C-1");
+        seedReceipt(company, base + 2, null, "续页", 1_000, day.minusDays(1), "manual", "next", "客户", "C-2");
+        var page = flows.page(lead, month, null, "all", null, null, 1, 1, null);
+        var stable = flows.summary(lead, month);
+        assertThat(flows.summary(lead, month)).isEqualTo(stable);
+
+        try (var writer = jdbc.getDataSource().getConnection()) {
+            writer.setAutoCommit(false);
+            try (var update = writer.prepareStatement(
+                    "UPDATE fr_fin_receipt SET amount_cents=12000,revision_version=revision_version+1 WHERE id=?")) {
+                update.setLong(1, first);
+                assertThat(update.executeUpdate()).isEqualTo(1);
+            }
+            assertThat(flows.summary(lead, month)).isEqualTo(stable);
+            writer.commit();
+        }
+
+        var committed = flows.summary(lead, month);
+        assertThat(committed.incomingCents()).isEqualTo(13_000);
+        assertThat(committed.revision()).isNotEqualTo(stable.revision());
+        assertThatThrownBy(() -> flows.page(lead, month, null, "all", null, null, 2, 1, page.revision()))
+                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+
+        assertThatThrownBy(() -> {
+            try (var writer = jdbc.getDataSource().getConnection()) {
+                writer.setAutoCommit(false);
+                try {
+                    try (var update = writer.prepareStatement(
+                            "UPDATE fr_fin_receipt SET amount_cents=15000,revision_version=revision_version+1 WHERE id=?")) {
+                        update.setLong(1, first);
+                        assertThat(update.executeUpdate()).isEqualTo(1);
+                    }
+                    throw new IllegalStateException("模拟更正失败");
+                } catch (RuntimeException error) {
+                    writer.rollback();
+                    throw error;
+                }
+            }
+        }).isInstanceOf(IllegalStateException.class).hasMessage("模拟更正失败");
+        assertThat(flows.summary(lead, month)).isEqualTo(committed);
+    }
+
     private long seedPayable(long org, long id, Long projectId, String stage, String recipient,
                              String sourceType, String sourceRef) {
         jdbc.update("""

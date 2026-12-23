@@ -27,7 +27,9 @@ import static org.springframework.test.util.ReflectionTestUtils.setField;
 final class FinanceDeskBenchmark {
     static void run(String script, PostSnapshot post, CurrentPost current, JdbcTemplate jdbc,
                     FinWorkbenchService workbench, ApplicationContext context) throws Exception {
-        seed(jdbc, post);
+        int size = Integer.getInteger("finance.desk.size", 0);
+        long base = IdWorker.getId();
+        seed(jdbc, post, size, base);
         var finance = new FinanceController();
         setField(finance, "currentPost", current);
         setField(finance, "workbench", workbench);
@@ -47,15 +49,25 @@ final class FinanceDeskBenchmark {
             cn.iocoder.yudao.module.franchise.test.PageReadBenchmark.run(script, mvc, "finance");
             return;
         }
+        boolean churn = size > 0 && Boolean.getBoolean("finance.desk.churn");
+        int samples = Integer.getInteger("finance.desk.samples", 3);
         for (int workers : new int[]{1, 8}) {
-            var load = new Load(workers, jdbc);
+            var load = new Load(workers, jdbc, churn ? () -> {
+                int changed = jdbc.update("""
+                        UPDATE fr_fin_receipt SET amount_cents=amount_cents+100, revision_version=revision_version+1
+                        WHERE company_id=? AND id=?
+                        """, post.orgId(), base + 1);
+                if (changed != 1) throw new IllegalStateException("未能更正基准收款");
+            } : null);
             var server = MockMvcBuilders.standaloneSetup(finance, controller, flow, overview, load).build();
             var pool = Executors.newFixedThreadPool(workers);
             var tenant = TenantContextHolder.getTenantId();
             var clients = new ArrayList<Future<?>>();
             try {
                 for (int i = 0; i < workers; i++) {
-                    String scenario = (Boolean.getBoolean("finance.desk.writeCycle") ? "cycle:" : "reads:") + workers + ":" + i;
+                    String scenario = size > 0
+                            ? "scale:" + workers + ":" + i + ":" + size + ":" + base + ":" + samples + ":" + churn
+                            : (Boolean.getBoolean("finance.desk.writeCycle") ? "cycle:" : "reads:") + workers + ":" + i;
                     clients.add(pool.submit(() -> {
                         try {
                             TenantContextHolder.setTenantId(tenant);
@@ -85,9 +97,9 @@ final class FinanceDeskBenchmark {
         private double dbMillis;
         private ScheduledFuture<?> sample;
 
-        Load(int workers, JdbcTemplate jdbc) throws Exception {
+        Load(int workers, JdbcTemplate jdbc, Runnable correction) throws Exception {
             this.jdbc = jdbc;
-            step = new CyclicBarrier(workers);
+            step = new CyclicBarrier(workers, correction);
             var source = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
             var pool = source.getHikariPoolMXBean();
             start = new CyclicBarrier(workers, () -> {
@@ -134,11 +146,14 @@ final class FinanceDeskBenchmark {
         }
     }
 
-    private static void seed(JdbcTemplate jdbc, PostSnapshot post) {
+    private static void seed(JdbcTemplate jdbc, PostSnapshot post, int size, long base) {
         jdbc.execute("CREATE TABLE IF NOT EXISTS system_users(id bigint primary key,tenant_id bigint,username varchar(64),nickname varchar(64),password varchar(100),mobile varchar(32),status int default 0,deleted int2 default 0)");
         jdbc.execute("ALTER TABLE fr_eng_collection ADD COLUMN IF NOT EXISTS id bigint, ADD COLUMN IF NOT EXISTS stage text, ADD COLUMN IF NOT EXISTS amount_cents bigint");
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
-        long base = IdWorker.getId();
+        if (size > 0) {
+            seedLedger(jdbc, post, size, base);
+            return;
+        }
         jdbc.update("""
             INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date,category,account_name)
             SELECT ?::bigint+n,?,'manual','营业收款',10000,?,CURRENT_DATE-(n%365),'其他收款','收款户' FROM generate_series(1,1000) n
@@ -159,6 +174,33 @@ final class FinanceDeskBenchmark {
             FROM fr_fin_receipt WHERE company_id=? ORDER BY id LIMIT 100
             """,post.userId(),post.orgId());
         // 批量灌入后固定统计信息，避免自动分析恰好落在某轮采样中。
+        jdbc.execute("ANALYZE fr_fin_receipt,fr_fin_payment,fr_fin_refund,fr_fin_payable");
+    }
+
+    private static void seedLedger(JdbcTemplate jdbc, PostSnapshot post, int size, long base) {
+        if (size != 10_000 && size != 100_000) throw new IllegalArgumentException("finance.desk.size");
+        long org = post.orgId();
+        jdbc.update("""
+            INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date,
+                                       category,account_name,counterparty,transaction_no)
+            SELECT ?::bigint+n,?,'manual','营业收款'||n,10000,?,CURRENT_DATE-(n%365),
+                   '其他收款','收款户','客户'||(n%600),'R-'||n FROM generate_series(1,?) n
+            """, base, org, post.userId(), size * 6 / 10);
+        jdbc.update("""
+            INSERT INTO fr_fin_payable(id,company_id,stage,total_cents,recipient,status)
+            SELECT ?::bigint+n,?,'运费'||n,10000,'供应商MiX%_码-'||(n%100)||'/','已结清'
+            FROM generate_series(1,?) n
+            """, base, org, size * 3 / 10);
+        jdbc.update("""
+            INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,operator_user_id,pay_date,account_name,transaction_no)
+            SELECT ?::bigint+n,?,?::bigint+n,10000,?,CURRENT_DATE-(n%365),'付款户','P-'||n
+            FROM generate_series(1,?) n
+            """, base, org, base, post.userId(), size * 3 / 10);
+        jdbc.update("""
+            INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,reason,operator_user_id,date)
+            SELECT ?::bigint+n,?,?::bigint+n,1000,'已核实','客户退回',?,CURRENT_DATE-(n%365)
+            FROM generate_series(1,?) n
+            """, base, org, base, post.userId(), size / 10);
         jdbc.execute("ANALYZE fr_fin_receipt,fr_fin_payment,fr_fin_refund,fr_fin_payable");
     }
 }
