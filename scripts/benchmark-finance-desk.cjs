@@ -191,9 +191,10 @@ async function concurrent() {
   }
 }
 async function scale() {
-  const [, w, id, count, base, samples, mode, writes] = process.argv[2].split(':');
-  const period = writes === 'month' ? { month: '2025-05' } : {};
-  const mixed = writes === 'mixed', days = period.month ? 28 : 365;
+  const [, w, id, count, base, samples, mode, writes, org, server, scope] = process.argv[2].split(':');
+  const period = writes === 'month' || scope === 'month' ? { month: '2025-05' } : {};
+  const cluster = writes === 'cluster', target = cluster && org === '0';
+  const mixed = writes === 'mixed' || target, days = period.month ? 28 : 365;
   const churn = mode === 'true';
   const workers = Number(w), worker = Number(id), size = Number(count);
   const expected = [], groups = Array.from({ length: 100 }, () => []);
@@ -204,6 +205,7 @@ async function scale() {
   }
   expected.sort((a, b) => a.n % days - b.n % days || b.n - a.n);
   const payments = expected.filter(r => r.kind === 'p');
+  const renamed = expected.filter(r => r.n === 1 && r.kind !== 'p');
   for (const r of payments) groups[r.n % 100].push(r);
   const amount = whole => whole.toLocaleString('en-US') + '.00';
   let previousRevision;
@@ -212,7 +214,7 @@ async function scale() {
   const api = require('../miniprogram/api/finance');
   const runOnce = async round => {
     if (churn && round) await wire.get('/franchise/benchmark/gate', { phase: 'step' });
-    const extra = churn || mixed ? round + (workers === 1 ? 0 : Number(samples) * 2 + 1) : 0;
+    const extra = churn || mixed ? round + (cluster || workers === 1 ? 0 : Number(samples) * 2 + 1) : 0;
     const totals = n => ({ incoming: amount(size * 60 + n), outgoing: amount(size * 31), net: amount(size * 29 + n) });
     const total = totals(extra);
     const page = newPage();
@@ -223,14 +225,19 @@ async function scale() {
     await settle();
     const opened = performance.now();
     assert.equal(page.data.platformFinance.status, 'ready', page.data.ledgerError);
+    if (cluster) {
+      assert.equal(page.data.workbenchError, '');
+      assert.equal(page.data.workbenchReady, true);
+      assert.equal(page.data.reconciliation?.status, 'ready');
+    }
     assert.equal(page.data.journeyCashTotal, size);
     assert.deepEqual(page.data.journeyTotals, totals(mixed && round ? extra - 1 : extra));
     check(page.data.journeyCashRows, expected);
     let revision = page.__financeFlowRevision;
     assert.ok(revision);
     if (writes && round) assert.equal(revision, previousRevision);
+    if ((cluster || mixed) && round) await wire.get('/franchise/benchmark/gate', { phase: 'step' });
     if (mixed && round) {
-      await wire.get('/franchise/benchmark/gate', { phase: 'step' });
       await page.loadMoreLedger();
       assert.match(page.data.ledgerError, /流水已变化/);
       assert.equal(page.data.journeyCashRows.length, 100);
@@ -262,6 +269,18 @@ async function scale() {
     assert.deepEqual(page.data.journeyTotals, total);
     const last = await api.flows({ ...period, keyword: '运费', pageNo: payments.length / 100, pageSize: 100, revision });
     const broad = performance.now();
+    if (cluster) {
+      const version = Math.floor(extra / 2);
+      for (const num of [version, version - 1]) {
+        const checkName = await api.flows({ ...period, keyword: '更正%_' + num + '/', pageNo: 1, pageSize: 100, revision });
+        const hit = target && num === version;
+        assert.equal(checkName.total, hit ? 2 : 0);
+        assert.equal(checkName.revision, revision);
+        check(checkName.list, hit ? renamed : []);
+        if (hit) assert.equal(Number(checkName.list[0].amountCents), 10000 + extra * 100);
+      }
+    }
+    const verified = performance.now();
     check(last.list, payments, payments.length - 100);
     assert.equal(last.total, payments.length);
     assert.equal(last.revision, revision);
@@ -274,16 +293,17 @@ async function scale() {
     clearInterval(page.__financeTodoTimer);
     const ms = n => +n.toFixed(3);
     return { open: ms(opened - start), next: ms(more - opened), deep: ms(jumped - more),
-      search: ms(searched - jumped), broad: ms(broad - searched), summary: ms(ended - broad),
+      search: ms(searched - jumped), broad: ms(broad - searched), verify: ms(verified - broad), summary: ms(ended - verified),
       chain: ms(ended - start), bytes: wire.bytes(), setBytes, calls: calls.length };
   };
+  if (cluster) await wire.get('/franchise/benchmark/gate', { phase: 'start' });
   const cold = await runOnce(0);
-  await wire.get('/franchise/benchmark/gate', { phase: 'start' });
+  await wire.get('/franchise/benchmark/gate', { phase: cluster ? 'warm' : 'start' });
   const times = [];
   const n = workers === 1 ? Number(samples) * 2 + 1 : Number(samples);
   for (let i = 1; i <= n; i++) times.push(await runOnce(i));
   await wire.get('/franchise/benchmark/gate', { phase: 'end' });
-  process.stdout.write('BENCH ' + JSON.stringify({ view: 'scale', size, workers, worker, churn, writes, cold, times }) + '\n');
+  process.stdout.write('BENCH ' + JSON.stringify({ view: 'scale', size, workers, worker, org, server, scope, churn, writes, cold, times }) + '\n');
 }
 
 wire.run(process.argv[2]?.startsWith('scale:') ? scale : /^(reads|cycle):/.test(process.argv[2]) ? concurrent : main);
