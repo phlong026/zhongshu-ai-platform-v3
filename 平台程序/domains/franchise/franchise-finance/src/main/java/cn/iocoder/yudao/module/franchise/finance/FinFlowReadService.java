@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 
@@ -316,7 +317,7 @@ public class FinFlowReadService {
         FROM pg_trigger t
         WHERE t.tgfoid=to_regprocedure('public.fr_fin_mark_flow_change()')
           AND t.tgenabled IN ('O','A') AND pg_table_is_visible(t.tgrelid)
-        HAVING count(*)=44 AND to_regclass('public.fr_fin_flow_version') IS NOT NULL
+        HAVING count(*)=44 AND has_table_privilege(to_regclass('public.fr_fin_flow_version'),'SELECT')
           AND current_setting('transaction_isolation')='repeatable read'
           AND current_setting('transaction_read_only')='on'
           AND pg_current_xact_id_if_assigned() IS NULL AND pg_my_temp_schema()=0
@@ -344,7 +345,7 @@ public class FinFlowReadService {
                 """, rs -> { versions.put(rs.getString(1), rs.getString(2)); }, company);
         synchronized (recent) {
             ReadState state = recent.get(scope);
-            if (state == null || !state.versions.equals(versions)) {
+            if (state == null || !state.matches(versions)) {
                 state = new ReadState(scope, versions);
                 recent.put(scope, state);
                 if (recent.size() > 2) recent.remove(recent.keySet().iterator().next());
@@ -353,10 +354,33 @@ public class FinFlowReadService {
         }
     }
 
+    // 退款的原单可能跨月或无日期。原单缺失时无法预测补录月份，保守比较整家公司。
+    private Set<String> dependencies(Scope scope) {
+        DateRange range = scope.range();
+        if (range.start() == null) return null;
+        var months = jdbc.queryForList("""
+                SELECT to_char(?::date,'YYYY-MM')
+                UNION
+                SELECT CASE WHEN r.id IS NOT NULL OR p.id IS NOT NULL
+                         THEN coalesce(to_char(coalesce(r.received_date,p.pay_date),'YYYY-MM'),'undated') END
+                FROM fr_fin_refund f
+                LEFT JOIN fr_fin_receipt r ON f.refund_direction='client' AND r.company_id=f.company_id
+                  AND r.id=coalesce(f.receipt_id,f.payment_id)
+                LEFT JOIN fr_fin_payment p ON f.refund_direction IS DISTINCT FROM 'client' AND p.company_id=f.company_id
+                  AND p.id=coalesce(f.receipt_id,f.payment_id)
+                WHERE f.company_id=? AND f.date>=? AND f.date<?
+                """, String.class, range.start(), scope.company(), range.start(), range.end());
+        if (months.contains(null)) return null;
+        months.add("*");
+        months.add("!");
+        return Set.copyOf(months);
+    }
+
     // 只在相同范围内合并首次读取，失败不发布结果。权限和操作按钮仍逐请求计算。
     private final class ReadState {
         private final Scope scope;
         private final Map<String, String> versions;
+        private volatile Set<String> requiredBuckets;
         private Totals totals;
         private final Object keyLock = new Object();
         private volatile List<FlowKey> keys;
@@ -368,8 +392,20 @@ public class FinFlowReadService {
             this.versions = versions;
         }
 
+        boolean matches(Map<String, String> current) {
+            Set<String> buckets = requiredBuckets;
+            if (buckets == null) return versions.equals(current);
+            for (String bucket : buckets) {
+                if (!Objects.equals(versions.get(bucket), current.get(bucket))) return false;
+            }
+            return true;
+        }
+
         synchronized Totals totals() {
-            if (totals == null) totals = readSummary(scope.company(), scope.range());
+            if (totals == null) {
+                requiredBuckets = dependencies(scope);
+                totals = readSummary(scope.company(), scope.range());
+            }
             return totals;
         }
 

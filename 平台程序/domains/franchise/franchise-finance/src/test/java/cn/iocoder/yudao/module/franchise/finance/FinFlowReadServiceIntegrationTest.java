@@ -151,6 +151,47 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void reusesIndependentMonthsButTracksRefundOriginsAcrossMonthsAndMissingDates() {
+        String month = day.toString().substring(0, 7);
+        LocalDate prior = day.minusMonths(1);
+        seedReceipt(company, base, null, "前月原单", 3000, prior, "manual", "prior", "客户", "M1");
+        var empty = flows.summary(lead, month);
+        jdbc.update("UPDATE fr_fin_receipt SET name='独立更名' WHERE id=?", base);
+        assertThat(flows.summary(lead, month)).isSameAs(empty);
+        seedRefund(company, base + 1, base, null, 200, day, "client", "COMPANY", "本月退回");
+        assertThat(flows.page(lead, month, "独立更名", "all", null, null, 1, 1, null).total()).isOne();
+        jdbc.update("UPDATE fr_fin_receipt SET name='跨月更正',received_date=NULL WHERE id=?", base);
+        assertThat(flows.page(lead, month, "跨月更正", "all", null, null, 1, 1, null).total()).isOne();
+        var undated = flows.summary(lead, month);
+        jdbc.update("UPDATE fr_fin_receipt SET name='补录前' WHERE id=?", base);
+        assertThat(flows.summary(lead, month).revision()).isNotEqualTo(undated.revision());
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", day, base);
+        assertThat(flows.summary(lead, month).incomingCents()).isEqualTo(3000);
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", prior, base);
+        assertThat(flows.summary(lead, month).incomingCents()).isZero();
+
+        long payable = seedPayable(company, base + 2, null, "工程款", "原收款人", "manual", "previous");
+        seedPayment(company, base + 3, payable, 4000, prior.minusMonths(1), "COMPANY", "M2");
+        seedRefund(company, base + 4, null, base + 3, 300, day, "expense", "COMPANY", "供应商退回");
+        var previous = flows.summary(lead, month);
+        jdbc.update("UPDATE fr_fin_payment SET transaction_no='M3' WHERE id=?", base + 3);
+        assertThat(flows.summary(lead, month).revision()).isNotEqualTo(previous.revision());
+        assertThat(flows.summary(lead, month)).isEqualTo(new FinFlowReadService(jdbc).summary(lead, month));
+    }
+
+    @Test
+    void missingOriginMayBeAddedInAnyMonth() {
+        String month = day.toString().substring(0, 7);
+        seedRefund(company, base + 1, base, null, 200, day, "client", "COMPANY", "待补原单");
+        var summary = flows.summary(lead, month);
+        seedReceipt(company, base, null, "补录原单", 3000, day.minusMonths(3), "manual", "late", "客户", "M4");
+        assertThat(flows.summary(lead, month).revision()).isNotEqualTo(summary.revision());
+        assertThat(flows.page(lead, month, "补录原单", "all", null, null, 1, 5, null).total()).isOne();
+        jdbc.update("DELETE FROM fr_fin_receipt WHERE id=?", base);
+        assertThat(flows.summary(lead, month)).isEqualTo(summary);
+    }
+
+    @Test
     void keepsJourneySortSearchAmountDirectionAndUndatedRules() {
         long sameId = base + 30;
         long project = base + 60;
