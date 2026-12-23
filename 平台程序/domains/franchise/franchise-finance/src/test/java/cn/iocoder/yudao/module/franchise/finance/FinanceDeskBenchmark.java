@@ -10,6 +10,15 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.springframework.test.util.ReflectionTestUtils.setField;
 
@@ -21,6 +30,7 @@ final class FinanceDeskBenchmark {
         var finance = new FinanceController();
         setField(finance, "currentPost", current);
         setField(finance, "workbench", workbench);
+        setField(finance, "paymentService", context.getBean(FinPaymentService.class));
         setField(finance, "receiptMapper", context.getBean(FinReceiptMapper.class));
         setField(finance, "paymentMapper", context.getBean(FinPaymentMapper.class));
         setField(finance, "payableMapper", context.getBean(FinPayableMapper.class));
@@ -28,9 +38,97 @@ final class FinanceDeskBenchmark {
         setField(finance, "flowMapper", context.getBean(FinBankFlowMapper.class));
         setField(finance, "reconciliationService", context.getAutowireCapableBeanFactory().createBean(FinReconciliationService.class));
         var cash = new FinCashOverviewService(jdbc, context.getBean(FinProjectAccountingAccess.class));
-        var mvc = MockMvcBuilders.standaloneSetup(finance, new FinWorkbenchController(workbench, current),
-                new FinCashOverviewController(cash, current)).build();
-        cn.iocoder.yudao.module.franchise.test.PageReadBenchmark.run(script, mvc, "finance");
+        var controller = new FinWorkbenchController(workbench, current);
+        var mvc = MockMvcBuilders.standaloneSetup(finance, controller, new FinCashOverviewController(cash, current)).build();
+        if (!Boolean.getBoolean("finance.desk.concurrent")) {
+            cn.iocoder.yudao.module.franchise.test.PageReadBenchmark.run(script, mvc, "finance");
+            return;
+        }
+        for (int workers : new int[]{1, 8}) {
+            var load = new Load(workers, jdbc);
+            var server = MockMvcBuilders.standaloneSetup(finance, controller, new FinCashOverviewController(cash, current), load).build();
+            var pool = Executors.newFixedThreadPool(workers);
+            var tenant = TenantContextHolder.getTenantId();
+            var clients = new ArrayList<Future<?>>();
+            try {
+                for (int i = 0; i < workers; i++) {
+                    String scenario = (Boolean.getBoolean("finance.desk.writeCycle") ? "cycle:" : "reads:") + workers + ":" + i;
+                    clients.add(pool.submit(() -> {
+                        try {
+                            TenantContextHolder.setTenantId(tenant);
+                            cn.iocoder.yudao.module.franchise.test.PageReadBenchmark.run(script, server, scenario);
+                        } finally {
+                            TenantContextHolder.clear();
+                        }
+                        return null;
+                    }));
+                }
+                for (var client : clients) client.get(310, TimeUnit.SECONDS);
+            } finally {
+                pool.shutdownNow();
+                load.sampler.shutdownNow();
+            }
+        }
+    }
+
+    // 同一批独立页面一起起跑，计时区间排除进程启动、预热和统计查询。
+    @RestController
+    static final class Load {
+        final ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor();
+        private final AtomicInteger active = new AtomicInteger(), waiting = new AtomicInteger();
+        private final CyclicBarrier start, step, end;
+        private final JdbcTemplate jdbc;
+        private long calls, nanos;
+        private double dbMillis;
+        private ScheduledFuture<?> sample;
+
+        Load(int workers, JdbcTemplate jdbc) throws Exception {
+            this.jdbc = jdbc;
+            step = new CyclicBarrier(workers);
+            var source = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
+            var pool = source.getHikariPoolMXBean();
+            start = new CyclicBarrier(workers, () -> {
+                var before = stats();
+                calls = before[0].longValue();
+                dbMillis = before[1].doubleValue();
+                active.set(0);
+                waiting.set(0);
+                sample = sampler.scheduleAtFixedRate(() -> {
+                    active.accumulateAndGet(pool.getActiveConnections(), Math::max);
+                    waiting.accumulateAndGet(pool.getThreadsAwaitingConnection(), Math::max);
+                }, 0, 2, TimeUnit.MILLISECONDS);
+                nanos = System.nanoTime();
+            });
+            end = new CyclicBarrier(workers, () -> {
+                long elapsed = System.nanoTime() - nanos;
+                sample.cancel(false);
+                var after = stats();
+                org.slf4j.LoggerFactory.getLogger(Load.class).info(
+                        "LOAD workers={} pool={} nanos={} selects={} dbMillis={} active={} waiting={}",
+                        workers, source.getMaximumPoolSize(), elapsed, after[0].longValue() - calls,
+                        after[1].doubleValue() - dbMillis, active.get(), waiting.get());
+            });
+        }
+
+        @GetMapping("/franchise/benchmark/gate")
+        public Map<String, Object> gate(@RequestParam String phase) throws Exception {
+            var barrier = switch (phase) {
+                case "start" -> start;
+                case "step" -> step;
+                case "end" -> end;
+                default -> throw new IllegalArgumentException(phase);
+            };
+            barrier.await(60, TimeUnit.SECONDS);
+            return Map.of("code", 0, "data", true);
+        }
+
+        private Number[] stats() {
+            return jdbc.queryForObject("""
+                    SELECT COALESCE(sum(calls),0),COALESCE(sum(total_exec_time),0) FROM pg_stat_statements
+                    WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+                      AND query ~* '^\\s*(SELECT|WITH)' AND query NOT LIKE '%pg_stat_statements%'
+                    """, (rs, row) -> new Number[]{rs.getLong(1), rs.getDouble(2)});
+        }
     }
 
     private static void seed(JdbcTemplate jdbc, PostSnapshot post) {
@@ -39,8 +137,8 @@ final class FinanceDeskBenchmark {
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection_term(company_id bigint,project_id bigint,stage text)");
         long base = IdWorker.getId();
         jdbc.update("""
-            INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date,category)
-            SELECT ?::bigint+n,?,'manual','营业收款',10000,?,CURRENT_DATE-(n%365),'其他收款' FROM generate_series(1,1000) n
+            INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date,category,account_name)
+            SELECT ?::bigint+n,?,'manual','营业收款',10000,?,CURRENT_DATE-(n%365),'其他收款','收款户' FROM generate_series(1,1000) n
             """,base,post.orgId(),post.userId());
         jdbc.update("""
             INSERT INTO fr_fin_payable(id,company_id,stage,total_cents,recipient,status)
@@ -48,8 +146,8 @@ final class FinanceDeskBenchmark {
             FROM generate_series(1,504) n
             """,base,post.orgId());
         jdbc.update("""
-            INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,operator_user_id,pay_date)
-            SELECT id,company_id,id,CASE WHEN status='已结清' THEN 10000 ELSE 3000 END,?,CURRENT_DATE
+            INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,operator_user_id,pay_date,account_name)
+            SELECT id,company_id,id,CASE WHEN status='已结清' THEN 10000 ELSE 3000 END,?,CURRENT_DATE,'付款户'
             FROM fr_fin_payable WHERE company_id=?
             """,post.userId(),post.orgId());
         jdbc.update("""

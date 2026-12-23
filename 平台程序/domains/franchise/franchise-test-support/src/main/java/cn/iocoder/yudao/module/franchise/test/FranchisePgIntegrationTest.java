@@ -40,7 +40,7 @@ public abstract class FranchisePgIntegrationTest extends PlatformPgIntegrationTe
     static void benchmarkPool(org.springframework.test.context.DynamicPropertyRegistry registry) {
         if (Boolean.getBoolean("franchise.benchmark") && Boolean.getBoolean("franchise.benchmark.pool")) {
             registry.add("spring.datasource.type", () -> "com.zaxxer.hikari.HikariDataSource");
-            registry.add("spring.datasource.hikari.maximum-pool-size", () -> 4);
+            registry.add("spring.datasource.hikari.maximum-pool-size", () -> Integer.getInteger("franchise.benchmark.poolSize", 4));
         }
     }
 
