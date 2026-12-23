@@ -105,12 +105,13 @@ def verify(api, pkg, zip_path):
 # Only privileged operations require the installed control protocol. Offline rehearsal
 # and automatic preflight can also inspect a package built before this service existed.
 CONTROL_FRONT = {
-    src.CONTROL: ("100644", "blob", "eee7cca70bb3367ea66703dbc734c002ec99c2a2"),
-    "scripts/team/release_gate.py": ("100644", "blob", "4186b1a900327fc6e315e4fea2d870d8eac717c0"),
+    src.CONTROL: ("100644", "blob", "09078a3d65d0df2a6a95c353a366d035d2586de2"),
+    "scripts/team/release_gate.py": ("100644", "blob", "f13309fa5b14abb97fe3848bd398851e1159f611"),
+    "scripts/team/policy.py": ("100644", "blob", "929a7d90c131eaee05f7f00f191ce8ba852d4c9f"),
     ".github/workflows/frontend-ci.yml": ("100644", "blob", "60eaf6ff9c98bfeb55eb86327974da56e1791271"),
 }
 CONTROL_BACK = {
-    ".github/workflows/backend-ci.yml": ("100644", "blob", "c0bf2e7f6f40431703d2f15da16d58567a377104"),
+    ".github/workflows/backend-ci.yml": ("100644", "blob", "db10e6444ffb36515360c593d0b46ad72203a39e"),
 }
 
 

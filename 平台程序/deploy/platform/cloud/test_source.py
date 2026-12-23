@@ -88,6 +88,53 @@ class Origin(unittest.TestCase):
                            {"display_title":f"V3 queue 7 {branch} {'e'*40}"}):
                 self.assertIsNone(src.request(dict(row,**change),F,B))
 
+    def test_auto_marker_requires_exact_first_attempt_job_set(self):
+        row = dict(id=77, head_sha=F, run_attempt=1, event="workflow_run")
+        jobs = [dict(name=name, status="completed", conclusion=conclusion, run_id=77, head_sha=F,
+                     run_attempt=1) for name, conclusion in
+                (("check", "success"), ("auto-display", "success"), ("approve", "skipped"))]
+        self.api.listing.side_effect = None
+        self.api.listing.return_value = jobs
+        self.assertTrue(src.auto_display(self.api, row))
+        self.api.listing.assert_called_once_with("actions/runs/77/attempts/1/jobs", "jobs")
+        for change in (dict(run_attempt=2), dict(event="workflow_dispatch")):
+            self.assertFalse(src.auto_display(self.api, dict(row, **change)))
+        for change in (dict(run_attempt=2), dict(run_id=23), dict(head_sha=B), dict(status="waiting"),
+                       dict(conclusion="skipped"), dict(name="check")):
+            with self.subTest(change=change):
+                self.api.listing.return_value = [jobs[0], dict(jobs[1], **change), jobs[2]]
+                self.assertFalse(src.auto_display(self.api, row))
+        for invalid in (jobs[:2], jobs + jobs[:1], [*jobs[:2], dict(jobs[2], conclusion="success")],
+                        [dict(jobs[0], conclusion="failure"), *jobs[1:]]):
+            self.api.listing.return_value = invalid
+            self.assertFalse(src.auto_display(self.api, row))
+
+    def test_compare_is_cross_checked_against_two_complete_regular_file_trees(self):
+        blob = dict(path="styles.css", mode="100644", type="blob", sha=F, size=1024)
+        changed = dict(blob, sha=B)
+        extra = dict(blob, path="payment.py")
+        before = dict(truncated=False, tree=[blob, extra])
+        after = dict(truncated=False, tree=[changed, extra])
+        files = [dict(filename="styles.css", status="modified", sha=B)]
+
+        def eligible(old=before, new=after, diff=files):
+            self.api.get.side_effect = [old, new]
+            return src.modified_blobs(self.api, F, B, diff)
+
+        self.assertTrue(eligible())
+        for invalid in (dict(after, truncated=True), dict(after, tree=[changed]),
+                        dict(after, tree=[changed, extra, extra]),
+                        dict(after, tree=[changed, dict(extra, sha=B)])):
+            self.assertFalse(eligible(new=invalid))
+        for change in (dict(mode="100755"), dict(mode="120000"), dict(type="commit"), dict(sha="bad id"),
+                       dict(size=2*1024**2+1), dict(size=None)):
+            self.assertFalse(eligible(new=dict(after, tree=[dict(changed, **change), extra])))
+            self.assertFalse(eligible(old=dict(before, tree=[dict(blob, **change), extra])))
+        for item in (dict(status="added"), dict(status="renamed"), dict(previous_filename="a"),
+                     dict(sha=F), dict(filename="unknown")):
+            self.assertFalse(eligible(diff=[dict(files[0], **item)]))
+        self.assertFalse(eligible(diff=files*2))
+
 
 class Metadata(unittest.TestCase):
     def setUp(self):

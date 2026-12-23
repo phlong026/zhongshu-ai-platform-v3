@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 from pathlib import Path
@@ -174,6 +175,32 @@ class CloudTest(unittest.TestCase):
             with self.assertRaises(src.Block):
                 cloud.delivery(self.api,PKG,self.home,PKG)
 
+    def test_archive_survives_interruption_before_first_receipt_only_after_full_revalidation(self):
+        cache = self.home / "delivery.zip"
+        content = b"original release"
+        pkg = dict(PKG, size=len(content), digest=hashlib.sha256(content).hexdigest())
+        cache.write_bytes(content)
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(content)
+        with patch.object(cloud.trust, "verify") as verify:
+            self.assertEqual(cloud.delivery(self.api, pkg, self.home, None), cache)
+            verify.assert_called_once_with(self.api, pkg, cache)
+            self.api.download.assert_not_called()
+            verify.side_effect = src.Block("pair_run_mismatch")
+            with self.assertRaisesRegex(src.Block, "pair_run_mismatch"):
+                cloud.delivery(self.api, pkg, self.home, None)
+            self.api.download.assert_not_called()
+
+    def test_unrelated_cache_with_same_size_and_no_receipt_is_replaced_after_verification(self):
+        cache = self.home / "delivery.zip"
+        cache.write_bytes(b"old")
+        pkg = dict(PKG, size=3, digest=hashlib.sha256(b"new").hexdigest())
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(b"new")
+        with patch.object(cloud.trust, "verify") as verify:
+            self.assertEqual(cloud.delivery(self.api, pkg, self.home, None), cache)
+            verify.assert_called_once_with(self.api, pkg, self.home / "incoming.zip")
+            self.api.download.assert_called_once()
+            self.assertEqual(cache.read_bytes(), b"new")
+
     def test_restart_accepts_new_pid_only_for_identical_live_artifacts(self):
         folder = cloud.RELEASES/"current"
         folder.mkdir(parents=True)
@@ -193,3 +220,207 @@ class CloudTest(unittest.TestCase):
             ex.digest.return_value = "3"*64
             with self.assertRaisesRegex(src.Block,"production_drift"):
                 cloud.live()
+
+
+class DisplayTierTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.api = Mock()
+        for name, path in (("STATE", self.home), ("GH", self.home/"gh"), ("WX", self.home/"wx"),
+                           ("UPLOAD", self.home/"sdk"), ("RELEASES", self.home)):
+            p = patch.object(cloud, name, path)
+            p.start()
+            self.addCleanup(p.stop)
+        cloud.GH.touch()
+        self.previous = dict(frontend=FRONT, backend="c"*40, old_jar="e"*64)
+        self.pending = dict(head_repository={"id": src.REPO_ID}, head_sha=FRONT, head_branch="main",
+                            path=src.CONTROL, event="workflow_run", status="completed", conclusion="success",
+                            run_attempt=1, id=77, created_at="2026-12-22T12:00:00Z",
+                            display_title=f"V3 queue 333 backend-main {BACK}")
+        self.source = dict(updated_at="2026-12-22T11:59:59Z", head_sha=BACK, head_branch="backend-main",
+                           path=src.PAIR, event="push", id=333, status="completed", conclusion="success",
+                           head_repository={"id":src.REPO_ID}, repository={"id":src.REPO_ID}, run_attempt=1)
+
+    def test_auto_tier_needs_explicit_success_marker_no_approval_and_real_push(self):
+        def select(reviews, source, marker=True):
+            self.api.get.side_effect = [{"workflow_runs": [self.pending]}, reviews, source]
+            with patch.object(src, "auto_display", return_value=marker):
+                return cloud.intent(self.api, PAIR, 1797940810, set())
+        self.assertEqual(select([], self.source), ("auto_deploy", 333, "request-77"))
+        self.assertIsNone(select([], self.source, False))
+        for change in (dict(id=123), dict(event="pull_request"), dict(path=src.CONTROL), dict(run_attempt=2),
+                       dict(head_sha=FRONT), dict(head_repository={"id": 34}),
+                       dict(updated_at="2026-12-22T12:01:00Z")):
+            with self.assertRaises(src.Block):
+                select([], dict(self.source, **change))
+        reviewed = dict(user={"id":src.OWNER}, state="rejected",
+                        environments=[{"id":src.PRODUCTION, "name":"production"}])
+        with self.assertRaisesRegex(src.Block, "owner_approval_missing"):
+            select([reviewed], self.source)
+        self.assertEqual(select([dict(reviewed, state="approved")], self.source),
+                         ("deploy", 333, "request-77"))
+
+    def test_display_classification_needs_complete_evidence_even_for_known_path(self):
+        files = [dict(status="modified", filename="view.css", sha=FRONT)]
+        self.api.get.return_value = dict(status="ahead", files=files)
+        with patch.dict("sys.modules", policy=Mock(**{"classify.return_value":"auto"})), \
+                patch.object(src, "modified_blobs", return_value=False) as check:
+            self.assertEqual(cloud.classification(self.api, "main", BACK, FRONT), "manual")
+            check.assert_called_once_with(self.api, BACK, FRONT, files)
+            check.return_value = True
+            self.assertEqual(cloud.classification(self.api, "main", BACK, FRONT), "auto")
+
+    def test_docs_cannot_ride_along_in_a_cumulative_display_change(self):
+        # The shared policy ignores README.md when it is part of a larger set.
+        policy = Mock()
+        policy.classify.side_effect = lambda branch, paths: "none" if set(paths) == {"README.md"} else "auto"
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "modified_blobs", return_value=True):
+            for branch, path in (("main", "miniprogram/pages/home/index.wxss"),
+                                 ("backend-main", "平台程序/admin-ui/src/styles/theme.scss")):
+                for paths, expected in (([path], "auto"), (["README.md"], "none"),
+                                        ([path, "README.md"], "manual")):
+                    with self.subTest(branch=branch, paths=paths):
+                        files = [dict(status="modified", filename=name, sha=FRONT) for name in paths]
+                        self.api.get.return_value = dict(status="ahead", files=files)
+                        self.assertEqual(cloud.classification(self.api, branch, BACK, FRONT), expected)
+
+    def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_deploy"):
+        target = self.home/"stage"
+        target.mkdir()
+        cloud.save(target/"manifest.json", dict(jar_sha256=jar))
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(b"pinned")
+        order = []
+
+        def execute(root, action):
+            order.append(action)
+            if action == "preflight":
+                return dict(jar_sha256=self.previous["old_jar"])
+            return dict(source=BACK, main_merge_commit=FRONT, health={"readiness": "UP"})
+
+        def current():
+            return dict(self.previous, backend=BACK) if "deploy" in order else self.previous
+
+        with patch.object(src, "heads", return_value=PAIR), patch.object(src, "candidate", return_value=PKG), \
+                patch.object(cloud, "intent", return_value=(mode, 333, "request-77")), \
+                patch.object(cloud.trust, "check_control") as pins, patch.object(cloud.trust, "verify"), \
+                patch.object(cloud, "live", side_effect=current), \
+                patch.object(cloud, "classification", side_effect=[mini, backend]), \
+                patch.object(src, "trees", return_value=("tree","web")), patch.object(cloud, "stage", return_value=target), \
+                patch.object(cloud, "run_executor", side_effect=execute), \
+                patch.object(cloud, "backup", side_effect=lambda root: order.append("backup")):
+            result = cloud.reconcile(self.api)
+            self.assertEqual(cloud.reconcile(self.api), result)
+            self.assertTrue(pins.called)
+            self.api.download.assert_called_once()
+            self.assertFalse((self.home/"inflight.json").exists())
+            return result, order
+
+    def test_auto_deploy_rechecks_predecessor_and_preserves_backup_and_once(self):
+        result, order = self.simulate()
+        self.assertEqual(order, ["preflight", "backup", "deploy"])
+        self.assertTrue((self.home/"request-77.started").is_file())
+        self.assertEqual(result["status"], "deployed")
+        self.assertEqual(result["mode"], "deploy")
+        self.assertEqual(result["authorization"], "auto-display")
+
+    def test_drift_during_backup_or_wrong_frontend_after_switch_is_detected(self):
+        cloud.save(self.home/"manifest.json", dict(jar_sha256=self.previous["old_jar"]))
+        before = dict(jar_sha256=self.previous["old_jar"])
+        after = dict(source=BACK, main_merge_commit=FRONT, health={"readiness": "UP"})
+        with patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "backup"), \
+                patch.object(cloud, "confirm"), patch.object(cloud, "live") as current, \
+                patch.object(cloud, "run_executor", side_effect=[before, before, after]) as run:
+            current.return_value = dict(self.previous, backend="3"*40)
+            with self.assertRaisesRegex(src.Block, "predecessor_changed"):
+                cloud.activate(self.api, PKG, self.home, "request-77", "auto_deploy", self.previous)
+            self.assertFalse((self.home/"request-77.started").exists())
+            run.assert_called_once_with(self.home, "preflight")
+            current.side_effect = [self.previous, dict(frontend="4"*40, backend=BACK)]
+            with self.assertRaisesRegex(src.Block, "runtime_mismatch"):
+                cloud.activate(self.api, PKG, self.home, "request-77", "deploy", self.previous)
+            self.assertTrue((self.home/"inflight.json").exists())
+
+    def test_cumulative_risk_or_jar_change_only_preflights_once_and_requests_manual_release(self):
+        for change in (dict(mini="manual"), dict(backend="control"), dict(backend="manual"), dict(jar="8"*64)):
+            with self.subTest(change=change):
+                self.api.reset_mock()
+                result, order = self.simulate(**change)
+                self.assertEqual(order, ["preflight"])
+                self.assertFalse((self.home/"request-77.started").exists())
+                self.assertEqual(result["status"], "manual_release_required")
+                self.assertEqual(result["reason"], "candidate_jar_changed" if "jar" in change
+                                 else "cumulative_changes_require_approval")
+                for path in self.home.glob("*.json"):
+                    path.unlink()
+
+    def test_auto_wechat_stays_pending_without_key_and_cannot_invent_a_baseline(self):
+        self.previous["backend"] = BACK
+        for expected in ("wechat_credentials_missing", "isolated_sdk_review_required", "wechat_baseline_missing"):
+            self.api.reset_mock()
+            result, order = self.simulate(mini="auto", backend="none", mode="auto_wechat")
+            self.assertEqual(result["reason"], expected)
+            self.assertEqual(result["status"], "manual_release_required" if expected == "wechat_baseline_missing"
+                             else "wechat_pending")
+            self.assertEqual(order, ["preflight"])
+            self.api.copy.assert_not_called()
+            for path in self.home.glob("*.json"):
+                path.unlink()
+            (cloud.WX if expected == "wechat_credentials_missing" else cloud.UPLOAD).touch()
+
+    def test_auto_wechat_needs_compatible_backend_even_when_only_control_files_differ(self):
+        result, _ = self.simulate("auto", "manual", mode="auto_wechat")
+        self.assertEqual(result["status"], "wechat_pending")
+        for path in self.home.glob("*.json"):
+            path.unlink()
+        self.api.reset_mock()
+        cloud.WX.touch()
+        cloud.UPLOAD.touch()
+        result, order = self.simulate("auto", "control", mode="auto_wechat")
+        self.assertEqual(result["reason"], "wechat_backend_mismatch")
+        self.assertEqual(order, ["preflight"])
+        self.api.copy.assert_not_called()
+
+    def test_auto_wechat_uses_only_previous_successful_upload_and_live_compatible_backend(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        old = "c"*40
+        cloud.save(self.home/"wechat-last-upload.json", dict(status="wechat_uploaded", frontend=old,
+                                                             request="request-9"))
+        with patch.object(cloud, "classification", return_value="manual") as diff, \
+                patch.object(cloud, "live", return_value={"backend":BACK}):
+            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_wechat", "none")
+            self.assertEqual(result["reason"], "cumulative_changes_require_approval")
+            diff.assert_called_once_with(self.api, "main", old, FRONT)
+            self.api.copy.assert_not_called()
+        def project(archive, lite, sha, target):
+            target.mkdir()
+            return 1
+        with patch.object(cloud, "classification", side_effect=["auto", "none"]), \
+                patch.object(cloud, "live", return_value={"backend":BACK}), \
+                patch.object(cloud.mini_source, "extract", side_effect=project), \
+                patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "confirm") as confirm, \
+                patch.object(cloud, "command", return_value=json.dumps(dict(status="uploaded", frontend=FRONT))):
+            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_wechat", "none")
+            self.assertEqual(result["status"], "wechat_uploaded")
+            confirm.assert_called_once_with(self.api, PKG, "request-77", "auto_wechat")
+            baseline = json.loads((self.home/"wechat-last-upload.json").read_bytes())
+            self.assertEqual(baseline["frontend"], FRONT)
+            self.assertEqual(baseline["request"], "request-77")
+
+    def test_stage_copies_trusted_bridge_and_extends_only_switch_timeout(self):
+        ex = self.home/"release_executor.py"
+        ex.write_text("fixture")
+        (self.home/"bridge.py").write_text("bridge")
+        before = dict(self.previous, old_web="f"*64, flyway="fixture")
+        with patch.object(cloud, "EXECUTOR", ex), patch.object(cloud, "BASE", self.home), \
+                patch.object(cloud.shutil, "disk_usage", return_value=Mock(free=8*1024**3)), \
+                patch.object(cloud.prepare, "prepare", side_effect=lambda args: args.output.mkdir()):
+            root = cloud.stage(PKG, self.home/"lite.zip", "tree", "web", before)
+            self.assertEqual((root/"bridge.py").read_text(), "bridge")
+        with patch.object(cloud, "command", return_value=b"{}") as execute:
+            cloud.run_executor(root, "deploy")
+            self.assertEqual(execute.call_args.kwargs["timeout"], 900)
+            cloud.run_executor(root, "preflight")
+            self.assertEqual(execute.call_args.kwargs["timeout"], 420)

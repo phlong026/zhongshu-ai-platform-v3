@@ -4,10 +4,16 @@ import cn.iocoder.yudao.platformmigration.PlatformMigrationConfiguration;
 import cn.iocoder.yudao.module.franchise.design.publiccase.PublicCaseAccessService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.data.redis.stream.StreamMessageListenerContainer;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -49,7 +55,8 @@ class PlatformBootIntegrationTest {
     Path temporaryDirectory;
 
     @Test
-    void migrationAndApiHaveSeparateCredentialsAndRuntimeBoundaries() throws Exception {
+    @ExtendWith(OutputCaptureExtension.class)
+    void migrationAndApiHaveSeparateCredentialsAndRuntimeBoundaries(CapturedOutput output) throws Exception {
         try (var pg = new PostgreSQLContainer<>(DockerImageName.parse("postgres:16.15-alpine"))
                 .withDatabaseName("zhongshu_platform_b").withUsername("platform_owner").withPassword("owner-test-password");
              var redis = new GenericContainer<>(DockerImageName.parse("redis:7.4.11-alpine"))
@@ -124,7 +131,11 @@ class PlatformBootIntegrationTest {
             assertThatThrownBy(() -> missingPublicCaseOrigin.run(options.toArray(String[]::new)))
                     .hasStackTraceContaining("zhongshu.design.public-cases.origin is required");
             options.add("--zhongshu.design.public-cases.origin=https://public-cases.example.test");
+            verifyStandby(options);
+            assertThat(output.getAll()).containsOnlyOnce("ZHONGSHU_STANDBY_SCHEDULING_DISABLED");
             try (var context = (ServletWebServerApplicationContext) api.run(options.toArray(String[]::new))) {
+                assertThat(output.getAll()).containsOnlyOnce("ZHONGSHU_STANDBY_SCHEDULING_DISABLED");
+                assertThat(context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks()).isNotEmpty();
                 assertThat(context.getEnvironment().getProperty("spring.flyway.password")).isNull();
                 for (String legacy : List.of("zhongshuJobDriver", "zhongshuExportWorker", "privacyLifecycleService",
                         "assetValidationRecoveryJob", "refundRecoveryJob", "aiJobCancelRecoveryJob",
@@ -150,6 +161,26 @@ class PlatformBootIntegrationTest {
                 assertThat(response.statusCode()).isEqualTo(503);
                 assertThat(response.body()).contains("\"status\":\"DOWN\"").doesNotContain("components", "details");
             }
+        }
+    }
+
+    private static void verifyStandby(List<String> apiOptions) throws Exception {
+        SpringApplication standby = new SpringApplication(YudaoPlatformServerApplication.class, TestRedisPool.class);
+        standby.setAdditionalProfiles("pg", "local");
+        List<String> options = new ArrayList<>(apiOptions);
+        options.add("--zhongshu.release.standby=true");
+        options.add("--server.address=127.0.0.1");
+        try (var context = (ServletWebServerApplicationContext) standby.run(options.toArray(String[]::new))) {
+            assertThat(context.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class)).isEmpty();
+            assertThat(context.getBean(org.quartz.Scheduler.class).isStarted()).isFalse();
+            assertThat(context.getBeansOfType(RedisMessageListenerContainer.class)).isEmpty();
+            assertThat(context.getBeansOfType(StreamMessageListenerContainer.class)).isEmpty();
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:"
+                            + context.getWebServer().getPort() + "/actuator/health/readiness"))
+                    .timeout(Duration.ofSeconds(10)).GET().build();
+            var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).contains("\"status\":\"UP\"");
         }
     }
 
