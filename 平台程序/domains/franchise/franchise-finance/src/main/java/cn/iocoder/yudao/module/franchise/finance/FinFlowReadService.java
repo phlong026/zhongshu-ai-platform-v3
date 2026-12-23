@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
@@ -95,9 +96,9 @@ public class FinFlowReadService {
         ), scoped AS (
           SELECT * FROM facts WHERE (?::date IS NULL OR (business_date>=?::date AND business_date<?::date))
         ),
-        """ + VERSION;
+        """;
 
-    private static final String PAGE = SCOPED + """
+    private static final String PAGE = """
         , filtered AS MATERIALIZED (
           SELECT * FROM scoped
           WHERE (?='all' OR (?='in' AND sign='+') OR (?='out' AND sign<>'+'))
@@ -253,7 +254,9 @@ public class FinFlowReadService {
           CASE p.type WHEN 'RECEIPT' THEN 1 WHEN 'PAYMENT' THEN 2 ELSE 3 END
         """;
 
-    private static final String SUMMARY = SCOPED + """
+    private static final String FULL_PAGE = SCOPED + VERSION + PAGE;
+    private static final String SNAPSHOT_PAGE = SCOPED + "revision_state AS (SELECT ?::text revision)" + PAGE;
+    private static final String SUMMARY = SCOPED + VERSION + """
         SELECT totals.incoming,totals.outgoing,v.revision
         FROM revision_state v CROSS JOIN (
           SELECT COALESCE(sum(amount_cents) FILTER (WHERE sign='+' AND NOT internal_transfer),0) incoming,
@@ -261,6 +264,43 @@ public class FinFlowReadService {
           FROM scoped
         ) totals
         """;
+
+    // 只共享同一主库可重复读快照内的计算。其他库写入也可能使快照失效，
+    // 此时重新求业务版本，不能把数据库事务号当作客户端的版本。
+    private static final String SNAPSHOT = """
+        SELECT CASE WHEN current_setting('transaction_isolation')='repeatable read'
+                     AND current_setting('transaction_read_only')='on'
+                     AND pg_current_xact_id_if_assigned() IS NULL AND pg_my_temp_schema()=0
+                     AND NOT pg_is_in_recovery()
+          THEN json_build_array(inet_server_addr(),inet_server_port(),pg_postmaster_start_time(),
+                 current_database(),current_schemas(true),current_user,pg_current_snapshot())::text END
+        """;
+
+    private record Scope(long company, DateRange range, String snapshot) {}
+    private final Map<Scope, ReadState> recent = new LinkedHashMap<>(4, 0.75f, true);
+
+    private ReadState state(long company, DateRange range) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()
+                || !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) return null;
+        String snapshot = jdbc.queryForObject(SNAPSHOT, String.class);
+        if (snapshot == null) return null;
+        Scope scope = new Scope(company, range, snapshot);
+        synchronized (recent) {
+            ReadState state = recent.computeIfAbsent(scope, ignored -> new ReadState());
+            if (recent.size() > 2) recent.remove(recent.keySet().iterator().next());
+            return state;
+        }
+    }
+
+    // 只在相同范围内合并首次读取，失败不发布结果。权限和操作按钮仍逐请求计算。
+    private final class ReadState {
+        private FlowSummary totals;
+
+        synchronized FlowSummary summary(long company, DateRange range) {
+            if (totals == null) totals = readSummary(company, range);
+            return totals;
+        }
+    }
 
     private final JdbcTemplate jdbc;
 
@@ -280,7 +320,13 @@ public class FinFlowReadService {
         DateRange range = exact ? range(null) : range(month);
         String word = exact ? null : blankToNull(keyword);
         String queryDirection = exact ? "all" : direction;
+        ReadState state = state(post.orgId(), range);
         List<Object> args = baseArgs(post.orgId(), range);
+        if (state != null) {
+            String revision = state.summary(post.orgId(), range).revision();
+            checkRevision(expectedRevision, revision);
+            args.add(revision);
+        }
         args.addAll(List.of(queryDirection, queryDirection, queryDirection));
         args.add(sourceKind);
         args.add(sourceKind);
@@ -294,12 +340,10 @@ public class FinFlowReadService {
         args.add(pageSize);
         args.add(word == null ? 0L : offset);
         args.add(word);
-        List<Map<String, Object>> result = jdbc.queryForList(PAGE, args.toArray());
+        List<Map<String, Object>> result = jdbc.queryForList(state == null ? FULL_PAGE : SNAPSHOT_PAGE, args.toArray());
         long total = ((Number) result.get(0).get("total")).longValue();
         String revision = String.valueOf(result.get(0).get("revision"));
-        if (expectedRevision != null && !expectedRevision.equals(revision)) {
-            throw new ServiceException(409, "流水已变化，请刷新后重试");
-        }
+        if (state == null) checkRevision(expectedRevision, revision);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> raw : result) {
             if (raw.get("id") == null) continue;
@@ -311,7 +355,18 @@ public class FinFlowReadService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public FlowSummary summary(PostSnapshot post, String month) {
         DateRange range = range(month);
-        Map<String, Object> row = jdbc.queryForMap(SUMMARY, baseArgs(post.orgId(), range).toArray());
+        ReadState state = state(post.orgId(), range);
+        return state == null ? readSummary(post.orgId(), range) : state.summary(post.orgId(), range);
+    }
+
+    private static void checkRevision(String expected, String actual) {
+        if (expected != null && !expected.equals(actual)) {
+            throw new ServiceException(409, "流水已变化，请刷新后重试");
+        }
+    }
+
+    private FlowSummary readSummary(long company, DateRange range) {
+        Map<String, Object> row = jdbc.queryForMap(SUMMARY, baseArgs(company, range).toArray());
         long incoming = ((Number) row.get("incoming")).longValue();
         long outgoing = ((Number) row.get("outgoing")).longValue();
         return new FlowSummary(incoming, outgoing, incoming - outgoing, String.valueOf(row.get("revision")));
