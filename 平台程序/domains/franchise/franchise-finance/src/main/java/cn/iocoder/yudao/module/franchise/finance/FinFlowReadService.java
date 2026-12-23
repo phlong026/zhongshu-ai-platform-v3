@@ -244,6 +244,7 @@ public class FinFlowReadService {
 
     // 按原来的日期、编号、来源顺序保存窄键。跳页只取指定区间，行内容始终回库读取。
     private static final int MAX_KEYS = 120_000;
+    private static final int MAX_SEARCH_CHARS = 8 * 1024 * 1024;
     private static final String KEY_ORDER = """
         ORDER BY business_date DESC NULLS LAST,id DESC,
           CASE source_kind WHEN 'receipt' THEN 1 WHEN 'payment' THEN 2 ELSE 3 END
@@ -263,7 +264,7 @@ public class FinFlowReadService {
           revision_state AS (SELECT ?::text revision)
         """ + OUTPUT;
 
-    private record FlowKey(long id, String kind, boolean incoming) {}
+    private record FlowKey(long id, String kind, boolean incoming, String text) {}
     private record Totals(FlowSummary summary, long count) {}
 
     private static final String PAGE = """
@@ -282,14 +283,17 @@ public class FinFlowReadService {
 
     // 搜索不带原单定位和预分页，命中后才排序。
     private static final String ALL_DETAILS = ", wanted AS MATERIALIZED (SELECT * FROM scoped)" + DETAILS;
+    private static final String SEARCH_TEXT = "lower(concat_ws(' ',name,project_name,counterparty,transaction_no))";
+    private static final String SEARCH_KEYS = SCOPED + ALL_DETAILS
+            + " SELECT id,source_kind,sign='+'," + SEARCH_TEXT + " FROM flow_rows " + KEY_ORDER;
     private static final String SEARCH_PAGE = ALL_DETAILS + """
         , matches AS MATERIALIZED (
           SELECT * FROM flow_rows
           WHERE (?='all' OR (?='in' AND sign='+') OR (?='out' AND sign<>'+'))
-            AND position(lower(?) in lower(concat_ws(' ',name,project_name,counterparty,transaction_no)))>0
+            AND position(lower(?) in %s)>0
         ), page_rows AS (
           SELECT * FROM matches
-        """ + KEY_ORDER + """
+        """.formatted(SEARCH_TEXT) + KEY_ORDER + """
           LIMIT ? OFFSET ?
         ), page_state AS (SELECT count(*) total FROM matches)
         """ + OUTPUT;
@@ -311,42 +315,77 @@ public class FinFlowReadService {
                      AND pg_current_xact_id_if_assigned() IS NULL AND pg_my_temp_schema()=0
                      AND NOT pg_is_in_recovery()
           THEN json_build_array(inet_server_addr(),inet_server_port(),pg_postmaster_start_time(),
-                 current_database(),current_schemas(true),current_user,pg_current_snapshot())::text END
+                 current_database(),current_schemas(true),current_user,pg_current_snapshot())::text END, lower(?::text)
         """;
 
     private record Scope(long company, DateRange range, String snapshot) {}
+    private record ReadView(ReadState state, String word) {}
     private final Map<Scope, ReadState> recent = new LinkedHashMap<>(4, 0.75f, true);
 
-    private ReadState state(long company, DateRange range) {
+    private ReadView view(long company, DateRange range, String word) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
-                || !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) return null;
-        String snapshot = jdbc.queryForObject(SNAPSHOT, String.class);
-        if (snapshot == null) return null;
-        Scope scope = new Scope(company, range, snapshot);
-        synchronized (recent) {
-            ReadState state = recent.computeIfAbsent(scope, ignored -> new ReadState());
-            if (recent.size() > 2) recent.remove(recent.keySet().iterator().next());
-            return state;
-        }
+                || !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) return new ReadView(null, word);
+        return jdbc.queryForObject(SNAPSHOT, (rs, i) -> {
+            String snapshot = rs.getString(1);
+            if (snapshot == null) return new ReadView(null, word);
+            Scope scope = new Scope(company, range, snapshot);
+            synchronized (recent) {
+                ReadState state = recent.computeIfAbsent(scope, ReadState::new);
+                if (recent.size() > 2) recent.remove(recent.keySet().iterator().next());
+                return new ReadView(state, rs.getString(2));
+            }
+        }, word);
     }
 
     // 只在相同范围内合并首次读取，失败不发布结果。权限和操作按钮仍逐请求计算。
     private final class ReadState {
+        private final Scope scope;
         private Totals totals;
         private List<FlowKey> keys;
+        private boolean searchable;
+        private boolean oversized;
 
-        synchronized List<FlowKey> keys(long company, DateRange range) {
-            if (keys == null) {
-                keys = jdbc.query(KEYS, (rs, i) -> new FlowKey(rs.getLong(1), rs.getString(2), rs.getBoolean(3)),
-                        baseArgs(company, range).toArray());
+        ReadState(Scope scope) {
+            this.scope = scope;
+        }
+
+        synchronized Totals totals() {
+            if (totals == null) totals = readSummary(scope.company(), scope.range());
+            return totals;
+        }
+
+        synchronized List<FlowKey> keys(boolean search) {
+            if (search && oversized) return null;
+            if (keys == null || (search && !searchable)) {
+                List<FlowKey> loaded = readKeys(scope, search);
+                if (loaded == null) {
+                    oversized = true;
+                    return null;
+                }
+                keys = loaded;
+                searchable = search;
             }
             return keys;
         }
+    }
 
-        synchronized Totals summary(long company, DateRange range) {
-            if (totals == null) totals = readSummary(company, range);
-            return totals;
-        }
+    // 只有实际搜索才生成拼接文本。按批取数并限制保留字符数，超限改走完整 SQL。
+    private List<FlowKey> readKeys(Scope scope, boolean search) {
+        if (search) planSearch();
+        List<Object> args = baseArgs(scope.company(), scope.range());
+        return jdbc.query(search ? SEARCH_KEYS : KEYS, ps -> {
+            ps.setFetchSize(2048);
+            for (int i = 0; i < args.size(); i++) ps.setObject(i + 1, args.get(i));
+        }, rs -> {
+            List<FlowKey> result = new ArrayList<>();
+            int remaining = MAX_SEARCH_CHARS;
+            while (rs.next()) {
+                String text = search ? rs.getString(4) : null;
+                if (search && (remaining -= text.length()) < 0) return null;
+                result.add(new FlowKey(rs.getLong(1), rs.getString(2).intern(), rs.getBoolean(3), text));
+            }
+            return result;
+        });
     }
 
     private final JdbcTemplate jdbc;
@@ -367,14 +406,16 @@ public class FinFlowReadService {
         DateRange range = exact ? range(null) : range(month);
         String word = exact ? null : blankToNull(keyword);
         String queryDirection = exact ? "all" : direction;
-        ReadState state = state(post.orgId(), range);
+        ReadView view = view(post.orgId(), range, word);
+        ReadState state = view.state();
         List<Object> args = baseArgs(post.orgId(), range);
         if (state != null) {
-            Totals totals = state.summary(post.orgId(), range);
+            Totals totals = state.totals();
             String revision = totals.summary().revision();
             checkRevision(expectedRevision, revision);
-            if (!exact && word == null && totals.count() <= MAX_KEYS) {
-                return indexedPage(post, range, state.keys(post.orgId(), range), direction, pageNo, pageSize, revision);
+            if (!exact && totals.count() <= MAX_KEYS) {
+                List<FlowKey> keys = state.keys(word != null);
+                if (keys != null) return indexedPage(post, range, keys, view.word(), direction, pageNo, pageSize, revision);
             }
             args.add(revision);
         }
@@ -394,12 +435,13 @@ public class FinFlowReadService {
         return pageResult(post, result, pageNo, pageSize, expectedRevision);
     }
 
-    private FlowPage indexedPage(PostSnapshot post, DateRange range, List<FlowKey> keys, String direction,
+    private FlowPage indexedPage(PostSnapshot post, DateRange range, List<FlowKey> keys, String word, String direction,
                                  int pageNo, int pageSize, String revision) {
         long offset = (long) (pageNo - 1) * pageSize;
         long total = keys.size();
         List<FlowKey> selected;
-        if ("all".equals(direction)) {
+        boolean all = "all".equals(direction);
+        if (all && word == null) {
             int start = (int) Math.min(offset, total);
             selected = keys.subList(start, Math.min(start + pageSize, keys.size()));
         } else {
@@ -407,7 +449,8 @@ public class FinFlowReadService {
             total = 0;
             boolean incoming = "in".equals(direction);
             for (FlowKey key : keys) {
-                if (key.incoming() != incoming) continue;
+                if (!all && key.incoming() != incoming) continue;
+                if (word != null && !key.text().contains(word)) continue;
                 if (total++ >= offset && selected.size() < pageSize) selected.add(key);
             }
         }
@@ -442,8 +485,8 @@ public class FinFlowReadService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public FlowSummary summary(PostSnapshot post, String month) {
         DateRange range = range(month);
-        ReadState state = state(post.orgId(), range);
-        return (state == null ? readSummary(post.orgId(), range) : state.summary(post.orgId(), range)).summary();
+        ReadState state = view(post.orgId(), range, null).state();
+        return (state == null ? readSummary(post.orgId(), range) : state.totals()).summary();
     }
 
     // 日期和来源的选择率相差很大。通用计划把大范围原单误估为单行，造成退款反复扫描。

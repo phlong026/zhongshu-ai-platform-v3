@@ -178,14 +178,18 @@ final class FinanceDeskBenchmark {
     }
 
     private static void seedLedger(JdbcTemplate jdbc, PostSnapshot post, int size, long base) {
-        if (size != 10_000 && size != 100_000) throw new IllegalArgumentException("finance.desk.size");
+        if (size != 10_000 && size != 100_000 && size != 120_000 && size != 150_000) {
+            throw new IllegalArgumentException("finance.desk.size");
+        }
+        // 12 万笔只让文本超限，15 万笔让键数超限，两者都要能查到末页。
+        String prefix = size == 120_000 ? "收".repeat(120) : "营业收款";
         long org = post.orgId();
         jdbc.update("""
             INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date,
                                        category,account_name,counterparty,transaction_no)
-            SELECT ?::bigint+n,?,'manual','营业收款'||n,10000,?,CURRENT_DATE-(n%365),
+            SELECT ?::bigint+n,?,'manual',?::text||n,10000,?,CURRENT_DATE-(n%365),
                    '其他收款','收款户','客户'||(n%600),'R-'||n FROM generate_series(1,?) n
-            """, base, org, post.userId(), size * 6 / 10);
+            """, base, org, prefix, post.userId(), size * 6 / 10);
         jdbc.update("""
             INSERT INTO fr_fin_payable(id,company_id,stage,total_cents,recipient,status)
             SELECT ?::bigint+n,?,'运费'||n,10000,'供应商MiX%_码-'||(n%100)||'/','已结清'
