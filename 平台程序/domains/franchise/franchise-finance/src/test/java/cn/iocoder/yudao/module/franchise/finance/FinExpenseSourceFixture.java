@@ -7,6 +7,12 @@ final class FinExpenseSourceFixture {
     private FinExpenseSourceFixture() { }
 
     static void install(JdbcTemplate jdbc) {
+        jdbc.execute("""
+            CREATE TABLE IF NOT EXISTS fr_eng_expense(
+              id bigint PRIMARY KEY,company_id bigint NOT NULL,project_id bigint NOT NULL,name varchar(100) NOT NULL,
+              purpose varchar(32) NOT NULL,amount_cents bigint NOT NULL,payable_id bigint,status varchar(16) NOT NULL DEFAULT 'REGISTERED',
+              note varchar(500),author_user_id bigint NOT NULL,create_time timestamptz NOT NULL DEFAULT now(),update_time timestamptz NOT NULL DEFAULT now())
+            """);
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_material(id bigint primary key,company_id bigint,name text)");
         jdbc.execute("ALTER TABLE fr_eng_material ADD COLUMN IF NOT EXISTS project_id bigint, ADD COLUMN IF NOT EXISTS status text");
         jdbc.execute("""

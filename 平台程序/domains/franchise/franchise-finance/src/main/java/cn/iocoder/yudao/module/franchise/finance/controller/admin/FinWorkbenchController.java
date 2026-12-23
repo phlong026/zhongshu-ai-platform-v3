@@ -13,6 +13,8 @@ public class FinWorkbenchController {
     public FinWorkbenchController(FinWorkbenchService service,CurrentPost current){this.service=service;this.current=current;}
     @GetMapping("/desk") @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<FinWorkbenchService.Desk> desk(){return success(service.desk(current.require()));}
+    @GetMapping("/payment-options") @PreAuthorize("@post.has('franchise:fin:query')")
+    public CommonResult<FinWorkbenchService.PaymentOptions> paymentOptions(){return success(service.paymentOptions(current.require()));}
     @GetMapping("/books") @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<?> books(@RequestParam(required=false) String keyword){return success(service.books(current.require().orgId(),keyword));}
     @PostMapping("/books") @PreAuthorize("@post.has('franchise:fin:register')")

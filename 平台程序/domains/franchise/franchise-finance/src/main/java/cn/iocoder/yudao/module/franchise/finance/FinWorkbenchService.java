@@ -938,13 +938,31 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
 
     public record Desk(List<Map<String,Object>> payables, List<Map<String,Object>> corrections) {}
 
-    /** 首页只展示办理中的应付和待重登退款。报销走原有的员工余额查询，提交仍须核对原单。 */
+    public record PaymentOptions(List<Map<String,Object>> payables, List<String> accounts) {}
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Desk desk(PostSnapshot post) {
+    public PaymentOptions paymentOptions(PostSnapshot post) {
+        var payables = openPayables(post);
+        // 对齐原选择器顺序。先付款再收款，同名账户只保留第一次出现的位置。
+        var accounts = jdbc.queryForList("""
+            SELECT account_name FROM (
+              SELECT DISTINCT ON (account_name) account_name, kind, create_time, id
+              FROM (
+                SELECT account_name, 1 kind, create_time, id FROM fr_fin_payment WHERE company_id=? AND NOT deleted
+                UNION ALL
+                SELECT account_name, 2 kind, create_time, id FROM fr_fin_receipt WHERE company_id=? AND NOT deleted
+              ) history WHERE account_name<>''
+              ORDER BY account_name, kind, create_time DESC, id DESC
+            ) choices ORDER BY kind, create_time DESC, id DESC
+            """, String.class, post.orgId(), post.orgId());
+        return new PaymentOptions(payables, accounts);
+    }
+
+    private List<Map<String,Object>> openPayables(PostSnapshot post) {
         if (!"store".equals(post.orgType()) || !Set.of("finance","finance-lead").contains(post.roleCode())) {
             throw exception(FIN_SOURCE_FORBIDDEN);
         }
-        var payables = jdbc.queryForList("""
+        return jdbc.queryForList("""
             WITH bills AS MATERIALIZED (
               SELECT q.*,
             """ + NET_PAID + """
@@ -956,7 +974,7 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             SELECT q.id::text, q.project_id::text AS "projectId", q.book_id::text AS "bookId", q.recipient,
                    q.stage, n.name, q.source_type AS "sourceType", q.source_ref AS "sourceRef",
                    q.agreement_ref AS "agreementRef", q.total_cents AS "totalCents", q.paid AS "paidCents",
-                   q.total_cents-q.paid AS "remainingCents", true AS "canPay"
+                   q.total_cents-q.paid AS "remainingCents", true AS "canPay", false AS "materialReturnHold"
             FROM bills q LEFT JOIN LATERAL (
               SELECT e.name FROM (
             """ + cn.iocoder.yudao.module.franchise.finance.dal.FinPayableMapper.ENGINEERING_NAMES + """
@@ -967,6 +985,12 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
             ))
             ORDER BY q.create_time DESC,q.id DESC
             """, post.orgId());
+    }
+
+    /** 首页只展示办理中的应付和待重登退款。报销走原有的员工余额查询，提交仍须核对原单。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Desk desk(PostSnapshot post) {
+        var payables = openPayables(post);
         if (!"finance-lead".equals(post.roleCode())) return new Desk(payables, List.of());
         var corrections = jdbc.queryForList("""
             SELECT f.id::text, f.amount_cents AS "amountCents", f.date::text, f.status, f.void_reason AS "voidReason",

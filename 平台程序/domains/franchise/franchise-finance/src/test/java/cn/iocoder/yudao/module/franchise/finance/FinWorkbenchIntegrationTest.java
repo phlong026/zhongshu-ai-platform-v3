@@ -73,12 +73,6 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_collection(company_id bigint,project_id bigint,receipt_id bigint)");
   jdbc.execute("CREATE TABLE IF NOT EXISTS fr_eng_supply(id bigint primary key,company_id bigint,project_id bigint,payable_id bigint,material_id bigint)");
   FinExpenseSourceFixture.install(jdbc);
-  jdbc.execute("""
-      CREATE TABLE IF NOT EXISTS fr_eng_expense(
-        id bigint PRIMARY KEY,company_id bigint NOT NULL,project_id bigint NOT NULL,name varchar(100) NOT NULL,
-        purpose varchar(32) NOT NULL,amount_cents bigint NOT NULL,payable_id bigint,status varchar(16) NOT NULL DEFAULT 'REGISTERED',
-        note varchar(500),author_user_id bigint NOT NULL,create_time timestamptz NOT NULL DEFAULT now(),update_time timestamptz NOT NULL DEFAULT now())
-      """);
 
   // BE-T13：fr_fin_* 注册 OrgScope 后，mapper 走的服务调用（payments/refunds）需挂当前工作身份；
   // 离职交接用例内部会按岗位切换覆盖此默认值。
@@ -731,6 +725,11 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(result.at("/payables/0/paidCents").asLong()).isEqualTo(3000);
   assertThat(result.at("/payables/0/remainingCents").asLong()).isEqualTo(7000);
   assertThat(result.path("corrections")).isEmpty();
+  var options=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/payment-options",Map.of());
+  assertThat(options.path("payables")).isEqualTo(result.path("payables"));
+  assertThat(options.path("accounts")).hasSize(1);
+  assertThat(options.at("/accounts/0").asText()).isEqualTo("公司账户");
+  assertThat(options.has("corrections")).isFalse();
   currentPost.use(fixture.post(post.orgId(),"finance-lead",null));
   var lead=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/desk",Map.of());
   assertThat(lead.at("/corrections/0/id").asText()).isEqualTo(Long.toString(correction));
@@ -738,6 +737,9 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   var other=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/desk",Map.of("orgId",Long.toString(post.orgId())));
   assertThat(other.path("payables")).isEmpty();
   assertThat(other.path("corrections")).isEmpty();
+  var foreign=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/payment-options",Map.of("orgId",Long.toString(post.orgId())));
+  assertThat(foreign.path("payables")).isEmpty();
+  assertThat(foreign.path("accounts")).isEmpty();
   currentPost.use(post);
   jdbc.update("UPDATE fr_fin_payment SET pending_link_cents=500,link_status='PENDING_LINK' WHERE id=?",payment);
   jdbc.update("""
@@ -746,6 +748,8 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       """,IdWorker.getId(),post.orgId(),payment,post.userId(),day);
   var returned=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/desk",Map.of());
   assertThat(returned.at("/payables/0/remainingCents").asLong()).isEqualTo(7800);
+  var refreshed=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/payment-options",Map.of());
+  assertThat(refreshed.path("payables")).isEqualTo(returned.path("payables"));
   // 设计应付的来源不可变，每种来源使用独立原单。
   for (String type : java.util.List.of("design","performance")) {
    long payableId=IdWorker.getId();
@@ -764,6 +768,30 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
            .containsEntry("sourceRef",sourceRef).containsEntry("paidCents",2200L)
            .containsEntry("remainingCents",7800L).containsEntry("canPay",true));
   }
+ }
+
+ @Test void paymentChoicesStayConsistentWhenOperatorsRetryTheSamePayment() throws Exception {
+  var day=LocalDate.now();
+  long bill=workbench.register(post,"race-bill",new FinWorkbenchService.EntryCommand(
+      "company","payable","运费","运输",10000,day,"车队",null,null,null));
+  Runnable pay=()->payments.register(post,"race-retry",new FinPaymentService.PaymentCommand(
+      bill,3000,day,null,null,"COMPANY",null,null,"公司账户"));
+  Runnable read=()->{
+   var options=workbench.paymentOptions(post);
+   assertThat(options.payables()).hasSize(1);
+   var item=options.payables().get(0);
+   long paid=((Number)item.get("paidCents")).longValue();
+   assertThat(paid).isIn(0L,3000L);
+   assertThat(item.get("remainingCents")).isEqualTo(10000L-paid);
+   if(paid==0) assertThat(options.accounts()).isEmpty();
+   else assertThat(options.accounts()).containsExactly("公司账户");
+  };
+  concurrently(pay,read,pay,read,pay,read,pay,read);
+  assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_payment WHERE payable_id=?",Long.class,bill)).isEqualTo(1);
+  assertThat(workbench.paymentOptions(post).payables().get(0)).containsEntry("remainingCents",7000L);
+  payments.register(post,"race-settle",new FinPaymentService.PaymentCommand(
+      bill,7000,day,null,null,"COMPANY",null,null,"公司账户"));
+  assertThat(workbench.paymentOptions(post).payables()).isEmpty();
  }
 
  @Test void financeDeskPageReads() throws Exception {
@@ -1424,6 +1452,8 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   long project=assignmentProject("退采前确认");
   long q=payments.registerPayable(post,"cancel-supplement-payable",new FinPaymentService.PayableCommand(
       post.orgId(),project,"engineering",8000,"材料供应商","原材料单"));
+  assertThat(workbench.paymentOptions(post).payables()).singleElement().satisfies(row->
+      assertThat(row).containsEntry("id",Long.toString(q)).containsEntry("materialReturnHold",false));
   long material=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId(),supply=com.baomidou.mybatisplus.core.toolkit.IdWorker.getId();
   jdbc.update("INSERT INTO fr_eng_material(id,company_id,name) VALUES(?,?,'水泥')",material,post.orgId());
   jdbc.update("""
@@ -1432,6 +1462,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
       """,supply,post.orgId(),project,material,q);
   commands.record(post,"fr-eng-project",project,1,"eng-material-adjust",
       Map.of("materialId",Long.toString(material),"quantity","0.000"),"cancel-source");
+  assertThat(workbench.paymentOptions(post).payables()).isEmpty();
   var original=workbench.payableTerms(post,q);
   String review=(String)original.get("materialReviewId");
   assertThat(review).isNotBlank();
