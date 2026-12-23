@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.sql.DriverManager;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.*;
@@ -50,23 +51,33 @@ final class FinanceDeskBenchmark {
             return;
         }
         boolean churn = size > 0 && Boolean.getBoolean("finance.desk.churn");
+        String writes = System.getProperty("finance.desk.writes", "");
         int samples = Integer.getInteger("finance.desk.samples", 3);
+        long writerId = base + size + 1;
+        if (!writes.isEmpty()) {
+            boolean month = writes.equals("month");
+            jdbc.update("""
+                    INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date)
+                    VALUES(?,?,'manual','独立写入',10000,?,DATE '2025-04-15')
+                    """, writerId, month ? post.orgId() : IdWorker.getId(), post.userId());
+        }
         for (int workers : new int[]{1, 8}) {
-            var load = new Load(workers, jdbc, churn ? () -> {
+            var load = new Load(workers, jdbc, churn || writes.equals("mixed") ? () -> {
                 int changed = jdbc.update("""
                         UPDATE fr_fin_receipt SET amount_cents=amount_cents+100, revision_version=revision_version+1
                         WHERE company_id=? AND id=?
                         """, post.orgId(), base + 1);
                 if (changed != 1) throw new IllegalStateException("未能更正基准收款");
-            } : null);
-            var server = MockMvcBuilders.standaloneSetup(finance, controller, flow, overview, load).build();
+            } : null, writes.isEmpty() ? 0 : writerId);
+            var server = MockMvcBuilders.standaloneSetup(finance, controller, flow, overview, load)
+                    .setControllerAdvice(new Conflict()).build();
             var pool = Executors.newFixedThreadPool(workers);
             var tenant = TenantContextHolder.getTenantId();
             var clients = new ArrayList<Future<?>>();
             try {
                 for (int i = 0; i < workers; i++) {
                     String scenario = size > 0
-                            ? "scale:" + workers + ":" + i + ":" + size + ":" + base + ":" + samples + ":" + churn
+                            ? "scale:" + workers + ":" + i + ":" + size + ":" + base + ":" + samples + ":" + churn + ":" + writes
                             : (Boolean.getBoolean("finance.desk.writeCycle") ? "cycle:" : "reads:") + workers + ":" + i;
                     clients.add(pool.submit(() -> {
                         try {
@@ -82,7 +93,17 @@ final class FinanceDeskBenchmark {
             } finally {
                 pool.shutdownNow();
                 load.sampler.shutdownNow();
+                load.writer.shutdownNow();
             }
+        }
+    }
+
+    @org.springframework.web.bind.annotation.RestControllerAdvice
+    static class Conflict {
+        @org.springframework.web.bind.annotation.ExceptionHandler
+        Map<String, Object> stale(cn.iocoder.yudao.framework.common.exception.ServiceException error) {
+            if (error.getCode() != 409) throw error;
+            return Map.of("code", 409, "msg", error.getMessage());
         }
     }
 
@@ -97,7 +118,11 @@ final class FinanceDeskBenchmark {
         private double dbMillis;
         private ScheduledFuture<?> sample;
 
-        Load(int workers, JdbcTemplate jdbc, Runnable correction) throws Exception {
+        final ExecutorService writer = Executors.newSingleThreadExecutor();
+        private volatile boolean finished;
+        private Future<long[]> commits;
+
+        Load(int workers, JdbcTemplate jdbc, Runnable correction, long writerId) throws Exception {
             this.jdbc = jdbc;
             step = new CyclicBarrier(workers, correction);
             var source = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
@@ -113,10 +138,42 @@ final class FinanceDeskBenchmark {
                     waiting.accumulateAndGet(pool.getThreadsAwaitingConnection(), Math::max);
                 }, 0, 2, TimeUnit.MILLISECONDS);
                 nanos = System.nanoTime();
+                if (writerId != 0) commits = writer.submit(() -> {
+                    // 独立连接避免占用四个读连接。记录提交耗时和真正落入测量窗口的次数。
+                    try (var session = DriverManager.getConnection(source.getJdbcUrl(), source.getUsername(), source.getPassword());
+                         var update = session.prepareStatement("""
+                                 UPDATE fr_fin_receipt SET amount_cents=amount_cents+1, revision_version=revision_version+1
+                                 WHERE id=?
+                                 """)) {
+                        update.setQueryTimeout(5);
+                        update.setLong(1, writerId);
+                        long count = 0, time = 0;
+                        while (!finished) {
+                            long begin = System.nanoTime();
+                            if (update.executeUpdate() != 1) throw new IllegalStateException("未写入独立收款");
+                            if (finished) break;
+                            time += System.nanoTime() - begin;
+                            count++;
+                            Thread.sleep(100);
+                        }
+                        return new long[]{count, time};
+                    }
+                });
             });
             end = new CyclicBarrier(workers, () -> {
                 long elapsed = System.nanoTime() - nanos;
+                finished = true;
                 sample.cancel(false);
+                if (commits != null) {
+                    try {
+                        long[] result = commits.get(10, TimeUnit.SECONDS);
+                        if (result[0] == 0) throw new IllegalStateException("持续写入未覆盖采样");
+                        org.slf4j.LoggerFactory.getLogger(Load.class).info(
+                                "WRITES workers={} commits={} nanos={}", workers, result[0], result[1]);
+                    } catch (Exception error) {
+                        throw new IllegalStateException("并发收款写入失败", error);
+                    }
+                }
                 var after = stats();
                 org.slf4j.LoggerFactory.getLogger(Load.class).info(
                         "LOAD workers={} pool={} nanos={} selects={} dbMillis={} active={} waiting={}",
@@ -205,6 +262,11 @@ final class FinanceDeskBenchmark {
             SELECT ?::bigint+n,?,?::bigint+n,1000,'已核实','客户退回',?,CURRENT_DATE-(n%365)
             FROM generate_series(1,?) n
             """, base, org, base, post.userId(), size / 10);
+        if ("month".equals(System.getProperty("finance.desk.writes"))) {
+            jdbc.update("UPDATE fr_fin_receipt SET received_date=DATE '2025-05-31'-((id-?)%28)::int WHERE company_id=?", base, org);
+            jdbc.update("UPDATE fr_fin_payment SET pay_date=DATE '2025-05-31'-((id-?)%28)::int WHERE company_id=?", base, org);
+            jdbc.update("UPDATE fr_fin_refund SET date=DATE '2025-05-31'-((id-?)%28)::int WHERE company_id=?", base, org);
+        }
         jdbc.execute("ANALYZE fr_fin_receipt,fr_fin_payment,fr_fin_refund,fr_fin_payable");
     }
 }
