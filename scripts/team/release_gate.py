@@ -133,9 +133,11 @@ def tree_files(sha, get):
     return unique([(item["path"], item) for item in tree["tree"] if item["type"] != "tree"])
 
 
-def display_only(run, before, files, get):
+def verified_push(run, before, files, get):
     branch, sha = run["head_branch"], run["head_sha"]
-    if run.get("run_attempt") != 1 or any(
+    if run.get("run_attempt") != 1 or branch not in ("main", "backend-main"):
+        return False
+    if branch == "backend-main" and any(
             item.get("status") != "modified" or "previous_filename" in item
             or policy.classify(branch, [item["filename"]]) != "auto" for item in files):
         return False
@@ -146,25 +148,43 @@ def display_only(run, before, files, get):
             or any(paired[0][k] != run[k] for k in ("id", "head_sha", "event", "run_attempt", "conclusion"))):
         return False
     old, new = tree_files(before, get), tree_files(sha, get)
-    if old.keys() != new.keys():
-        return False
     # Ignore GitHub's URLs. A different blob, mode or object type is a real change.
     def identity(item):
         return item["sha"], item["mode"], item["type"]
 
-    actual = {path for path in old if identity(old[path]) != identity(new[path])}
-    if len(actual) != len(files) or actual != {item["filename"] for item in files}:
-        return False
-    for change in files:
-        path = change["filename"]
-        if change.get("sha") != new[path]["sha"]:
-            return False
-        for item in (old[path], new[path]):
+    actual = old.keys() ^ new.keys()
+    actual.update(path for path in old.keys() & new.keys() if identity(old[path]) != identity(new[path]))
+    # The cloud extractor bounds each mini program file at 16 MiB. Keep the
+    # stricter, nonempty 2 MiB limit for production display changes.
+    minimum, maximum = (0, 16 * 1024**2) if branch == "main" else (1, 2 * 1024**2)
+    for path in actual:
+        for tree in (old, new):
+            if path not in tree:
+                continue
+            item = tree[path]
             if (item["type"] != "blob" or item["mode"] != "100644"
                     or not re.fullmatch("[0-9a-f]{40}", item["sha"])
-                    or type(item["size"]) is not int or not 0 < item["size"] <= 2 * 1024**2):
+                    or type(item["size"]) is not int or not minimum <= item["size"] <= maximum):
                 return False
-    return True
+    for change in files:
+        path = change["filename"]
+        if path not in actual:
+            return False
+        actual.remove(path)
+        expected = "modified" if path in old else "added"
+        if path not in new:
+            expected = "removed"
+        # One rename accounts for the disappearance of the old name and a new leaf.
+        if "previous_filename" in change:
+            previous = change["previous_filename"]
+            if expected != "added" or previous not in actual or previous in new:
+                return False
+            actual.remove(previous)
+            expected = "renamed"
+        item = new[path] if path in new else old[path]
+        if change.get("status") != expected or change.get("sha") != item["sha"]:
+            return False
+    return not actual
 
 
 def push_tier(run, get):
@@ -208,7 +228,7 @@ def push_tier(run, get):
         if not any(application_path(branch, f["filename"])
                    or application_path(branch, f.get("previous_filename", "")) for f in files):
             return "none"
-        if direct and display_only(run, before, files, get):
+        if direct and verified_push(run, before, files, get):
             return "auto"
     except (KeyError, IndexError, TypeError, AttributeError, ValueError, OSError, subprocess.SubprocessError) as exc:
         # Optional evidence can deny automation, never bypass approval or ZIP verification.
@@ -234,7 +254,10 @@ def report(summary, number, mode, frontend, backend, artifact, tier):
     print(f"- FRONTEND {frontend}\n- BACKEND {backend}", file=summary)
     print("- Artifact", artifact["id"], artifact["digest"], file=summary)
     print("\n已核对受保护主线、工件摘要及包内两份配对记录。云端仍会复核来源、审批及生产状态，执行结果以服务器回执为准。", file=summary)
-    if tier == "auto":
+    if tier == "auto" and mode == "wechat":
+        print("\n小程序开发版自动上传申请（auto-wechat）。云端复核配对与线上后端兼容性后上传。"
+              "请核对云端上传回执和微信公众平台的开发版本。体验版选择、提审和正式发布由管理员手动操作。", file=summary)
+    elif tier == "auto":
         print("\n展示文件自动申请（auto-display）。云端须独立核对线上版本至当前主线的累计差异。"
               "若云端要求人工审批，仓库所有者请从 Run workflow 选择 main 和上方 MODE，用最新配对编号与完整提交号重新申请。"
               "打开该次运行，点击 Review deployments，勾选 production 并确认 Approve and deploy。", file=summary)
@@ -264,7 +287,7 @@ def main(env, get=api):
             return
         report(summary, number, mode, frontend, backend, artifact, tier)
         if tier == "auto":
-            print("auto_display=true", file=output)
+            print("auto_wechat=true" if mode == "wechat" else "auto_display=true", file=output)
         print("approve=false" if mode == "preflight" or tier == "auto" else "approve=true", file=output)
 
 

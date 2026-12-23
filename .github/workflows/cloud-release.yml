@@ -49,6 +49,7 @@ jobs:
     outputs:
       approve: ${{ steps.gate.outputs.approve }}
       auto_display: ${{ steps.gate.outputs.auto_display }}
+      auto_wechat: ${{ steps.gate.outputs.auto_wechat }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -65,16 +66,45 @@ jobs:
           FRONTEND: ${{ inputs.frontend }}
           BACKEND: ${{ inputs.backend }}
         run: python3 -I -B scripts/team/release_gate.py
+      - name: Archive the verified mini program sources
+        if: steps.gate.outputs.auto_wechat == 'true'
+        run: >-
+          git archive --format=tar.gz --prefix="zhongshu-ai-platform-v3-${GITHUB_SHA}/" "$GITHUB_SHA" -- miniprogram project.config.json > "$RUNNER_TEMP/wechat-source.tar.gz"
+      - name: Upload the source archive for cloud verification
+        if: steps.gate.outputs.auto_wechat == 'true'
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: wechat-source
+          path: ${{ runner.temp }}/wechat-source.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
   auto-display:
     name: auto-display
     needs: check
-    if: github.event_name == 'workflow_run' && needs.check.outputs.auto_display == 'true' && needs.check.outputs.approve == 'false'
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'backend-main' &&
+      needs.check.outputs.auto_display == 'true' && needs.check.outputs.auto_wechat != 'true' &&
+      needs.check.outputs.approve == 'false'
     permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Record display-only candidate
         run: echo '展示文件已通过 GitHub 检查。是否允许自动发布，仍由云端复核线上累计差异。' >> "$GITHUB_STEP_SUMMARY"
+  auto-wechat:
+    name: auto-wechat
+    needs: check
+    if: >-
+      github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' &&
+      needs.check.outputs.auto_wechat == 'true' && needs.check.outputs.auto_display != 'true' &&
+      needs.check.outputs.approve == 'false'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Record WeChat development upload candidate
+        run: echo '已申请上传微信开发版。请核对云端回执，提审和正式发布仍需手动操作。' >> "$GITHUB_STEP_SUMMARY"
   approve:
     name: approve
     needs: check
