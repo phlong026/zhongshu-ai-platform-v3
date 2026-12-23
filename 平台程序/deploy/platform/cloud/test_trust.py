@@ -67,6 +67,18 @@ class TrustTest(unittest.TestCase):
         with self.assertRaises(src.Block):
             self.verify()
 
+    def test_production_control_includes_the_policy_and_release_gate(self):
+        for path in (src.CONTROL, "scripts/team/release_gate.py", "scripts/team/policy.py"):
+            self.assertIn(path, trust.CONTROL_FRONT)
+        self.responses["git/trees/" + FRONT + "?recursive=1"] = tree(trust.CONTROL_FRONT)
+        self.responses["git/trees/" + BACK + "?recursive=1"] = tree(trust.CONTROL_BACK)
+        trust.check_control(self.api, (FRONT, BACK))
+        for row in self.responses["git/trees/" + FRONT + "?recursive=1"]["tree"]:
+            if row["path"] == "scripts/team/policy.py":
+                row["sha"] = "c" * 40
+        with self.assertRaises(src.Block):
+            trust.check_control(self.api, (FRONT, BACK))
+
     def test_backend_push_and_pinned_frontend_caller_each_need_three_requests(self):
         self.verify()
         self.assertEqual(self.api.get.call_count, 3)
