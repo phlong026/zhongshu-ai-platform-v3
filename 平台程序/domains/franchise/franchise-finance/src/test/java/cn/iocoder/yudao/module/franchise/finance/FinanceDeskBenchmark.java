@@ -31,6 +31,11 @@ final class FinanceDeskBenchmark {
         int size = Integer.getInteger("finance.desk.size", 0);
         long base = IdWorker.getId();
         seed(jdbc, post, size, base);
+        int instances = Integer.getInteger("finance.desk.instances", 0);
+        if (instances > 0) {
+            FinanceDeskCluster.run(script, jdbc, post, base, size, instances);
+            return;
+        }
         var finance = new FinanceController();
         setField(finance, "currentPost", current);
         setField(finance, "workbench", workbench);
@@ -112,9 +117,9 @@ final class FinanceDeskBenchmark {
     static final class Load {
         final ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor();
         private final AtomicInteger active = new AtomicInteger(), waiting = new AtomicInteger();
-        private final CyclicBarrier start, step, end;
+        private final CyclicBarrier start, step, end, stepWarm;
         private final JdbcTemplate jdbc;
-        private long calls, nanos;
+        private long calls, nanos, warm;
         private double dbMillis;
         private ScheduledFuture<?> sample;
 
@@ -125,6 +130,7 @@ final class FinanceDeskBenchmark {
         Load(int workers, JdbcTemplate jdbc, Runnable correction, long writerId) throws Exception {
             this.jdbc = jdbc;
             step = new CyclicBarrier(workers, correction);
+            stepWarm = new CyclicBarrier(workers, () -> warm = System.nanoTime());
             var source = jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class);
             var pool = source.getHikariPoolMXBean();
             start = new CyclicBarrier(workers, () -> {
@@ -174,6 +180,8 @@ final class FinanceDeskBenchmark {
                         throw new IllegalStateException("并发收款写入失败", error);
                     }
                 }
+                if (warm != 0) org.slf4j.LoggerFactory.getLogger(Load.class).info(
+                        "WARM workers={} nanos={}", workers, nanos + elapsed - warm);
                 var after = stats();
                 org.slf4j.LoggerFactory.getLogger(Load.class).info(
                         "LOAD workers={} pool={} nanos={} selects={} dbMillis={} active={} waiting={}",
@@ -184,6 +192,10 @@ final class FinanceDeskBenchmark {
 
         @GetMapping("/franchise/benchmark/gate")
         public Map<String, Object> gate(@RequestParam String phase) throws Exception {
+            if ("warm".equals(phase)) {
+                stepWarm.await(120, TimeUnit.SECONDS);
+                return Map.of("code", 0, "data", true);
+            }
             var barrier = switch (phase) {
                 case "start" -> start;
                 case "step" -> step;
@@ -234,7 +246,7 @@ final class FinanceDeskBenchmark {
         jdbc.execute("ANALYZE fr_fin_receipt,fr_fin_payment,fr_fin_refund,fr_fin_payable");
     }
 
-    private static void seedLedger(JdbcTemplate jdbc, PostSnapshot post, int size, long base) {
+    static void seedLedger(JdbcTemplate jdbc, PostSnapshot post, int size, long base) {
         if (size != 10_000 && size != 100_000 && size != 120_000 && size != 150_000) {
             throw new IllegalArgumentException("finance.desk.size");
         }
