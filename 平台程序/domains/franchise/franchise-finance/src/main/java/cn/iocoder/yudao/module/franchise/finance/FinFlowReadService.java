@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.franchise.finance.dal.FinPayableMapper.ENGINEERING_NAMES;
@@ -27,7 +28,7 @@ import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorC
 public class FinFlowReadService {
 
     private static final Set<String> DIRECTIONS = Set.of("all", "in", "out");
-    private static final Set<String> SOURCE_KINDS = Set.of("receipt", "payment", "refund");
+    private static final List<String> SOURCE_KINDS = List.of("receipt", "payment", "refund");
     private static final Set<String> REFUNDABLE_KINDS = Set.of("receipt", "payment");
     private static final Set<String> REVISION_ROLES = Set.of("finance", "finance-lead");
     private static final Set<String> REVISION_SOURCE_TYPES = Set.of("manual", "business");
@@ -36,7 +37,7 @@ public class FinFlowReadService {
     // 退款可跨月，改名、作废或补录会改变搜索和可退额。版本覆盖本组织的关联行，
     // 不依赖时间戳精度，也不把事务号或其他组织的信息返回客户端。
     private static final String VERSION = """
-        receipt_ids AS (
+        , receipt_ids AS (
           SELECT origin_id FROM scoped WHERE origin_kind='receipt'
         ), paid AS (
           SELECT m.tableoid rel,m.id,m.xmin stamp,m.payable_id FROM fr_fin_payment m
@@ -95,19 +96,11 @@ public class FinFlowReadService {
             AND (f.refund_direction='client' OR f.funding_type IS DISTINCT FROM 'EMPLOYEE')
         ), scoped AS (
           SELECT * FROM facts WHERE (?::date IS NULL OR (business_date>=?::date AND business_date<?::date))
-        ),
+        )
         """;
 
-    private static final String PAGE = """
-        , filtered AS MATERIALIZED (
-          SELECT * FROM scoped
-          WHERE (?='all' OR (?='in' AND sign='+') OR (?='out' AND sign<>'+'))
-            AND (?::text IS NULL OR (source_kind=? AND id=?::bigint))
-        ), wanted AS MATERIALIZED (
-          SELECT * FROM filtered ORDER BY business_date DESC NULLS LAST,id DESC,
-            CASE source_kind WHEN 'receipt' THEN 1 WHEN 'payment' THEN 2 ELSE 3 END
-          LIMIT ? OFFSET ?
-        ), originals AS (
+    private static final String DETAILS = """
+        , originals AS (
           SELECT origin_id id,origin_kind source_kind,bool_or(source_kind<>'refund') visible,
                  bool_or(internal_transfer) internal_transfer
           FROM wanted GROUP BY origin_id,origin_kind
@@ -127,12 +120,14 @@ public class FinFlowReadService {
           FROM fr_fin_refund
           WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
             AND replaced_by_id IS NULL AND refund_direction='client'
+            AND receipt_id IN (SELECT id FROM wanted WHERE source_kind='receipt')
           GROUP BY receipt_id
         ), payment_refunds AS (
           SELECT payment_id,sum(amount_cents) amount
           FROM fr_fin_refund
           WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
             AND replaced_by_id IS NULL AND refund_direction='expense'
+            AND payment_id IN (SELECT id FROM wanted WHERE source_kind='payment')
           GROUP BY payment_id
         ), receipt_context AS (
           SELECT r.id,r.company_id,r.received_date,r.name,r.counterparty,r.category,r.account_name,r.transaction_no,
@@ -230,16 +225,9 @@ public class FinFlowReadService {
           LEFT JOIN receipt_context r ON r.company_id=f.company_id AND r.id=f.receipt_id AND f.refund_direction='client'
           LEFT JOIN payment_context m ON m.company_id=f.company_id AND m.id=f.payment_id AND f.refund_direction='expense'
           LEFT JOIN fr_eng_project p ON p.company_id=f.company_id AND p.id=COALESCE(r.routed_project,m.routed_project)
-        ), matches AS MATERIALIZED (
-          SELECT * FROM flow_rows
-          WHERE ?::text IS NULL OR position(lower(?) in lower(concat_ws(' ',name,project_name,counterparty,transaction_no)))>0
-        ), page_rows AS (
-          SELECT * FROM matches ORDER BY business_date DESC NULLS LAST,id DESC,
-            CASE type WHEN 'RECEIPT' THEN 1 WHEN 'PAYMENT' THEN 2 ELSE 3 END
-          LIMIT ? OFFSET ?
-        ), page_state AS (
-          SELECT CASE WHEN ?::text IS NULL THEN (SELECT count(*) FROM filtered) ELSE (SELECT count(*) FROM matches) END total
         )
+        """;
+    private static final String OUTPUT = """
         SELECT s.total,v.revision,p.id,p.business_date AS "businessDate",p.type,p.source_kind AS "sourceKind",
           p.name,p.project_name AS "projectName",p.counterparty,p.source_label AS "sourceLabel",
           p.account_name AS "accountName",p.transaction_no AS "transactionNo",p.voucher_file_id AS "voucherFileId",
@@ -254,12 +242,62 @@ public class FinFlowReadService {
           CASE p.type WHEN 'RECEIPT' THEN 1 WHEN 'PAYMENT' THEN 2 ELSE 3 END
         """;
 
-    private static final String FULL_PAGE = SCOPED + VERSION + PAGE;
-    private static final String SNAPSHOT_PAGE = SCOPED + "revision_state AS (SELECT ?::text revision)" + PAGE;
+    // 按原来的日期、编号、来源顺序保存窄键。跳页只取指定区间，行内容始终回库读取。
+    private static final int MAX_KEYS = 120_000;
+    private static final String KEY_ORDER = """
+        ORDER BY business_date DESC NULLS LAST,id DESC,
+          CASE source_kind WHEN 'receipt' THEN 1 WHEN 'payment' THEN 2 ELSE 3 END
+        """;
+    private static final String KEYS = SCOPED + """
+        SELECT id, source_kind, sign='+' FROM scoped
+        """ + KEY_ORDER;
+    private static final String BY_KEY = SCOPED + """
+        , wanted AS MATERIALIZED (
+          SELECT * FROM scoped
+          WHERE (source_kind='receipt' AND id=ANY(?::bigint[]))
+             OR (source_kind='payment' AND id=ANY(?::bigint[]))
+             OR (source_kind='refund' AND id=ANY(?::bigint[]))
+        )
+        """ + DETAILS + """
+        , page_rows AS (SELECT * FROM flow_rows), page_state AS (SELECT ?::bigint total),
+          revision_state AS (SELECT ?::text revision)
+        """ + OUTPUT;
+
+    private record FlowKey(long id, String kind, boolean incoming) {}
+    private record Totals(FlowSummary summary, long count) {}
+
+    private static final String PAGE = """
+        , filtered AS MATERIALIZED (
+          SELECT * FROM scoped
+          WHERE (?='all' OR (?='in' AND sign='+') OR (?='out' AND sign<>'+'))
+            AND (?::text IS NULL OR (source_kind=? AND id=?::bigint))
+        ), wanted AS MATERIALIZED (
+          SELECT * FROM filtered
+        """ + KEY_ORDER + """
+          LIMIT ? OFFSET ?
+        )
+        """ + DETAILS + """
+        , page_rows AS (SELECT * FROM flow_rows), page_state AS (SELECT count(*) total FROM filtered)
+        """ + OUTPUT;
+
+    // 搜索不带原单定位和预分页，命中后才排序。
+    private static final String ALL_DETAILS = ", wanted AS MATERIALIZED (SELECT * FROM scoped)" + DETAILS;
+    private static final String SEARCH_PAGE = ALL_DETAILS + """
+        , matches AS MATERIALIZED (
+          SELECT * FROM flow_rows
+          WHERE (?='all' OR (?='in' AND sign='+') OR (?='out' AND sign<>'+'))
+            AND position(lower(?) in lower(concat_ws(' ',name,project_name,counterparty,transaction_no)))>0
+        ), page_rows AS (
+          SELECT * FROM matches
+        """ + KEY_ORDER + """
+          LIMIT ? OFFSET ?
+        ), page_state AS (SELECT count(*) total FROM matches)
+        """ + OUTPUT;
+    private static final String SNAPSHOT_VERSION = ", revision_state AS (SELECT ?::text revision)";
     private static final String SUMMARY = SCOPED + VERSION + """
-        SELECT totals.incoming,totals.outgoing,v.revision
+        SELECT totals.incoming,totals.outgoing,totals.n,v.revision
         FROM revision_state v CROSS JOIN (
-          SELECT COALESCE(sum(amount_cents) FILTER (WHERE sign='+' AND NOT internal_transfer),0) incoming,
+          SELECT count(*) n, COALESCE(sum(amount_cents) FILTER (WHERE sign='+' AND NOT internal_transfer),0) incoming,
             COALESCE(sum(amount_cents) FILTER (WHERE sign<>'+' AND NOT internal_transfer),0) outgoing
           FROM scoped
         ) totals
@@ -294,9 +332,18 @@ public class FinFlowReadService {
 
     // 只在相同范围内合并首次读取，失败不发布结果。权限和操作按钮仍逐请求计算。
     private final class ReadState {
-        private FlowSummary totals;
+        private Totals totals;
+        private List<FlowKey> keys;
 
-        synchronized FlowSummary summary(long company, DateRange range) {
+        synchronized List<FlowKey> keys(long company, DateRange range) {
+            if (keys == null) {
+                keys = jdbc.query(KEYS, (rs, i) -> new FlowKey(rs.getLong(1), rs.getString(2), rs.getBoolean(3)),
+                        baseArgs(company, range).toArray());
+            }
+            return keys;
+        }
+
+        synchronized Totals summary(long company, DateRange range) {
             if (totals == null) totals = readSummary(company, range);
             return totals;
         }
@@ -323,27 +370,67 @@ public class FinFlowReadService {
         ReadState state = state(post.orgId(), range);
         List<Object> args = baseArgs(post.orgId(), range);
         if (state != null) {
-            String revision = state.summary(post.orgId(), range).revision();
+            Totals totals = state.summary(post.orgId(), range);
+            String revision = totals.summary().revision();
             checkRevision(expectedRevision, revision);
+            if (!exact && word == null && totals.count() <= MAX_KEYS) {
+                return indexedPage(post, range, state.keys(post.orgId(), range), direction, pageNo, pageSize, revision);
+            }
             args.add(revision);
         }
         args.addAll(List.of(queryDirection, queryDirection, queryDirection));
-        args.add(sourceKind);
-        args.add(sourceKind);
-        args.add(sourceId);
-        // 关键字需要匹配工程名和原单信息，只有这种情况要先补全明细再分页。
-        long offset = (long) (pageNo - 1) * pageSize;
-        args.add(word == null ? pageSize : null);
-        args.add(word == null ? offset : 0L);
-        args.add(word);
-        args.add(word);
+        if (word == null) {
+            args.add(sourceKind);
+            args.add(sourceKind);
+            args.add(sourceId);
+        } else {
+            planSearch();
+            args.add(word);
+        }
         args.add(pageSize);
-        args.add(word == null ? 0L : offset);
-        args.add(word);
-        List<Map<String, Object>> result = jdbc.queryForList(state == null ? FULL_PAGE : SNAPSHOT_PAGE, args.toArray());
+        args.add((long) (pageNo - 1) * pageSize);
+        String sql = SCOPED + (state == null ? VERSION : SNAPSHOT_VERSION) + (word == null ? PAGE : SEARCH_PAGE);
+        List<Map<String, Object>> result = jdbc.queryForList(sql, args.toArray());
+        return pageResult(post, result, pageNo, pageSize, expectedRevision);
+    }
+
+    private FlowPage indexedPage(PostSnapshot post, DateRange range, List<FlowKey> keys, String direction,
+                                 int pageNo, int pageSize, String revision) {
+        long offset = (long) (pageNo - 1) * pageSize;
+        long total = keys.size();
+        List<FlowKey> selected;
+        if ("all".equals(direction)) {
+            int start = (int) Math.min(offset, total);
+            selected = keys.subList(start, Math.min(start + pageSize, keys.size()));
+        } else {
+            selected = new ArrayList<>(pageSize);
+            total = 0;
+            boolean incoming = "in".equals(direction);
+            for (FlowKey key : keys) {
+                if (key.incoming() != incoming) continue;
+                if (total++ >= offset && selected.size() < pageSize) selected.add(key);
+            }
+        }
+        if (selected.isEmpty()) return new FlowPage(List.of(), total, pageNo, pageSize, revision);
+
+        List<Object> args = baseArgs(post.orgId(), range);
+        for (String kind : SOURCE_KINDS) {
+            StringJoiner ids = new StringJoiner(",", "{", "}");
+            for (FlowKey key : selected) {
+                if (key.kind().equals(kind)) ids.add(Long.toString(key.id()));
+            }
+            args.add(ids.toString());
+        }
+        args.add(total);
+        args.add(revision);
+        return pageResult(post, jdbc.queryForList(BY_KEY, args.toArray()), pageNo, pageSize, revision);
+    }
+
+    private static FlowPage pageResult(PostSnapshot post, List<Map<String, Object>> result, int pageNo, int pageSize,
+                                       String expectedRevision) {
         long total = ((Number) result.get(0).get("total")).longValue();
         String revision = String.valueOf(result.get(0).get("revision"));
-        if (state == null) checkRevision(expectedRevision, revision);
+        checkRevision(expectedRevision, revision);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> raw : result) {
             if (raw.get("id") == null) continue;
@@ -356,7 +443,14 @@ public class FinFlowReadService {
     public FlowSummary summary(PostSnapshot post, String month) {
         DateRange range = range(month);
         ReadState state = state(post.orgId(), range);
-        return state == null ? readSummary(post.orgId(), range) : state.summary(post.orgId(), range);
+        return (state == null ? readSummary(post.orgId(), range) : state.summary(post.orgId(), range)).summary();
+    }
+
+    // 日期和来源的选择率相差很大。通用计划把大范围原单误估为单行，造成退款反复扫描。
+    private void planSearch() {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            jdbc.execute("SET LOCAL plan_cache_mode = force_custom_plan");
+        }
     }
 
     private static void checkRevision(String expected, String actual) {
@@ -365,11 +459,12 @@ public class FinFlowReadService {
         }
     }
 
-    private FlowSummary readSummary(long company, DateRange range) {
+    private Totals readSummary(long company, DateRange range) {
         Map<String, Object> row = jdbc.queryForMap(SUMMARY, baseArgs(company, range).toArray());
         long incoming = ((Number) row.get("incoming")).longValue();
         long outgoing = ((Number) row.get("outgoing")).longValue();
-        return new FlowSummary(incoming, outgoing, incoming - outgoing, String.valueOf(row.get("revision")));
+        FlowSummary summary = new FlowSummary(incoming, outgoing, incoming - outgoing, String.valueOf(row.get("revision")));
+        return new Totals(summary, ((Number) row.get("n")).longValue());
     }
 
     private static Map<String, Object> present(Map<String, Object> raw, String role) {

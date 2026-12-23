@@ -306,6 +306,32 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(flows.summary(lead, month)).isEqualTo(committed);
     }
 
+    @Test
+    void indexedSearchAndSingleStatementAgreeAfterRenamesAndNewRefunds() {
+        long project = base + 1;
+        long receipt = base + 2;
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status) VALUES(?,?,'旧工程','ACTIVE')", project, company);
+        seedReceipt(company, receipt, project, "客户尾款", 12_000, day, "manual", "r", "张三", "I%_3");
+        var before = flows.page(lead, null, "旧工程", "all", null, null, 1, 20, null);
+        assertThat(keys(before.list())).containsExactly("r-" + receipt);
+
+        jdbc.update("UPDATE fr_eng_project SET name='松柏MiX' WHERE id=?", project);
+        assertThatThrownBy(() -> flows.page(lead, null, "旧工程", "all", null, null, 2, 1, before.revision()))
+                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+        assertThat(flows.page(lead, null, "旧工程", "all", null, null, 1, 20, null).total()).isZero();
+        seedRefund(company, base + 3, receipt, null, 100, day, "client", "COMPANY", "更正后退款");
+
+        // 不经过事务代理时必须回退到单语句查询。两条路径的所有返回字段都应一致。
+        var direct = new FinFlowReadService(jdbc);
+        for (String word : List.of("", "尾款 松柏mix", "张三 i%_", "不存在", "客户退款")) {
+            for (String direction : List.of("all", "out", "in")) {
+                var expected = direct.page(lead, null, word, direction, null, null, 1, 100, null);
+                assertThat(flows.page(lead, null, word, direction, null, null, 1, 100, null)).isEqualTo(expected);
+            }
+        }
+        assertThat(flows.summary(lead, null)).isEqualTo(direct.summary(lead, null));
+    }
+
     private long seedPayable(long org, long id, Long projectId, String stage, String recipient,
                              String sourceType, String sourceRef) {
         jdbc.update("""
