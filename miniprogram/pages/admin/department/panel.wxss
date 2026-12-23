@@ -63,7 +63,5 @@
 .owner-department-panel .dashboard .department-empty{box-sizing:border-box;display:grid;place-items:center}
 
 .owner-department-panel .department-title{white-space:nowrap}
-.owner-department-panel .department-date{display:flex;align-items:center;box-sizing:border-box;height:44px;white-space:nowrap;font-size:23rpx;color:#655c55}
-.owner-department-panel .department-date .month-choice{display:flex;align-items:center;gap:5rpx;height:44px;color:var(--brown)}
 .owner-department-panel .big-value{height:78rpx;line-height:78rpx;overflow:hidden;text-overflow:ellipsis}
 .owner-department-panel .period-placeholder{display:inline-block;vertical-align:middle;width:54%;height:18rpx;border-radius:6rpx;background:#f3ede7}

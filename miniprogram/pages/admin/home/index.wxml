@@ -11,23 +11,26 @@
     <button class="tab {{homeFinanceTab==='operating'?'chosen':''}}" data-tab="operating" bindtap="switchHomeFinanceTab">经营概况</button>
     <button class="tab {{homeFinanceTab==='ledger'?'chosen':''}}" data-tab="ledger" bindtap="switchHomeFinanceTab">财务概况</button>
    </view>
-   <view class="owner-period-control"><period-switch value="{{ownerRange}}" label="选择老板统计期间" bind:change="changeOwnerRange"/><text class="owner-period-caption">{{ownerRangeCaption}}</text></view>
+   <period-switch value="{{ownerRange}}" label="选择老板统计期间" bind:change="changeOwnerRange"/>
+  </view>
+  <view class="overview-feedback" aria-live="polite">
+   <button wx:if="{{homeAccessError||overviewError||ownerRangeError||homeRefreshError||(homeFinanceTab==='ledger'&&(cashError||projectError))}}" class="feedback-retry" bindtap="retryHome">{{heroPreview?heroPreview.label+' · ':''}}{{homeAccessError||overviewError||ownerRangeError||(homeFinanceTab==='ledger'&&(cashError||projectError))||'更新失败'}} · 重试</button>
+   <text wx:elif="{{heroPreview}}">{{heroPreview.label}} · 更新中</text>
+   <text wx:elif="{{homeRefreshing||overviewLoading||ownerRangeLoading||(homeFinanceTab==='ledger'&&cashLoading)}}">更新中…</text>
   </view>
   <view class="columns hero-row">
-   <button wx:for="{{homeFinanceTab==='operating'?board.large:finance.large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known&&item.key!=='profit'}}">
+   <button wx:for="{{heroPreview?heroPreview.large:homeFinanceTab==='operating'?board.large:finance.large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" data-hero-range="{{heroPreview?'preview':ownerRange}}" data-hero-tab="{{homeFinanceTab}}" bindtap="metric" disabled="{{!!heroPreview||!item.known&&item.key!=='profit'}}">
     <view class="hero-label">{{item.label}}<text wx:if="{{item.key==='profit'}}" class="basis">管理口径</text></view>
-    <view class="big-value {{item.key==='profit'&&!item.known?'pending-profit':''}} {{item.value.length>8?'small-value':item.value.length>6?'long-value':''}}">{{item.value}}<text class="unit">{{item.unit}}</text></view>
+    <view class="big-value {{item.key==='profit'&&!item.known?'pending-profit':''}} {{item.value.length>8?'small-value':item.value.length>6?'long-value':''}}"><view wx:if="{{!heroPreview&&!item.known&&item.value==='—'&&(homeFinanceTab==='ledger'?cashLoading&&!financeWindow&&!cashError:ownerRangeLoading&&!ownerWindow&&!ownerRangeError)}}" class="hero-placeholder" aria-label="正在读取"/><block wx:else>{{item.value}}<text class="unit">{{item.unit}}</text></block></view>
    </button>
   </view>
   <view class="columns count-row {{homeFinanceTab==='operating'?'operating-counts':''}}">
-   <button wx:for="{{homeFinanceTab==='operating'?board.counts:finance.counts}}" wx:key="key" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
-    <text class="count-label">{{item.label}}</text><text class="count-amount"><text class="figure {{item.value.length>4?'fitted':''}}">{{item.value}}</text>{{item.unit}}</text>
+   <button wx:for="{{heroPreview?heroPreview.counts:homeFinanceTab==='operating'?board.counts:finance.counts}}" wx:key="key" class="cell" data-key="{{item.key}}" data-hero-range="{{heroPreview?'preview':ownerRange}}" data-hero-tab="{{homeFinanceTab}}" bindtap="metric" disabled="{{!!heroPreview||!item.known}}">
+    <text class="count-label">{{item.label}}</text><text wx:if="{{!heroPreview&&!item.known&&item.value==='—'&&(homeFinanceTab==='ledger'?cashLoading&&!financeWindow&&!cashError:ownerRangeLoading&&!ownerWindow&&!ownerRangeError)}}" class="count-placeholder" aria-label="正在读取"/><text wx:else class="count-amount"><text class="figure {{item.value.length>4?'fitted':''}}">{{item.value}}</text>{{item.unit}}</text>
    </button>
   </view>
  </view>
- <button wx:if="{{homeAccessError||homeRefreshError||overviewError||ownerRangeError||homeRefreshing||overviewLoading||ownerRangeLoading}}" class="message" bindtap="retryHome">{{homeAccessError||overviewError||ownerRangeError||(homeRefreshError?'更新失败':'更新中…')}}{{homeAccessError||homeRefreshError||overviewError||ownerRangeError?' · 点此重试':''}}</button>
  <block wx:if="{{homeFinanceTab==='ledger'}}">
-  <button wx:if="{{cashError||projectError||cashLoading}}" class="message" bindtap="reloadFinance">{{cashError||projectError||'更新中…'}}{{cashError||projectError?' · 重试':''}}</button>
   <view wx:if="{{profitReview}}" class="panel profit-review">
    <view class="heading">经营利润待核来源<button class="aside end" bindtap="closeReview">收起</button></view>
    <text class="aside" wx:if="{{profitReview.busy}}">正在读取原单…</text>
