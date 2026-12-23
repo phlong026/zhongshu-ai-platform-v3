@@ -341,7 +341,8 @@ public class FinFlowReadService {
     private final class ReadState {
         private final Scope scope;
         private Totals totals;
-        private List<FlowKey> keys;
+        private final Object keyLock = new Object();
+        private volatile List<FlowKey> keys;
         private boolean searchable;
         private boolean oversized;
 
@@ -354,18 +355,22 @@ public class FinFlowReadService {
             return totals;
         }
 
-        synchronized List<FlowKey> keys(boolean search) {
-            if (search && oversized) return null;
-            if (keys == null || (search && !searchable)) {
-                List<FlowKey> loaded = readKeys(scope, search);
-                if (loaded == null) {
-                    oversized = true;
-                    return null;
+        List<FlowKey> keys(boolean search) {
+            // 构建搜索文本期间，已有的普通页和汇总仍可读取。列表构建完成后只替换，不再修改。
+            if (!search && keys != null) return keys;
+            synchronized (keyLock) {
+                if (search && oversized) return null;
+                if (keys == null || (search && !searchable)) {
+                    List<FlowKey> loaded = readKeys(scope, search);
+                    if (loaded == null) {
+                        oversized = true;
+                        return null;
+                    }
+                    keys = loaded;
+                    searchable = search;
                 }
-                keys = loaded;
-                searchable = search;
+                return keys;
             }
-            return keys;
         }
     }
 

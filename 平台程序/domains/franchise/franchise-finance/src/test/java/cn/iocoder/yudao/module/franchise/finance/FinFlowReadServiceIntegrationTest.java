@@ -10,11 +10,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.PreparedStatementSetter;
+import org.springframework.jdbc.core.ResultSetExtractor;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.FINANCE_LEAD;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -304,6 +312,51 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
             }
         }).isInstanceOf(IllegalStateException.class).hasMessage("模拟更正失败");
         assertThat(flows.summary(lead, month)).isEqualTo(committed);
+    }
+
+    @Test
+    void existingPageAndSummaryDoNotWaitForFirstSearch() throws Exception {
+        seedReceipt(company, base, null, "并行读取", 800, day, "manual", "parallel", "客户", "R-1");
+        var searching = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        // 暂停首次搜索的数据库读取，让另一个事务在同一快照取已就绪的汇总和普通页。
+        var source = jdbc.getDataSource();
+        var service = new FinFlowReadService(new JdbcTemplate(source) {
+            @Override
+            public <T> T query(String sql, PreparedStatementSetter setter, ResultSetExtractor<T> reader) {
+                if (sql.contains("lower(concat_ws(")) {
+                    searching.countDown();
+                    try {
+                        if (!resume.await(10, TimeUnit.SECONDS)) throw new AssertionError("搜索未恢复");
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                }
+                return super.query(sql, setter, reader);
+            }
+        });
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        tx.setReadOnly(true);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        var page = tx.execute(t -> service.page(lead, null, null, "all", null, null, 1, 20, null));
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var search = workers.submit(() -> tx.execute(t ->
+                    service.page(lead, null, "并行", "all", null, null, 1, 20, page.revision())));
+            assertThat(searching.await(5, TimeUnit.SECONDS)).isTrue();
+            var read = workers.submit(() -> tx.execute(t -> {
+                assertThat(service.summary(lead, null).incomingCents()).isEqualTo(800);
+                return service.page(lead, null, null, "all", null, null, 1, 20, page.revision());
+            }));
+            assertThat(read.get(3, TimeUnit.SECONDS)).isEqualTo(page);
+            resume.countDown();
+            assertThat(search.get(5, TimeUnit.SECONDS)).isEqualTo(page);
+        } finally {
+            resume.countDown();
+            workers.shutdown();
+            assertThat(workers.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     @Test
