@@ -10,12 +10,20 @@ import cn.iocoder.yudao.module.platform.org.StaffPostServiceImpl;
 import cn.iocoder.yudao.module.platform.test.PlatformPgIntegrationTest;
 import jakarta.annotation.Resource;
 import org.junit.jupiter.api.AfterEach;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
+
+import java.util.Arrays;
+import java.util.function.Supplier;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * 加盟协同域集成测试基类：在平台表之上再执行本域迁移（db/migration/franchise），
@@ -57,6 +65,40 @@ public abstract class FranchisePgIntegrationTest extends PlatformPgIntegrationTe
     protected FixedCurrentPost currentPost;
     @Resource
     protected FranchiseFixture fixture;
+    @Resource
+    private SqlSessionTemplate sessions;
+
+    /** 同一测试事务复用数据库连接。每次清空一级缓存，计时只覆盖真实服务调用。 */
+    protected <T> void checkRead(JdbcTemplate jdbc, String scenario, T expected, Supplier<T> read) {
+        sessions.clearCache();
+        assertThat(read.get()).isEqualTo(expected);
+        if (!Boolean.getBoolean("franchise.benchmark")) return;
+
+        int samples = 31;
+        long[] nanos = new long[samples];
+        boolean stats = jdbc.queryForObject("SELECT to_regclass('pg_stat_statements') IS NOT NULL", Boolean.class);
+        long before = 0;
+        for (int i = -5; i < samples; i++) {
+            if (i == 0 && stats) before = selectCount(jdbc);
+            sessions.clearCache();
+            long start = System.nanoTime();
+            T result = read.get();
+            if (i >= 0) nanos[i] = System.nanoTime() - start;
+            assertThat(result).isEqualTo(expected);
+        }
+        long calls = stats ? selectCount(jdbc) - before : -1;
+        Arrays.sort(nanos);
+        LoggerFactory.getLogger(getClass()).info("BENCH {} samples={} p50Us={} p95Us={} totalSelects={}",
+                scenario, samples, nanos[samples / 2] / 1000, nanos[(int) Math.ceil(samples * .95) - 1] / 1000, calls);
+    }
+
+    private long selectCount(JdbcTemplate jdbc) {
+        return jdbc.queryForObject("""
+                SELECT COALESCE(sum(calls),0) FROM pg_stat_statements
+                WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
+                  AND query ~* '^(SELECT|WITH)' AND query NOT LIKE '%pg_stat_statements%'
+                """, Long.class);
+    }
 
     @AfterEach
     void clearCurrentPost() {
