@@ -69,6 +69,19 @@ function cashRows(facts,books,stages,role){
  }
  return rows.sort((a,b)=>b.date.localeCompare(a.date)||compareId(b.id,a.id));
 }
+function presentFlow(raw){
+ const amount=Number(raw.amountCents),refundable=raw.refundableCents==null?amount:Number(raw.refundableCents);
+ if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(refundable))throw new Error('流水金额无效，请刷新重试');
+ const returned=Math.max(0,amount-refundable),receipt=raw.sourceKind==='receipt';
+ const statusText=raw.statusText||(receipt&&raw.employeeRecovery&&returned>0?'净归还 ¥'+V.money(refundable)
+  :receipt&&returned>0?(returned===amount?'全额已退':'已退')+' ¥'+V.money(returned):'已登记');
+ const label=raw.label||(raw.employeeRecoveryRefund?'员工归还退款':raw.type==='RECEIPT'?'收款':raw.type==='PAYMENT'?'付款':raw.type==='EXPENSE_REFUND'?'支出退回':'客户退款');
+ const category=raw.category||(raw.type==='RECEIPT'?'收款':raw.type==='PAYMENT'?'付款':raw.type==='EXPENSE_REFUND'?'支出退回':'退款');
+ return {...raw,id:String(raw.id),amountCents:amount,amount_cents:amount,refundableCents:refundable,
+  date:day(raw.date||raw.businessDate),label,category,statusText,tone:raw.sign==='+'?'income':'expense',amount:V.money(amount),
+  account_name:raw.accountName||'',transaction_no:raw.transactionNo||'',voucher_file_id:raw.voucherFileId,
+  source_type:raw.sourceType,funding_type:raw.fundingType||'COMPANY',payable_id:raw.payableId==null?'':String(raw.payableId)};
+}
 function filterCash(rows,{month='',keyword='',direction='all',scope=''}={}){const word=keyword.trim().toLowerCase();return rows.filter(r=>(!month||r.date.slice(0,7)===month)&&(!scope||r.scope===scope)&&(direction==='all'||(direction==='in'?r.sign==='+':r.sign!=='+' ))&&(!word||[r.name,r.projectName,r.counterparty,r.transaction_no].join(' ').toLowerCase().includes(word)));}
 function refundOptions(sources,cashRows,sourceKind) {
  const byId=new Map(cashRows.filter(row=>row.sourceKind===sourceKind).map(row=>[row.id,row]));
@@ -104,4 +117,4 @@ function reimbursementPresentation(records){
   .filter((group,index)=>index<3||group.rows.length)
   .map(group=>({state:group.state,count:group.rows.length}))};
 }
-module.exports={isFundMovement,stageName,scopeOf,context,payableRows,cashRows,filterCash,refundOptions,reimbursementPresentation};
+module.exports={isFundMovement,stageName,scopeOf,context,payableRows,cashRows,presentFlow,filterCash,refundOptions,reimbursementPresentation};

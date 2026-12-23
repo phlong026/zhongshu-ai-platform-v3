@@ -241,7 +241,8 @@ module.exports = function attach(page, financeApi, PF) {
   const correctionReason = '更正重登';
   const recoveryReceipt = (receipts, id) => id != null && (receipts || []).some(r =>
     String(r.id) === String(id) && PF.isEmployeeRecovery(r));
-  const recoveryRefund = (row, receipts) => row?.refundDirection !== 'expense' && recoveryReceipt(receipts, row?.receiptId);
+  const recoveryRefund = (row, receipts) => row?.employeeRecoveryRefund === true ||
+    row?.refundDirection !== 'expense' && recoveryReceipt(receipts, row?.receiptId);
   const pendingCorrection = row => row && row.status === '已作废' &&
     row.voidReason === correctionReason && row.replacedById == null &&
     row.id != null && (row.refundDirection === 'expense' ? row.paymentId != null : row.receiptId != null);

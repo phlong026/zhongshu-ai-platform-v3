@@ -35,10 +35,16 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
 }
 
 test('门店首页仅取办理摘要，点击办理后重新取原单，切岗和拒绝访问都阻止旧办理',async t=>{
- const {page,state,requests,http,release}=refreshHarness();
+ const {page,state,requests,http}=refreshHarness();
  state.post.orgType='store';
- let summaries=0,opened=0,deny=false;
+ let summaries=0,opened=0,deny=false,choices=0,resume;
  http.get=async path=>{
+  if(path.endsWith('/payment-options')){
+   choices++;
+   if(deny)throw {status:403};
+   if(state.hold)await new Promise(resolve=>{resume=resolve;});
+   return {payables:[{id:'25',totalCents:1000,paidCents:400,remainingCents:600,canPay:true,...state.payment}],accounts:['最近付款账户']};
+  }
   if(path.endsWith('/desk')){
    summaries++;
    if(deny)throw {status:403};
@@ -53,12 +59,18 @@ test('门店首页仅取办理摘要，点击办理后重新取原单，切岗�
  assert.equal(requests.length,0);
  assert.equal(page.data.platformFinance.status,'ready');
  const click=()=>page.openFinanceShortcut({currentTarget:{dataset:{type:'payment'}}});
- page.openRegister=()=>{assert.equal(page.__financeFacts.receipts.length,2);opened++;};
+ page.openRegister=()=>{
+  assert.equal(page.__financeFacts,null);
+  assert.equal(page.__deskPayables[0].remainingCents,600);
+  assert.deepEqual(page.__paymentAccounts,['最近付款账户']);
+  opened++;
+ };
  state.hold=true;
  const stale=click();click();
- assert.equal(requests.length,7);
+ assert.equal(choices,1);
+ assert.equal(requests.length,0);
  state.post={...state.post,postId:'post-2',orgId:'org-2'};
- release();await stale;await tick();
+ resume();await stale;await tick();
  assert.equal(opened,0);
  assert.equal(page.__financeFacts,null);
  state.hold=false;
@@ -71,9 +83,65 @@ test('门店首页仅取办理摘要，点击办理后重新取原单，切岗�
  assert.deepEqual(Array.from(page.data.journeyPayables),[]);
  deny=false;
  page.onShow();await tick();
+ deny=true;
+ await click();await tick();
+ assert.equal(opened,0);
+ assert.equal(page.data.platformFinance.status,'degraded');
+ assert.equal(page.__paymentAccounts,null);
+ deny=false;
+ page.onShow();await tick();
+ state.payment={stage:'engineering',materialReturnHold:true};
+ await click();await tick();
+ assert.equal(opened,0);
+ state.payment={stage:'engineering',materialReturnHold:false};
  await click();await tick();
  assert.equal(opened,1);
+ assert.equal(requests.length,0);
  assert.equal(page.data.view,'flows');
+ page.setData({journeyPaymentOptions:page.__deskPayables,journeyPayment:page.__deskPayables[0],journeyAccounts:page.__paymentAccounts});
+ state.post={...state.post,postId:'post-3',orgId:'org-3'};
+ page.syncFinanceIdentity();
+ assert.equal(page.data.journeyPayment,null);
+ assert.equal(page.data.journeyPaymentOptions.length,0);
+ assert.equal(page.data.journeyAccounts.length,0);
+ page.onHide();page.onLoad({view:'desk'});page.onShow();await tick();
+ page.openRegister=()=>{assert.equal(page.__financeFacts.receipts.length,2);opened++;};
+ await page.openFinanceShortcut({currentTarget:{dataset:{type:'refund'}}});
+ assert.equal(requests.length,7);
+ assert.equal(opened,2);
+});
+
+test('流水首屏慢于筛选时旧请求不能将已核实的新汇总标成加载失败',async t=>{
+ const {page,state,api}=refreshHarness();
+ state.post.orgType='store';
+ let finish;
+ const first=new Promise(resolve=>{finish=resolve;});
+ const empty={list:[],total:0,pageNo:1,pageSize:100};
+ api.flows=({keyword})=>keyword?Promise.resolve({...empty,revision:'filtered'}):first;
+ api.flowSummary=async()=>({incomingCents:100,outgoingCents:0,netCents:100,revision:'filtered'});
+ require('../miniprogram/pages/admin/finance-desk/finance-flow-page').attach(page,api);
+ t.after(()=>page.onUnload());
+ page.onShow();
+ const initial=page.__financeFlight.promise;
+ page.setData({keyword:'筛选'});
+ await page.loadFinanceFlows({reset:true,withSummary:false});
+ finish({...empty,revision:'stale'});
+ await initial;
+ assert.equal(page.data.platformFinance.status,'ready');
+ assert.equal(page.data.platformFinance.message,'');
+ assert.equal(page.data.journeyTotals.net,'1.00');
+ assert.equal(page.__financeFlowRevision,'filtered');
+});
+
+test('付款快捷入口仅在候选或完整事实已读取时跳过按需加载',()=>{
+ const {page}=refreshHarness();const ready=[];
+ page.setData({view:'flows',flowTab:'ledger',journeyEnabled:true});
+ page.openRegister=(event,paymentReady)=>ready.push(paymentReady);
+ const click=()=>page.openFinanceShortcut({currentTarget:{dataset:{type:'payment'}}});
+ page.__financeFacts=null;page.__deskPayables=null;click();
+ page.__deskPayables=[];click();
+ page.__deskPayables=null;page.__financeFacts={};click();
+ assert.deepEqual(ready,[false,true,true]);
 });
 
 function financeReportHarness(t){

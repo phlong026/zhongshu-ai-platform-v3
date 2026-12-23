@@ -68,12 +68,14 @@ async function fixture(post={postId:'91',userId:'7',orgId:'19',orgType:'store',r
       :route.endsWith('/platform/profile/mine')?{}:route.endsWith('/platform/todos')?[]:[];
     send(0,data);
   };
-  state.attachFinanceReads=({payables,payments=[],stages=[]})=>{
+  state.attachFinanceReads=({payables,payments=[],stages=[],flowPage,flowSummary})=>{
     const request=wx.request;
     wx.request=req=>{
       const route=new URL(req.url).pathname;
       const value=route.endsWith('/finance/payables')?payables
         :route.endsWith('/finance/payments')?payments
+        :route.endsWith('/workbench/flows')?flowPage
+        :route.endsWith('/workbench/flow-summary')?flowSummary
         :route.endsWith('/workbench/stages')?stages:undefined;
       if(value!==undefined&&(!req.method||req.method==='GET'))return setImmediate(()=>req.success({statusCode:200,data:{code:0,data:value}}));
       return request(req);
@@ -120,7 +122,13 @@ test('已付原账用实际原单只读打开，不依赖采购金额编辑权',
   state.attachFinanceReads({payables:[
     {id:'9007199254741001',projectId:id,stage:'engineering',totalCents:10000,status:'进行中',name:'可付目标材料'},
     {id:payable,projectId:id,stage:'engineering',totalCents:5000,status:'进行中',name:'已付清目标材料'}
-  ],payments:[{id:'991',payableId:payable,status:'已核实',amountCents:5000,payDate:'2026-11-17',fundingType:'COMPANY'}]});
+  ],payments:[{id:'991',payableId:payable,status:'已核实',amountCents:5000,payDate:'2026-11-17',fundingType:'COMPANY'}],
+    flowPage:{pageNo:1,pageSize:100,total:1,revision:'paid-991',list:[
+      {id:'991',sourceKind:'payment',type:'PAYMENT',payableId:payable,name:'已付清目标材料',scope:'project:'+id,
+        projectName:project.name,sign:'−',status:'已核实',amountCents:5000,date:'2026-11-17',fundingType:'COMPANY',
+        refundableCents:5000,canRefund:true,canVoid:false}
+    ]},
+    flowSummary:{incomingCents:0,outgoingCents:5000,netCents:-5000,revision:'paid-991'}});
   const url=Hub.url(id,'material',{planId:'20'});
   const page=await state.open(url);
   await state.waitForFinance();
@@ -149,8 +157,8 @@ test('已付原账用实际原单只读打开，不依赖采购金额编辑权',
   assert.equal(screen.data.bookEntryDetail?.id,'991');
   assert.equal(screen.controls.some(row=>/登记退款|撤销付款登记|补充说明或凭据/.test(row.text)),false,'已付原账详情不得出现退款、撤销或补凭据');
   assert.equal(state.writes.length,0);
-  const normalRaw=await state.open('/pages/admin/finance-desk/index?view=flows&tab=ledger');
-  normalRaw.setData({flowScope:'all',selectedMonth:'2026-11',journeyPeriod:'2026-11'});
+  const normalRaw=await state.open('/pages/admin/finance-desk/index?view=flows&tab=ledger&scope=all');
+  assert.equal(normalRaw.data.journeyTotals?.outgoing,'50.00');
   const normalFlow=await state.runtime.currentPage();
   normalRaw.options={...normalRaw.options,homePayable:'',projectId:''};
   await normalRaw.refreshJourney();
