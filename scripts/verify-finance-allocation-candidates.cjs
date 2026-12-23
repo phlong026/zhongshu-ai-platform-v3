@@ -59,6 +59,24 @@ test('only same-customer and same-project manual receipts or valid unassigned pr
   assert.equal(result.items.find(row => row.id === 'preliminary-book').originLabel, '前期账本 · 前期设计定金账');
 });
 
+test('未关联工程时排除其他工程已占用的委托，保留退款差额、来源和顺序', () => {
+  const occupied = {
+    scope: 'book:used', bookId: 'used', customerId, commissionId: otherProject.commission_id
+  };
+  const result = run([
+    receipt('safe-a', { bookId: preBookId }),
+    receipt('unsafe', { bookId: occupied.bookId }),
+    receipt('safe-b', { bookId: preBookId })
+  ], [{ receiptId: 'safe-a', amountCents: 30, status: '已核实' }], [preBook, otherProject, occupied]);
+  assert.equal(result.blocked, false);
+  assert.equal(result.remainingCents, 80000);
+  assert.deepEqual(result.items.map(row =>
+    [row.id, row.availableAmountCents, row.refundedAmountCents, row.originLabel]), [
+    ['safe-b', 20000, 0, '前期账本 · 前期设计定金账'],
+    ['safe-a', 19970, 30, '前期账本 · 前期设计定金账']
+  ]);
+});
+
 test('another contract allocation excludes only the affected book, not a same-contract allocation', () => {
   const cleanBook = { ...preBook, scope: 'book:9007199254741098', book_id: '9007199254741098', name: '其他未占用账本' };
   const old = (bookId, allocatedContract) => receipt('9007199254741211', {
