@@ -259,6 +259,9 @@ def classification(api, branch, before, after):
         return "control"
     import policy
     result = policy.classify(branch, paths)
+    # The shared PR policy tolerates accompanying docs. Automatic releases do not.
+    if result == "auto" and any(policy.classify(branch, [path]) != "auto" for path in paths):
+        return "manual"
     if result == "manual" or not src.modified_blobs(api, before, after, files):
         return "manual"
     return result
@@ -280,7 +283,12 @@ def poll():
 def delivery(api, pkg, temp, prior):
     # Bound disk use to one cached bundle. Even a cache hit must pass all source checks.
     cache = STATE / "delivery.zip"
-    if prior and prior.get("digest") == pkg["digest"] and cache.is_file():
+    same = prior and prior.get("digest") == pkg["digest"]
+    # A crash may leave a verified bundle without a pair receipt.
+    if not prior and not cache.is_symlink() and cache.is_file() and cache.stat().st_size == pkg["size"]:
+        with cache.open("rb") as stream:
+            same = prepare.copy_digest(stream, pkg["size"]) == pkg["digest"]
+    if same and cache.is_file():
         trust.verify(api, pkg, cache)
     else:
         archive = Path(temp) / "incoming.zip"

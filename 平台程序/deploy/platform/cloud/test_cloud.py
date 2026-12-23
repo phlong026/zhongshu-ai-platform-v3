@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 from pathlib import Path
@@ -174,6 +175,32 @@ class CloudTest(unittest.TestCase):
             with self.assertRaises(src.Block):
                 cloud.delivery(self.api,PKG,self.home,PKG)
 
+    def test_archive_survives_interruption_before_first_receipt_only_after_full_revalidation(self):
+        cache = self.home / "delivery.zip"
+        content = b"original release"
+        pkg = dict(PKG, size=len(content), digest=hashlib.sha256(content).hexdigest())
+        cache.write_bytes(content)
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(content)
+        with patch.object(cloud.trust, "verify") as verify:
+            self.assertEqual(cloud.delivery(self.api, pkg, self.home, None), cache)
+            verify.assert_called_once_with(self.api, pkg, cache)
+            self.api.download.assert_not_called()
+            verify.side_effect = src.Block("pair_run_mismatch")
+            with self.assertRaisesRegex(src.Block, "pair_run_mismatch"):
+                cloud.delivery(self.api, pkg, self.home, None)
+            self.api.download.assert_not_called()
+
+    def test_unrelated_cache_with_same_size_and_no_receipt_is_replaced_after_verification(self):
+        cache = self.home / "delivery.zip"
+        cache.write_bytes(b"old")
+        pkg = dict(PKG, size=3, digest=hashlib.sha256(b"new").hexdigest())
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(b"new")
+        with patch.object(cloud.trust, "verify") as verify:
+            self.assertEqual(cloud.delivery(self.api, pkg, self.home, None), cache)
+            verify.assert_called_once_with(self.api, pkg, self.home / "incoming.zip")
+            self.api.download.assert_called_once()
+            self.assertEqual(cache.read_bytes(), b"new")
+
     def test_restart_accepts_new_pid_only_for_identical_live_artifacts(self):
         folder = cloud.RELEASES/"current"
         folder.mkdir(parents=True)
@@ -244,6 +271,20 @@ class DisplayTierTest(unittest.TestCase):
             check.assert_called_once_with(self.api, BACK, FRONT, files)
             check.return_value = True
             self.assertEqual(cloud.classification(self.api, "main", BACK, FRONT), "auto")
+
+    def test_docs_cannot_ride_along_in_a_cumulative_display_change(self):
+        # The shared policy ignores README.md when it is part of a larger set.
+        policy = Mock()
+        policy.classify.side_effect = lambda branch, paths: "none" if set(paths) == {"README.md"} else "auto"
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "modified_blobs", return_value=True):
+            for branch, path in (("main", "miniprogram/pages/home/index.wxss"),
+                                 ("backend-main", "平台程序/admin-ui/src/styles/theme.scss")):
+                for paths, expected in (([path], "auto"), (["README.md"], "none"),
+                                        ([path, "README.md"], "manual")):
+                    with self.subTest(branch=branch, paths=paths):
+                        files = [dict(status="modified", filename=name, sha=FRONT) for name in paths]
+                        self.api.get.return_value = dict(status="ahead", files=files)
+                        self.assertEqual(cloud.classification(self.api, branch, BACK, FRONT), expected)
 
     def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_deploy"):
         target = self.home/"stage"
