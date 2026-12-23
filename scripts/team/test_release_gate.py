@@ -102,25 +102,90 @@ class GateTest(unittest.TestCase):
 
     def assert_manual(self, **overrides):
         result, _ = self.release(**overrides)
-        self.assertEqual(result["approve"], "true")
-        self.assertNotEqual(result.get("auto_display"), "true")
+        self.assertEqual(result, {"approve": "true"})
 
-    def test_only_verified_display_push_gets_automatic_marker(self):
+    def test_verified_push_gets_only_its_own_marker_and_dispatch_still_needs_approval(self):
         for branch, mode in (("main", "wechat"), ("backend-main", "deploy")):
             with self.subTest(branch=branch):
                 self.display(branch)
                 result, summary = self.release()
-                self.assertEqual(result, {"approve": "false", "auto_display": "true"})
-                for field in ("MODE " + mode, "auto-display", "Run workflow", "累计"):
-                    self.assertIn(field, summary)
+                self.assertIn("MODE " + mode, summary)
                 if mode == "wechat":
+                    self.assertEqual(result, {"approve": "false", "auto_wechat": "true"})
+                    self.assertIn("auto-wechat", summary)
                     self.assertIn("不发布正式版", summary)
+                    self.assertNotIn("Approve and deploy", summary)
+                else:
+                    self.assertEqual(result, {"approve": "false", "auto_display": "true"})
+                    for field in ("auto-display", "Run workflow", "累计"):
+                        self.assertIn(field, summary)
                 rerun, message = self.release(GITHUB_RUN_ATTEMPT="2")
                 self.assertEqual(rerun, {"approve": "false"})
                 self.assertIn("Run workflow", message)
                 self.assertNotIn("Approve and deploy", message)
                 self.assert_manual(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT,
                                    BACKEND=BACK, MODE=mode)
+
+    def test_wechat_includes_code_config_additions_removals_and_renames(self):
+        for status, path in (("modified", "miniprogram/app.js"), ("modified", "project.config.json"),
+                             ("added", "miniprogram/lib/extra.js"), ("removed", "miniprogram/old.json"),
+                             ("renamed", "miniprogram/moved.js")):
+            with self.subTest(status=status, path=path):
+                self.display("main")
+                old = self.data[f"git/trees/{PREVIOUS}?recursive=1"]["tree"]
+                new = self.data[f"git/trees/{FRONT}?recursive=1"]["tree"]
+                old[0]["path"] = new[0]["path"] = path
+                change = dict(filename=path, status=status, sha=new[0]["sha"])
+                if status == "added":
+                    old.clear()
+                elif status == "removed":
+                    change["sha"] = old[0]["sha"]
+                    new.clear()
+                elif status == "renamed":
+                    change["previous_filename"] = old[0]["path"] = "miniprogram/original.js"
+                self.diff(FRONT, change)
+                self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true"})
+                self.fetch.assert_called()
+
+    def test_standard_wechat_merge_with_other_files_requires_complete_evidence(self):
+        self.display("main")
+        diff = self.data[f"commits/{FRONT}?per_page=100&page=1"]
+        diff["parents"].append(dict(sha=BACK))
+        other = dict(path="scripts/team/release_gate.py", mode="100644", type="blob", size=55, sha="1"*40)
+        self.data[f"git/trees/{FRONT}?recursive=1"]["tree"].append(other)
+        comparison = dict(status="ahead", base_commit=dict(sha=PREVIOUS),
+                          merge_base_commit=dict(sha=PREVIOUS), commits=[dict(sha=FRONT)],
+                          files=diff["files"].copy())
+        self.data[f"compare/{PREVIOUS}...{FRONT}"] = comparison
+        self.assert_manual()
+        comparison["files"].append(dict(filename=other["path"], status="added", sha=other["sha"]))
+        self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true"})
+        comparison["files"] *= 150
+        self.assert_manual()
+
+    def test_wechat_rejects_ambiguous_or_invalid_evidence(self):
+        for bad in (dict(status="added"), dict(status="renamed"), dict(status="removed"),
+                    dict(status="unknown"), dict(sha="2"*40), dict(previous_filename="stray")):
+            with self.subTest(bad=bad):
+                self.display("main")
+                self.data[f"commits/{FRONT}?per_page=100&page=1"]["files"][0].update(bad)
+                self.assert_manual()
+        for revision in (PREVIOUS, FRONT):
+            self.display("main")
+            self.data[f"git/trees/{revision}?recursive=1"]["tree"][0]["mode"] = "120000"
+            self.assert_manual()
+            self.display("main")
+            self.data[f"git/trees/{revision}?recursive=1"]["truncated"] = True
+            self.assert_manual()
+        self.display("main")
+        self.data["activity?ref=main&per_page=2"][0]["activity_type"] = "force_push"
+        self.assert_manual()
+        self.display("main")
+        self.data[f"actions/runs?event=push&head_sha={FRONT}&per_page=100"]["total_count"] = 2
+        self.assert_manual()
+        self.display("main")
+        self.run_info["run_attempt"] = 2
+        self.assert_manual()
 
     def test_only_modified_regular_files_and_no_collateral_changes(self):
         for change in (dict(status="added"), dict(status="removed"), dict(status="renamed"),
@@ -208,15 +273,36 @@ class GateTest(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cloud-release.yml").read_text()
         jobs = workflow.split("jobs:\n")[1]
         self.assertIn("  approve:\n    name: approve\n", jobs)
-        self.assertIn("  auto-display:\n    name: auto-display\n", jobs)
         self.assertEqual(jobs.count("environment: production"), 1)
-        marker = jobs.split("  auto-display:\n")[1].split("\n  approve:")[0]
-        self.assertIn("github.event_name == 'workflow_run'", marker)
-        self.assertIn("needs.check.outputs.auto_display == 'true'", marker)
-        self.assertIn("permissions: {}", marker)
-        self.assertNotIn("environment:", marker)
-        self.assertNotIn("uses:", marker)
-        self.assertIn("auto_display: ${{ steps.gate.outputs.auto_display }}", jobs)
+        for branch, kind, other in (("backend-main", "display", "wechat"), ("main", "wechat", "display")):
+            self.assertIn(f"  auto-{kind}:\n    name: auto-{kind}\n", jobs)
+            marker = jobs.split(f"  auto-{kind}:\n")[1].split("\n  auto-")[0].split("\n  approve:")[0]
+            self.assertIn("github.event_name == 'workflow_run'", marker)
+            self.assertIn(f"github.event.workflow_run.head_branch == '{branch}'", marker)
+            self.assertIn(f"needs.check.outputs.auto_{kind} == 'true'", marker)
+            self.assertIn(f"needs.check.outputs.auto_{other} != 'true'", marker)
+            self.assertIn("needs.check.outputs.approve == 'false'", marker)
+            self.assertIn("permissions: {}", marker)
+            self.assertNotIn("environment:", marker)
+            self.assertNotIn("uses:", marker)
+            self.assertIn("auto_" + kind + ": ${{ steps.gate.outputs.auto_" + kind + " }}", jobs)
+
+    def test_only_auto_wechat_archives_the_verified_commit_in_the_check_job(self):
+        yml = (Path(__file__).resolve().parents[2] / ".github/workflows/cloud-release.yml").read_text()
+        check = yml.split("  check:\n", 1)[1].split("\n  auto-display:", 1)[0]
+        steps = check.split("run: python3 -I -B scripts/team/release_gate.py", 1)[1]
+        self.assertEqual(steps.count("      - name: "), 2)
+        archive, upload = (steps + "\n").split("      - name: ")[1:]
+        for step in (archive, upload):
+            self.assertIn("if: steps.gate.outputs.auto_wechat == 'true'", step)
+            self.assertNotIn("GH_TOKEN", step)
+        self.assertIn('git archive --format=tar.gz --prefix="zhongshu-ai-platform-v3-${GITHUB_SHA}/" '
+                      '"$GITHUB_SHA" -- miniprogram project.config.json > "$RUNNER_TEMP/wechat-source.tar.gz"', archive)
+        self.assertIn("uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4", upload)
+        for field in ("name: wechat-source", "path: ${{ runner.temp }}/wechat-source.tar.gz",
+                      "if-no-files-found: error", "retention-days: 1", "compression-level: 0"):
+            self.assertIn(field + "\n", upload)
+        self.assertEqual(yml.count("uses: actions/upload-artifact@"), 1)
 
     def test_only_application_push_selects_expected_scope_and_identifies_receipt(self):
         for branch, sha, path, mode in (
