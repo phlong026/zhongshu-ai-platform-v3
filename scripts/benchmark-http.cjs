@@ -6,9 +6,9 @@ const pending = [];
 let bytes = 0;
 const lines = createInterface({ input: process.stdin });
 lines.on('line', line => {
-  const { resolve, reject } = pending.shift();
+  const { resolve, reject, measured } = pending.shift();
   try {
-    bytes += Buffer.byteLength(line);
+    if (measured) bytes += Buffer.byteLength(line);
     const result = JSON.parse(line, (key, value, context) =>
       typeof value === 'number' && !Number.isSafeInteger(value) ? context.source : value);
     assert.equal(result.code, 0);
@@ -18,14 +18,16 @@ lines.on('line', line => {
   }
 });
 
-function get(path, params) {
+function send(query) {
   return new Promise((resolve, reject) => {
-    pending.push({ resolve, reject });
-    process.stdout.write(JSON.stringify({ path, params }) + '\n');
+    pending.push({ resolve, reject, measured: query.path !== '/franchise/benchmark/gate' });
+    process.stdout.write(JSON.stringify(query) + '\n');
   });
 }
+const get = (path, params) => send({ path, params });
+const pay = (path, payment, key) => send({ path, payment, key });
 function run(main) {
   main().catch(error => { process.stderr.write(error.stack + '\n'); process.exitCode = 1; })
     .finally(() => { lines.close(); process.stdin.destroy(); });
 }
-module.exports = { get, run, pending, bytes: () => bytes, reset: () => { bytes = 0; } };
+module.exports = { get, pay, run, pending, bytes: () => bytes, reset: () => { bytes = 0; } };
