@@ -31,5 +31,6 @@ final class FinExpenseSourceFixture {
               ADD COLUMN IF NOT EXISTS payer text,
               ADD COLUMN IF NOT EXISTS status text DEFAULT 'READY_FINANCE'
             """);
+        jdbc.execute("SELECT public.fr_fin_install_flow_versions()");
     }
 }

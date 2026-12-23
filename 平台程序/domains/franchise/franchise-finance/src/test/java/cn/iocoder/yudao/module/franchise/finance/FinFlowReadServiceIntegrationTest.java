@@ -71,6 +71,55 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void observesBothWritersEvenIfTheOlderTransactionCommitsLast() throws Exception {
+        seedReceipt(company, base, null, "先写", 1000, day, "manual", "first", "客户", "W1");
+        seedReceipt(company, base + 1, null, "后写", 2000, day, "manual", "second", "客户", "W2");
+        var before = flows.summary(lead, null);
+        try (var first = jdbc.getDataSource().getConnection();
+             var second = jdbc.getDataSource().getConnection()) {
+            first.setAutoCommit(false);
+            second.setAutoCommit(false);
+            String sql = "UPDATE fr_fin_receipt SET amount_cents=amount_cents+100 WHERE id=?";
+            try (var a = first.prepareStatement(sql); var b = second.prepareStatement(sql)) {
+                a.setQueryTimeout(5);
+                b.setQueryTimeout(5);
+                a.setLong(1, base);
+                b.setLong(1, base + 1);
+                assertThat(a.executeUpdate()).isOne();
+                assertThat(b.executeUpdate()).isOne();
+                assertThat(flows.summary(lead, null)).isEqualTo(before);
+                second.commit();
+                var intermediate = flows.summary(lead, null);
+                assertThat(intermediate.incomingCents()).isEqualTo(3100);
+                first.commit();
+                assertThatThrownBy(() -> flows.page(lead, null, null, "all", null, null, 2, 1, intermediate.revision()))
+                        .isInstanceOfSatisfying(ServiceException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+            }
+        }
+        assertThat(flows.summary(lead, null).incomingCents()).isEqualTo(3200);
+        assertThat(flows.summary(lead, null)).isEqualTo(new FinFlowReadService(jdbc).summary(lead, null));
+    }
+
+    @Test
+    void oneTransactionMarksEachTouchedCompanyAndMonthOnce() {
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        tx.executeWithoutResult(status -> {
+            seedReceipt(company, base, null, "待核", 1000, null, "manual", "dated", "客户", "D1");
+            jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", day, base);
+            jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", day.minusMonths(1), base);
+            jdbc.update("DELETE FROM fr_fin_receipt WHERE id=?", base);
+            assertThat(jdbc.queryForList("""
+                    SELECT bucket FROM fr_fin_flow_version
+                    WHERE company_id=? AND writer=pg_current_xact_id()
+                    """, String.class, company)).containsExactlyInAnyOrder(
+                    "undated", day.toString().substring(0, 7), day.minusMonths(1).toString().substring(0, 7));
+            status.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForList("SELECT bucket FROM fr_fin_flow_version WHERE company_id=?",
+                String.class, company)).isEmpty();
+    }
+
+    @Test
     void keepsJourneySortSearchAmountDirectionAndUndatedRules() {
         long sameId = base + 30;
         long project = base + 60;

@@ -2417,6 +2417,14 @@
       "source_sha256": "e90028665a96d73cf2069b8d3176686d3a6709af3ede71cec0e75837ce7f7981",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261223.1901__finance_flow_versions.sql",
+      "location": "franchise",
+      "version": "20261223.1901",
+      "source_sha256": "e601afd6a65ca8c01808a1cdaf44577d27ae1992069f02a52a7872e775db8f31",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
@@ -3189,6 +3197,16 @@
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
         "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261101.804__fr_finance.sql"
+      ],
+      "runtime_verified": false
+    },
+    {
+      "name": "fr_fin_flow_version",
+      "owner": "B",
+      "strategy": "rebuild",
+      "selector": "在目标库随业务事务重新生成，不复制源库事务号。",
+      "source_migrations": [
+        "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261223.1901__finance_flow_versions.sql"
       ],
       "runtime_verified": false
     },
@@ -6156,6 +6174,19 @@
           }
         ],
         "limitations": "仅尚未产生生产快照与推送回执时准许撤销。已启用须向前修复或关闭定时调度。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261223.1901",
+        "source_migration": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261223.1901__finance_flow_versions.sql",
+        "status": "NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-finance/src/main/resources/db/migration-undo/franchise/V20261223.1901__undo_finance_flow_versions.sql",
+            "source_sha256": "868538e4e908819f2212f1159b845c78d687259519c82c9883a9ddbc0597e8ae"
+          }
+        ],
+        "limitations": "先切回旧版读服务或停服务，再撤销派生版本和触发器。",
         "execution_verified": false
       }
     ]
