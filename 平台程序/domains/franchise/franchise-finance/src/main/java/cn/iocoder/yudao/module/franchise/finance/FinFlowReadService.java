@@ -1,0 +1,402 @@
+package cn.iocoder.yudao.module.franchise.finance;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
+import static cn.iocoder.yudao.module.franchise.finance.dal.FinPayableMapper.ENGINEERING_NAMES;
+import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.RECONCILIATION_MONTH_INVALID;
+import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.REFERENCE_INVALID_FIN;
+
+/** 财务工作台的逐笔现金流水。列表与汇总分开，共用同一数据版本。 */
+@Service
+public class FinFlowReadService {
+
+    private static final Set<String> DIRECTIONS = Set.of("all", "in", "out");
+    private static final Set<String> SOURCE_KINDS = Set.of("receipt", "payment", "refund");
+    private static final Set<String> REFUNDABLE_KINDS = Set.of("receipt", "payment");
+    private static final Set<String> REVISION_ROLES = Set.of("finance", "finance-lead");
+    private static final Set<String> REVISION_SOURCE_TYPES = Set.of("manual", "business");
+    private static final List<String> REFERENCE_FIELDS = List.of("payableId", "receiptId", "paymentId", "voucherFileId");
+
+    // 退款可跨月，改名、作废或补录会改变搜索和可退额。版本覆盖本组织的关联行，
+    // 不依赖时间戳精度，也不把事务号或其他组织的信息返回客户端。
+    private static final String VERSION = """
+        receipt_ids AS (
+          SELECT origin_id FROM scoped WHERE origin_kind='receipt'
+        ), paid AS (
+          SELECT m.tableoid rel,m.id,m.xmin stamp,m.payable_id FROM fr_fin_payment m
+          WHERE m.company_id=(SELECT org FROM cfg)
+            AND m.id IN (SELECT origin_id FROM scoped WHERE origin_kind='payment')
+        ), supplies AS (
+          SELECT tableoid rel,id,xmin stamp,material_id FROM fr_eng_supply
+          WHERE company_id=(SELECT org FROM cfg) AND payable_id IN (SELECT payable_id FROM paid)
+        ), versions AS (
+          SELECT tableoid,id,xmin stamp FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)
+            AND id IN (SELECT origin_id FROM receipt_ids)
+          UNION ALL SELECT rel,id,stamp FROM paid
+          UNION ALL SELECT tableoid,id,xmin FROM fr_fin_refund WHERE company_id=(SELECT org FROM cfg)
+            AND (receipt_id IN (SELECT origin_id FROM receipt_ids) OR payment_id IN (SELECT id FROM paid)
+              OR id IN (SELECT id FROM scoped WHERE source_kind='refund'))
+          UNION ALL SELECT tableoid,id,xmin FROM fr_fin_payable WHERE company_id=(SELECT org FROM cfg)
+            AND id IN (SELECT payable_id FROM paid)
+          UNION ALL SELECT tableoid,id,xmin FROM fr_fin_fund_movement WHERE company_id=(SELECT org FROM cfg)
+            AND payment_id IN (SELECT id FROM paid)
+          UNION ALL SELECT tableoid,payment_id,xmin FROM fr_fin_purchase_allocation WHERE company_id=(SELECT org FROM cfg)
+            AND payment_id IN (SELECT id FROM paid)
+          UNION ALL SELECT tableoid,id,xmin FROM fr_fin_book WHERE company_id=(SELECT org FROM cfg)
+          UNION ALL SELECT tableoid,id,xmin FROM fr_eng_project WHERE company_id=(SELECT org FROM cfg)
+          UNION ALL SELECT tableoid,id,xmin FROM fr_eng_expense WHERE company_id=(SELECT org FROM cfg)
+            AND payable_id IN (SELECT payable_id FROM paid)
+          UNION ALL SELECT tableoid,id,xmin FROM fr_eng_material WHERE company_id=(SELECT org FROM cfg)
+            AND id IN (SELECT material_id FROM supplies)
+          UNION ALL SELECT rel,id,stamp FROM supplies
+        ), revision_state AS (
+          SELECT md5(count(*)::text||':'||COALESCE(bit_xor(hash_record_extended(v,0)),0)::text) revision
+          FROM versions v
+        )
+        """;
+
+    // 一次只排序原单键。汇总无须工程名称、凭证、可退额等展示数据。
+    private static final String SCOPED = """
+        WITH cfg AS (SELECT ?::bigint org), facts AS (
+          SELECT r.id,r.received_date business_date,'receipt' source_kind,'+' sign,r.amount_cents,
+            COALESCE(r.category='账户互转' AND r.source_ref LIKE 'fund-movement:%',false) internal_transfer,
+            r.id origin_id,'receipt' origin_kind
+          FROM fr_fin_receipt r JOIN cfg c ON c.org=r.company_id
+          WHERE r.status='已登记' AND NOT r.deleted
+          UNION ALL
+          SELECT m.id,m.pay_date,'payment','−',m.amount_cents,
+            COALESCE(q.category='账户互转' AND EXISTS (SELECT FROM fr_fin_fund_movement x
+              WHERE x.company_id=m.company_id AND x.payment_id=m.id),false),m.id,'payment'
+          FROM fr_fin_payment m JOIN cfg c ON c.org=m.company_id
+          LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id AND NOT q.deleted
+          WHERE m.status='已核实' AND NOT m.deleted AND m.funding_type IS DISTINCT FROM 'EMPLOYEE'
+          UNION ALL
+          SELECT f.id,f.date,'refund',CASE WHEN f.refund_direction='expense' THEN '+' ELSE '−' END,
+            f.amount_cents,false,COALESCE(f.receipt_id,f.payment_id),
+            CASE WHEN f.refund_direction='client' THEN 'receipt' ELSE 'payment' END
+          FROM fr_fin_refund f JOIN cfg c ON c.org=f.company_id
+          WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
+            AND (f.refund_direction='client' OR f.funding_type IS DISTINCT FROM 'EMPLOYEE')
+        ), scoped AS (
+          SELECT * FROM facts WHERE (?::date IS NULL OR (business_date>=?::date AND business_date<?::date))
+        ),
+        """ + VERSION;
+
+    private static final String PAGE = SCOPED + """
+        , filtered AS MATERIALIZED (
+          SELECT * FROM scoped
+          WHERE (?='all' OR (?='in' AND sign='+') OR (?='out' AND sign<>'+'))
+            AND (?::text IS NULL OR (source_kind=? AND id=?::bigint))
+        ), wanted AS MATERIALIZED (
+          SELECT * FROM filtered ORDER BY business_date DESC NULLS LAST,id DESC,
+            CASE source_kind WHEN 'receipt' THEN 1 WHEN 'payment' THEN 2 ELSE 3 END
+          LIMIT ? OFFSET ?
+        ), originals AS (
+          SELECT origin_id id,origin_kind source_kind,bool_or(source_kind<>'refund') visible,
+                 bool_or(internal_transfer) internal_transfer
+          FROM wanted GROUP BY origin_id,origin_kind
+        ), contract_projects AS MATERIALIZED (
+          SELECT p.company_id,p.sale_contract_id::text contract_ref,min(p.id) project_id
+          FROM fr_eng_project p JOIN cfg d ON d.org=p.company_id
+          WHERE p.sale_contract_id IS NOT NULL
+          GROUP BY p.company_id,p.sale_contract_id HAVING count(*)=1
+        ), engineering_names AS MATERIALIZED (
+          SELECT n.company_id,n.payable_id,min(n.name) name,n.stage
+          FROM (
+        """ + ENGINEERING_NAMES + """
+          ) n JOIN cfg d ON d.org=n.company_id
+          GROUP BY n.company_id,n.payable_id,n.stage HAVING count(*)=1
+        ), receipt_refunds AS (
+          SELECT receipt_id,sum(amount_cents) amount
+          FROM fr_fin_refund
+          WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
+            AND replaced_by_id IS NULL AND refund_direction='client'
+          GROUP BY receipt_id
+        ), payment_refunds AS (
+          SELECT payment_id,sum(amount_cents) amount
+          FROM fr_fin_refund
+          WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
+            AND replaced_by_id IS NULL AND refund_direction='expense'
+          GROUP BY payment_id
+        ), receipt_context AS (
+          SELECT r.id,r.company_id,r.received_date,r.name,r.counterparty,r.category,r.account_name,r.transaction_no,
+            r.voucher_file_id,r.status,r.revision_version,r.source_type,r.source_ref,r.amount_cents,
+            o.visible,o.internal_transfer,b.id routed_book,b.name book_name,
+            CASE WHEN r.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',2)
+                 WHEN r.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',3) END contract_ref,
+            COALESCE(r.project_id,CASE WHEN r.book_id IS NULL THEN contract.project_id END) routed_project
+          FROM fr_fin_receipt r JOIN originals o ON o.source_kind='receipt' AND o.id=r.id
+          LEFT JOIN fr_fin_book b ON b.company_id=r.company_id AND b.id=r.book_id
+          LEFT JOIN contract_projects contract ON contract.company_id=r.company_id AND contract.contract_ref=
+            CASE WHEN r.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',2)
+                 WHEN r.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',3) END
+          WHERE r.company_id=(SELECT org FROM cfg) AND NOT r.deleted
+        ), payment_context AS (
+          SELECT m.id,m.company_id,m.pay_date,m.account_name,m.transaction_no,m.voucher_file_id,m.status,
+            m.payable_id,m.amount_cents,m.funding_type,o.visible,o.internal_transfer,q.category,q.recipient,q.source_type,
+            n.name engineering_name,
+            CASE q.stage
+              WHEN 'SIGN_AFTER' THEN '签约款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款'
+              WHEN 'tail' THEN '交付尾款' WHEN 'performance' THEN '项目回款提成' WHEN 'FULL' THEN '设计费'
+              WHEN 'FIRST' THEN '设计首款' WHEN 'TAIL' THEN '设计尾款' WHEN 'engineering' THEN '材料采购'
+              WHEN 'engineering_expense' THEN '工程费用' ELSE q.stage END stage_label,
+            b.id routed_book,b.name book_name,
+            CASE WHEN q.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',2)
+                 WHEN q.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',3) END contract_ref,
+            COALESCE(q.project_id,CASE WHEN q.id IS NULL THEN m.project_id END,
+              CASE WHEN q.book_id IS NULL THEN contract.project_id END) routed_project
+          FROM fr_fin_payment m JOIN originals o ON o.source_kind='payment' AND o.id=m.id
+          LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id AND NOT q.deleted
+          LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
+          LEFT JOIN engineering_names n ON n.company_id=q.company_id AND n.payable_id=q.id AND n.stage=q.stage
+          LEFT JOIN contract_projects contract ON contract.company_id=q.company_id AND contract.contract_ref=
+            CASE WHEN q.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',2)
+                 WHEN q.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',3) END
+          WHERE m.company_id=(SELECT org FROM cfg) AND NOT m.deleted
+        ), flow_rows AS (
+          SELECT r.id,r.received_date business_date,'RECEIPT' type,'receipt' source_kind,
+            r.name,COALESCE(p.name,r.book_name,CASE WHEN r.contract_ref IS NOT NULL THEN '客户合同款' END,'公司日常账') project_name,
+            r.counterparty,COALESCE(r.category,CASE WHEN r.source_type='business' THEN '合同回款' ELSE '其他收款' END) source_label,
+            r.account_name,r.transaction_no,r.voucher_file_id,r.status,r.revision_version,r.source_type,
+            NULL::bigint payable_id,r.id receipt_id,NULL::bigint payment_id,r.amount_cents,'+' sign,
+            CASE WHEN r.routed_project IS NOT NULL THEN 'project:'||r.routed_project
+                 WHEN r.routed_book IS NOT NULL THEN 'book:'||r.routed_book
+                 WHEN r.contract_ref IS NOT NULL THEN 'contract:'||r.contract_ref ELSE 'company' END scope,
+            NULL::text funding_type,NULL::text refund_direction,
+            COALESCE(r.source_ref LIKE 'employee-recovery:%',false) employee_recovery,false employee_recovery_refund,
+            COALESCE(r.source_ref LIKE 'fund-movement:%',false) fund_movement,
+            r.internal_transfer,
+            GREATEST(0,r.amount_cents-COALESCE(rr.amount,0)) refundable_cents
+          FROM receipt_context r
+          LEFT JOIN fr_eng_project p ON p.company_id=r.company_id AND p.id=r.routed_project
+          LEFT JOIN receipt_refunds rr ON rr.receipt_id=r.id
+          WHERE r.visible
+          UNION ALL
+          SELECT m.id,m.pay_date,'PAYMENT','payment',COALESCE(m.engineering_name,m.stage_label,m.recipient,'付款'),
+            COALESCE(p.name,m.book_name,CASE WHEN m.contract_ref IS NOT NULL THEN '客户合同款' END,'公司日常账'),m.recipient,
+            COALESCE(m.category,m.stage_label,m.source_type,'其他费用'),m.account_name,
+            COALESCE(m.transaction_no,batch.transaction_no),m.voucher_file_id,m.status,NULL,m.source_type,
+            m.payable_id,NULL,m.id,m.amount_cents,'−',
+            CASE WHEN m.routed_project IS NOT NULL THEN 'project:'||m.routed_project
+                 WHEN m.routed_book IS NOT NULL THEN 'book:'||m.routed_book
+                 WHEN m.contract_ref IS NOT NULL THEN 'contract:'||m.contract_ref ELSE 'company' END,
+            m.funding_type,NULL,false,false,
+            EXISTS (SELECT 1 FROM fr_fin_fund_movement x
+              WHERE x.company_id=m.company_id AND x.payment_id=m.id),
+            m.internal_transfer,
+            GREATEST(0,m.amount_cents-COALESCE(pr.amount,0))
+          FROM payment_context m
+          LEFT JOIN fr_eng_project p ON p.company_id=m.company_id AND p.id=m.routed_project
+          LEFT JOIN fr_fin_purchase_allocation batch ON batch.company_id=m.company_id AND batch.payment_id=m.id
+          LEFT JOIN payment_refunds pr ON pr.payment_id=m.id
+          WHERE m.visible
+          UNION ALL
+          SELECT f.id,f.date,CASE WHEN f.refund_direction='expense' THEN 'EXPENSE_REFUND' ELSE 'REFUND' END,
+            'refund',CASE WHEN f.refund_direction='expense' THEN '支出退回 · '||COALESCE(m.engineering_name,m.stage_label,m.recipient,'原付款')
+                          WHEN r.source_ref LIKE 'employee-recovery:%' THEN '员工归还退款 · '||COALESCE(r.name,'原收款')
+                          ELSE '客户退款 · '||COALESCE(r.name,'原收款') END,
+            COALESCE(p.name,r.book_name,m.book_name,CASE WHEN COALESCE(r.contract_ref,m.contract_ref) IS NOT NULL
+              THEN '客户合同款' END,'公司日常账'),
+            COALESCE(m.recipient,r.counterparty),COALESCE(r.category,m.category,m.stage_label,CASE WHEN r.source_type='business' THEN '合同回款'
+              WHEN f.refund_direction='expense' THEN '其他费用' ELSE '客户退款' END),
+            NULL::text,f.transaction_no,f.voucher_file_id,f.status,NULL,
+            COALESCE(r.source_type,m.source_type),m.payable_id,f.receipt_id,f.payment_id,f.amount_cents,
+            CASE WHEN f.refund_direction='expense' THEN '+' ELSE '−' END,
+            CASE WHEN COALESCE(r.routed_project,m.routed_project) IS NOT NULL THEN 'project:'||COALESCE(r.routed_project,m.routed_project)
+                 WHEN COALESCE(r.routed_book,m.routed_book) IS NOT NULL THEN 'book:'||COALESCE(r.routed_book,m.routed_book)
+                 WHEN COALESCE(r.contract_ref,m.contract_ref) IS NOT NULL THEN 'contract:'||COALESCE(r.contract_ref,m.contract_ref)
+                 ELSE 'company' END,
+            f.funding_type,f.refund_direction,false,
+            COALESCE((f.refund_direction='client' AND r.source_ref LIKE 'employee-recovery:%'),false),
+            false,false,0
+          FROM fr_fin_refund f JOIN cfg d ON d.org=f.company_id
+          JOIN wanted w ON w.source_kind='refund' AND w.id=f.id
+          LEFT JOIN receipt_context r ON r.company_id=f.company_id AND r.id=f.receipt_id AND f.refund_direction='client'
+          LEFT JOIN payment_context m ON m.company_id=f.company_id AND m.id=f.payment_id AND f.refund_direction='expense'
+          LEFT JOIN fr_eng_project p ON p.company_id=f.company_id AND p.id=COALESCE(r.routed_project,m.routed_project)
+        ), matches AS MATERIALIZED (
+          SELECT * FROM flow_rows
+          WHERE ?::text IS NULL OR position(lower(?) in lower(concat_ws(' ',name,project_name,counterparty,transaction_no)))>0
+        ), page_rows AS (
+          SELECT * FROM matches ORDER BY business_date DESC NULLS LAST,id DESC,
+            CASE type WHEN 'RECEIPT' THEN 1 WHEN 'PAYMENT' THEN 2 ELSE 3 END
+          LIMIT ? OFFSET ?
+        ), page_state AS (
+          SELECT CASE WHEN ?::text IS NULL THEN (SELECT count(*) FROM filtered) ELSE (SELECT count(*) FROM matches) END total
+        )
+        SELECT s.total,v.revision,p.id,p.business_date AS "businessDate",p.type,p.source_kind AS "sourceKind",
+          p.name,p.project_name AS "projectName",p.counterparty,p.source_label AS "sourceLabel",
+          p.account_name AS "accountName",p.transaction_no AS "transactionNo",p.voucher_file_id AS "voucherFileId",
+          p.status,p.revision_version AS "revisionVersion",p.source_type AS "sourceType",p.payable_id AS "payableId",
+          p.receipt_id AS "receiptId",p.payment_id AS "paymentId",p.amount_cents AS "amountCents",p.sign,p.scope,
+          p.funding_type AS "fundingType",p.refund_direction AS "refundDirection",
+          p.employee_recovery AS "employeeRecovery",p.employee_recovery_refund AS "employeeRecoveryRefund",
+          p.fund_movement AS "fundMovement",p.internal_transfer AS "internalTransfer",
+          p.refundable_cents AS "refundableCents"
+        FROM page_state s CROSS JOIN revision_state v LEFT JOIN page_rows p ON true
+        ORDER BY p.business_date DESC NULLS LAST,p.id DESC,
+          CASE p.type WHEN 'RECEIPT' THEN 1 WHEN 'PAYMENT' THEN 2 ELSE 3 END
+        """;
+
+    private static final String SUMMARY = SCOPED + """
+        SELECT totals.incoming,totals.outgoing,v.revision
+        FROM revision_state v CROSS JOIN (
+          SELECT COALESCE(sum(amount_cents) FILTER (WHERE sign='+' AND NOT internal_transfer),0) incoming,
+            COALESCE(sum(amount_cents) FILTER (WHERE sign<>'+' AND NOT internal_transfer),0) outgoing
+          FROM scoped
+        ) totals
+        """;
+
+    private final JdbcTemplate jdbc;
+
+    public FinFlowReadService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public record FlowPage(List<Map<String, Object>> list, long total, int pageNo, int pageSize, String revision) {}
+    public record FlowSummary(long incomingCents, long outgoingCents, long netCents, String revision) {}
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public FlowPage page(PostSnapshot post, String month, String keyword, String direction,
+                         String sourceKind, Long sourceId, int pageNo, int pageSize, String expectedRevision) {
+        validatePage(month, direction, sourceKind, sourceId, pageNo, pageSize);
+        // 消息路由按原单定位，不应被当前页面的期间和筛选条件隐藏。
+        boolean exact = sourceKind != null;
+        DateRange range = exact ? range(null) : range(month);
+        String word = exact ? null : blankToNull(keyword);
+        String queryDirection = exact ? "all" : direction;
+        List<Object> args = baseArgs(post.orgId(), range);
+        args.addAll(List.of(queryDirection, queryDirection, queryDirection));
+        args.add(sourceKind);
+        args.add(sourceKind);
+        args.add(sourceId);
+        // 关键字需要匹配工程名和原单信息，只有这种情况要先补全明细再分页。
+        long offset = (long) (pageNo - 1) * pageSize;
+        args.add(word == null ? pageSize : null);
+        args.add(word == null ? offset : 0L);
+        args.add(word);
+        args.add(word);
+        args.add(pageSize);
+        args.add(word == null ? 0L : offset);
+        args.add(word);
+        List<Map<String, Object>> result = jdbc.queryForList(PAGE, args.toArray());
+        long total = ((Number) result.get(0).get("total")).longValue();
+        String revision = String.valueOf(result.get(0).get("revision"));
+        if (expectedRevision != null && !expectedRevision.equals(revision)) {
+            throw new ServiceException(409, "流水已变化，请刷新后重试");
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> raw : result) {
+            if (raw.get("id") == null) continue;
+            rows.add(present(raw, post.roleCode()));
+        }
+        return new FlowPage(rows, total, pageNo, pageSize, revision);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public FlowSummary summary(PostSnapshot post, String month) {
+        DateRange range = range(month);
+        Map<String, Object> row = jdbc.queryForMap(SUMMARY, baseArgs(post.orgId(), range).toArray());
+        long incoming = ((Number) row.get("incoming")).longValue();
+        long outgoing = ((Number) row.get("outgoing")).longValue();
+        return new FlowSummary(incoming, outgoing, incoming - outgoing, String.valueOf(row.get("revision")));
+    }
+
+    private static Map<String, Object> present(Map<String, Object> raw, String role) {
+        Map<String, Object> row = new LinkedHashMap<>(raw);
+        row.remove("total");
+        row.remove("revision");
+        String id = String.valueOf(raw.get("id"));
+        String sourceKind = String.valueOf(row.get("sourceKind"));
+        String key = switch (sourceKind) {
+            case "receipt" -> "r-" + id;
+            case "payment" -> "p-" + id;
+            default -> "f-" + id;
+        };
+        row.put("id", id);
+        row.put("key", key);
+        row.put("sourceId", id);
+        for (String reference : REFERENCE_FIELDS) {
+            if (row.get(reference) != null) row.put(reference, String.valueOf(row.get(reference)));
+        }
+        if (row.get("businessDate") != null) row.put("date", row.get("businessDate").toString());
+        row.remove("businessDate");
+        long amount = ((Number) row.get("amountCents")).longValue();
+        long refundable = ((Number) row.get("refundableCents")).longValue();
+        boolean movement = Boolean.TRUE.equals(row.get("fundMovement"));
+        boolean recovery = Boolean.TRUE.equals(row.get("employeeRecovery"));
+        boolean recoveryRefund = Boolean.TRUE.equals(row.get("employeeRecoveryRefund"));
+        String type = String.valueOf(row.get("type"));
+        row.put("label", recoveryRefund ? "员工归还退款" : switch (type) {
+            case "RECEIPT" -> "收款";
+            case "PAYMENT" -> "付款";
+            case "EXPENSE_REFUND" -> "支出退回";
+            default -> "客户退款";
+        });
+        row.put("category", switch (type) {
+            case "RECEIPT" -> "收款";
+            case "PAYMENT" -> "付款";
+            case "EXPENSE_REFUND" -> "支出退回";
+            default -> "退款";
+        });
+        row.put("amountCents", amount);
+        row.put("refundableCents", refundable);
+        row.put("canRefund", !movement && !recovery && REFUNDABLE_KINDS.contains(sourceKind) && refundable > 0);
+        row.put("canRevise", !movement && !recovery && "receipt".equals(sourceKind)
+                && REVISION_ROLES.contains(role) && REVISION_SOURCE_TYPES.contains(row.get("sourceType")));
+        row.put("canVoid", !movement && "payment".equals(sourceKind) && "finance-lead".equals(role)
+                && "已核实".equals(row.get("status")));
+        row.put("canCorrect", "refund".equals(sourceKind) && "finance-lead".equals(role));
+        return row;
+    }
+
+    private static void validatePage(String month, String direction, String sourceKind, Long sourceId,
+                                     int pageNo, int pageSize) {
+        range(month);
+        if (!DIRECTIONS.contains(direction) || pageNo < 1 || pageSize < 1 || pageSize > 100
+                || (sourceKind == null) != (sourceId == null)
+                || sourceKind != null && (!SOURCE_KINDS.contains(sourceKind) || sourceId <= 0)) {
+            throw exception(REFERENCE_INVALID_FIN);
+        }
+    }
+
+    private static DateRange range(String month) {
+        if (month == null || month.isBlank()) return new DateRange(null, null);
+        try {
+            LocalDate start = YearMonth.parse(month).atDay(1);
+            return new DateRange(start, start.plusMonths(1));
+        } catch (DateTimeParseException error) {
+            throw exception(RECONCILIATION_MONTH_INVALID);
+        }
+    }
+
+    private static List<Object> baseArgs(long company, DateRange range) {
+        List<Object> args = new ArrayList<>();
+        args.add(company);
+        args.add(range.start);
+        args.add(range.start);
+        args.add(range.end);
+        return args;
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private record DateRange(LocalDate start, LocalDate end) {}
+}

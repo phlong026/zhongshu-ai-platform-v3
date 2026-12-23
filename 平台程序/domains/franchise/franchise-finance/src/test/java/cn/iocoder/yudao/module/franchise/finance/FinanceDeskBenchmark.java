@@ -1,6 +1,7 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
 import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinCashOverviewController;
+import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinFlowReadController;
 import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController;
 import cn.iocoder.yudao.module.franchise.finance.controller.admin.FinanceController;
 import cn.iocoder.yudao.module.franchise.finance.dal.*;
@@ -39,14 +40,16 @@ final class FinanceDeskBenchmark {
         setField(finance, "reconciliationService", context.getAutowireCapableBeanFactory().createBean(FinReconciliationService.class));
         var cash = new FinCashOverviewService(jdbc, context.getBean(FinProjectAccountingAccess.class));
         var controller = new FinWorkbenchController(workbench, current);
-        var mvc = MockMvcBuilders.standaloneSetup(finance, controller, new FinCashOverviewController(cash, current)).build();
+        var flow = new FinFlowReadController(context.getAutowireCapableBeanFactory().createBean(FinFlowReadService.class), current);
+        var overview = new FinCashOverviewController(cash, current);
         if (!Boolean.getBoolean("finance.desk.concurrent")) {
+            var mvc = MockMvcBuilders.standaloneSetup(finance, controller, flow, overview).build();
             cn.iocoder.yudao.module.franchise.test.PageReadBenchmark.run(script, mvc, "finance");
             return;
         }
         for (int workers : new int[]{1, 8}) {
             var load = new Load(workers, jdbc);
-            var server = MockMvcBuilders.standaloneSetup(finance, controller, new FinCashOverviewController(cash, current), load).build();
+            var server = MockMvcBuilders.standaloneSetup(finance, controller, flow, overview, load).build();
             var pool = Executors.newFixedThreadPool(workers);
             var tenant = TenantContextHolder.getTenantId();
             var clients = new ArrayList<Future<?>>();

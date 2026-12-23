@@ -1,0 +1,238 @@
+package cn.iocoder.yudao.module.franchise.finance;
+
+import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
+import cn.iocoder.yudao.module.platform.org.PostSnapshot;
+import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import jakarta.annotation.Resource;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static cn.iocoder.yudao.module.franchise.org.FranchiseRoles.FINANCE_LEAD;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 财务流水分页必须与小程序现有 journey 口径一致。 */
+@Import(FinFlowReadService.class)
+class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
+
+    @Resource private FinFlowReadService flows;
+    @Resource private JdbcTemplate jdbc;
+
+    private final List<Long> companies = new ArrayList<>();
+    private PostSnapshot lead;
+    private long company;
+    private long base;
+    private LocalDate day;
+
+    @BeforeEach
+    void prepare() {
+        company = fixture.store().orgId();
+        companies.add(company);
+        lead = fixture.post(company, FINANCE_LEAD, null);
+        base = IdWorker.getId();
+        day = LocalDate.now().minusDays(1);
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS fr_eng_project(
+                  id bigint PRIMARY KEY, company_id bigint NOT NULL, name text, status text,
+                  source_commission_id bigint, sale_contract_id bigint, customer_id bigint)
+                """);
+        jdbc.execute("ALTER TABLE fr_eng_project ADD COLUMN IF NOT EXISTS customer_id bigint");
+        FinExpenseSourceFixture.install(jdbc);
+    }
+
+    @AfterEach
+    void clean() {
+        for (Long org : companies) {
+            jdbc.update("DELETE FROM fr_fin_refund WHERE company_id=?", org);
+            jdbc.update("DELETE FROM fr_fin_fund_movement WHERE company_id=?", org);
+            jdbc.update("DELETE FROM fr_fin_payment WHERE company_id=?", org);
+            jdbc.update("DELETE FROM fr_fin_payable WHERE company_id=?", org);
+            jdbc.update("DELETE FROM fr_fin_receipt WHERE company_id=?", org);
+            jdbc.update("DELETE FROM fr_eng_project WHERE company_id=?", org);
+            jdbc.update("DELETE FROM fr_eng_material WHERE company_id=?", org);
+        }
+    }
+
+    @Test
+    void keepsJourneySortSearchAmountDirectionAndUndatedRules() {
+        long sameId = base + 30;
+        long project = base + 60;
+        jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status) VALUES(?,?, '松柏项目','ACTIVE')", project, company);
+        seedReceipt(company, sameId, null, "同日收款", 10_000, day, "manual", "receipt-same", "张三", "62220001");
+        long payable = seedPayable(company, sameId, null, "engineering", "供应商", "manual", "payable-same");
+        seedPayment(company, sameId, payable, 4_000, day, "COMPANY", "62220002");
+        seedRefund(company, sameId, sameId, null, 1_500, day, "client", "COMPANY", "同日退款");
+        seedReceipt(company, base + 40, project, "较新收款", 2_000, day.plusDays(1), "manual", "newer", "李四", "NEW-REF%_");
+        seedReceipt(company, base + 50, null, "日期待核", 3_000, null, "manual", "undated", "王五", "NO-DATE");
+
+        var all = flows.page(lead, null, null, "all", null, null, 1, 20, null);
+        assertThat(keys(all.list())).containsExactly(
+                "r-" + (base + 40), "r-" + sameId, "p-" + sameId, "f-" + sameId, "r-" + (base + 50));
+        assertThat(all.total()).isEqualTo(5);
+        assertThat(row(all, "p-" + sameId)).containsEntry("sign", "−").containsEntry("amountCents", 4_000L)
+                .containsEntry("name", "材料采购").containsEntry("payableId", String.valueOf(sameId));
+        assertThat(row(all, "f-" + sameId)).containsEntry("type", "REFUND").containsEntry("sign", "−")
+                .containsEntry("name", "客户退款 · 同日收款");
+
+        var month = flows.page(lead, day.toString().substring(0, 7), null, "all", null, null, 1, 20, null);
+        assertThat(keys(month.list())).doesNotContain("r-" + (base + 50));
+        String period = day.toString().substring(0, 7);
+        jdbc.update("UPDATE fr_fin_receipt SET name='未定日期的更正' WHERE id=?", base + 50);
+        assertThat(flows.summary(lead, period).revision()).isEqualTo(month.revision());
+        seedRefund(company, base + 55, sameId, null, 100, day.minusMonths(1), "client", "COMPANY", "跨月退款");
+        assertThat(flows.summary(lead, period).revision()).isNotEqualTo(month.revision());
+        assertThat(flows.page(lead, null, "new-ref", "all", null, null, 1, 20, null).list())
+                .extracting(row -> row.get("key")).containsExactly("r-" + (base + 40));
+        assertThat(flows.page(lead, null, "%_", "all", null, null, 1, 20, null).list())
+                .extracting(row -> row.get("key")).containsExactly("r-" + (base + 40));
+        assertThat(flows.page(lead, null, "松柏项目", "all", null, null, 1, 20, null).list())
+                .extracting(row -> row.get("key")).containsExactly("r-" + (base + 40));
+        assertThat(flows.page(lead, null, "供应商", "out", null, null, 1, 20, null).list())
+                .extracting(row -> row.get("key")).containsExactly("p-" + sameId);
+    }
+
+    @Test
+    void summaryUsesThePageRevisionAndExcludesTransfersAndEmployeeFunding() {
+        long receipt = base + 1;
+        seedReceipt(company, receipt, null, "门店收款", 10_000, day, "manual", "normal", "客户", "R-1");
+        long payable = seedPayable(company, base + 2, null, "材料款", "供应商", "manual", "normal");
+        long payment = base + 3;
+        seedPayment(company, payment, payable, 4_000, day, "COMPANY", "P-1");
+        seedRefund(company, base + 4, receipt, null, 1_500, day, "client", "COMPANY", "客户退款");
+        seedRefund(company, base + 5, null, payment, 700, day, "expense", "COMPANY", "支出退回");
+
+        long transferReceipt = base + 6;
+        seedReceipt(company, transferReceipt, null, "资金归集收款", 9_000, day, "manual", "fund-movement:transfer", "公司", "T-IN");
+        jdbc.update("UPDATE fr_fin_receipt SET category='账户互转' WHERE id=?", transferReceipt);
+        long transferPayable = seedPayable(company, base + 7, null, "资金归集付款", "公司", "manual", "fund-movement:transfer");
+        jdbc.update("UPDATE fr_fin_payable SET category='账户互转' WHERE id=?", transferPayable);
+        seedPayment(company, base + 8, transferPayable, 9_000, day, "COMPANY", "T-OUT");
+        jdbc.update("""
+                INSERT INTO fr_fin_fund_movement(id,company_id,kind,business_date,amount_cents,counterparty,
+                  receipt_id,payment_id,operator_user_id)
+                VALUES(?,?,'TRANSFER',?,9000,'公司',?,?,?)
+                """, base + 80, company, day, transferReceipt, base + 8, lead.userId());
+
+        long employeePayable = seedPayable(company, base + 9, null, "员工垫付", "员工", "manual", "employee");
+        long employeePayment = base + 10;
+        seedPayment(company, employeePayment, employeePayable, 3_000, day, "EMPLOYEE", "E-OUT");
+        seedRefund(company, base + 11, null, employeePayment, 300, day, "expense", "EMPLOYEE", "退回员工");
+
+        String month = day.toString().substring(0, 7);
+        var page = flows.page(lead, month, null, "all", null, null, 1, 20, null);
+        var summary = flows.summary(lead, month);
+        assertThat(summary.revision()).isEqualTo(page.revision());
+        assertThat(summary.incomingCents()).isEqualTo(10_700);
+        assertThat(summary.outgoingCents()).isEqualTo(5_500);
+        assertThat(summary.netCents()).isEqualTo(5_200);
+        assertThat(keys(page.list())).contains("r-" + transferReceipt, "p-" + (base + 8))
+                .doesNotContain("p-" + employeePayment, "f-" + (base + 11));
+        assertThat(row(page, "p-" + (base + 8))).containsEntry("internalTransfer", true);
+        assertThat(row(page, "r-" + receipt)).containsEntry("refundableCents", 8_500L)
+                .containsEntry("canRevise", true);
+        assertThat(row(page, "p-" + payment)).containsEntry("canVoid", true);
+        assertThat(row(page, "f-" + (base + 4))).containsEntry("canCorrect", true);
+    }
+
+    @Test
+    void rejectsAChangedSecondPageAndNeverLeaksAnotherStore() {
+        seedReceipt(company, base + 1, null, "本店一", 1_000, day, "manual", "local-1", "客户", "L-1");
+        seedReceipt(company, base + 2, null, "本店二", 2_000, day.minusDays(1), "manual", "local-2", "客户", "L-2");
+        long foreignCompany = fixture.store().orgId();
+        companies.add(foreignCompany);
+        seedReceipt(foreignCompany, base + 3, null, "外店流水", 99_000, day.plusDays(1), "manual", "foreign", "外店", "X-1");
+
+        var first = flows.page(lead, null, null, "all", null, null, 1, 1, null);
+        assertThat(first.total()).isEqualTo(2);
+        assertThat(keys(first.list())).doesNotContain("r-" + (base + 3));
+
+        jdbc.update("INSERT INTO fr_eng_material(id,company_id,name) VALUES(?,?,'尚未产生流水')", base + 4, company);
+        assertThat(flows.summary(lead, null).revision()).isEqualTo(first.revision());
+        jdbc.update("UPDATE fr_fin_receipt SET amount_cents=amount_cents+1,revision_version=revision_version+1 WHERE id=?", base + 2);
+        assertThatThrownBy(() -> flows.page(lead, null, null, "all", null, null, 2, 1, first.revision()))
+                .isInstanceOfSatisfying(ServiceException.class, error -> assertThat(error.getCode()).isEqualTo(409));
+    }
+
+    @Test
+    void locatesAnOffPageMessageTargetByKindAndId() {
+        for (int i = 1; i <= 25; i++) {
+            seedReceipt(company, base + i, null, "流水" + i, 1_000 + i, day.minusDays(i), "manual", "bulk-" + i, "客户", "B-" + i);
+        }
+        long target = base + 25;
+        var first = flows.page(lead, null, null, "all", null, null, 1, 20, null);
+        assertThat(keys(first.list())).doesNotContain("r-" + target);
+        var byWord = flows.page(lead, null, "流水25", "all", null, null, 1, 1, null);
+        assertThat(keys(byWord.list())).containsExactly("r-" + target);
+        assertThat(byWord.total()).isEqualTo(1);
+        var next = flows.page(lead, null, "流水", "in", null, null, 2, 20, first.revision());
+        assertThat(next.total()).isEqualTo(25);
+        assertThat(next.list()).hasSize(5);
+        assertThat(keys(next.list())).endsWith("r-" + target);
+        assertThat(flows.page(lead, null, null, "all", null, null, 3, 20, first.revision()).list()).isEmpty();
+        assertThatThrownBy(() -> flows.page(lead, null, null, "all", null, null, 1, 101, null))
+                .isInstanceOf(ServiceException.class);
+
+        var exact = flows.page(lead, day.toString().substring(0, 7), "永远匹配不到", "out", "receipt", target, 1, 20, null);
+        assertThat(exact.total()).isEqualTo(1);
+        assertThat(keys(exact.list())).containsExactly("r-" + target);
+
+        long foreignCompany = fixture.store().orgId();
+        companies.add(foreignCompany);
+        long foreign = base + 100;
+        seedReceipt(foreignCompany, foreign, null, "外店原单", 8_800, day, "manual", "foreign-exact", "外店", "F-1");
+        assertThat(flows.page(lead, null, null, "all", "receipt", foreign, 1, 20, null).list()).isEmpty();
+    }
+
+    private long seedPayable(long org, long id, Long projectId, String stage, String recipient,
+                             String sourceType, String sourceRef) {
+        jdbc.update("""
+                INSERT INTO fr_fin_payable(id,company_id,project_id,stage,total_cents,recipient,status,source_type,source_ref,category)
+                VALUES(?,?,?,?,?,?, '进行中',?,?, '其他费用')
+                """, id, org, projectId, stage, 100_000, recipient, sourceType, sourceRef);
+        return id;
+    }
+
+    private void seedReceipt(long org, long id, Long projectId, String name, long cents, LocalDate date,
+                             String sourceType, String sourceRef, String counterparty, String transactionNo) {
+        jdbc.update("""
+                INSERT INTO fr_fin_receipt(id,company_id,project_id,category,counterparty,source_type,source_ref,name,
+                  amount_cents,status,received_date,registrar_user_id,method,transaction_no,revision_version)
+                VALUES(?,?,?,'其他收款',?,?,?,?,?,'已登记',?,?, 'bank',?,0)
+                """, id, org, projectId, counterparty, sourceType, sourceRef, name, cents, date, lead.userId(), transactionNo);
+    }
+
+    private void seedPayment(long org, long id, long payableId, long cents, LocalDate date,
+                             String fundingType, String transactionNo) {
+        jdbc.update("""
+                INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,status,pay_date,operator_user_id,
+                  funding_type,transaction_no,account_name,payer_user_id,payer_name)
+                VALUES(?,?,?,?,'已核实',?,?,?,?,'公司银行账户',?,'测试付款人')
+                """, id, org, payableId, cents, date, lead.userId(), fundingType, transactionNo, lead.userId());
+    }
+
+    private void seedRefund(long org, long id, Long receiptId, Long paymentId, long cents, LocalDate date,
+                            String direction, String fundingType, String reason) {
+        jdbc.update("""
+                INSERT INTO fr_fin_refund(id,company_id,receipt_id,payment_id,amount_cents,status,reason,operator_user_id,
+                  date,refund_direction,funding_type)
+                VALUES(?,?,?,?,?,'已核实',?,?,?,?,?)
+                """, id, org, receiptId, paymentId, cents, reason, lead.userId(), date, direction, fundingType);
+    }
+
+    private static List<String> keys(List<Map<String, Object>> rows) {
+        return rows.stream().map(row -> String.valueOf(row.get("key"))).toList();
+    }
+
+    private static Map<String, Object> row(FinFlowReadService.FlowPage page, String key) {
+        return page.list().stream().filter(candidate -> key.equals(candidate.get("key"))).findFirst().orElseThrow();
+    }
+}
