@@ -15,9 +15,10 @@ function pages(root) {
 }
 
 function expanded(root, file, parents = []) {
-  assert.ok(!parents.includes(file), '样式循环引用 ' + file);
-  const css = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
-  return css.replace(/@import\s+["']([^"']+)["'];/g, (_, ref) => {
+  assert.ok(!parents.includes(file), '预算页面循环引用 ' + file);
+  const source = fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+  const dependency = file.endsWith('.wxss') ? /@import\s+["']([^"']+)["'];/g : /^<include src="([^"]+)"\s*\/>\n?$/;
+  return source.replace(dependency, (_, ref) => {
     const target = ref.startsWith('/') ? path.join(root, ref) : path.resolve(path.dirname(file), ref);
     return expanded(root, target, [...parents, file]);
   });
@@ -27,7 +28,9 @@ const routes = pages(baseline);
 assert.ok(routes.length);
 assert.deepEqual(pages(current), routes);
 for (const page of routes) {
-  const file = 'design-migration/' + page + '.wxss';
-  assert.equal(expanded(current, path.join(current, file)), expanded(baseline, path.join(baseline, file)), page);
+  for (const extension of ['.wxss', '.wxml']) {
+    const file = 'design-migration/' + page + extension;
+    assert.equal(expanded(current, path.join(current, file)), expanded(baseline, path.join(baseline, file)), file);
+  }
 }
-process.stdout.write(routes.length + ' 个预算页面展开导入后均与基线一致\n');
+process.stdout.write(routes.length + ' 个预算页面的模板和样式展开后均与基线一致\n');
