@@ -3371,6 +3371,23 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
                     () -> as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)));
             checkRead(jdbc, "settle-engineer-" + size, masked,
                     () -> as(engineer, () -> closuresService.settleSummary(engineer, projectId)));
+            if (size == sizes[sizes.length - 1]) {
+                // 同样的大单在统计信息更新后复测，再加入逐笔部分付款以覆盖退款查询路径。
+                jdbc.execute("ANALYZE fr_eng_supply, fr_eng_material, fr_fin_payable");
+                checkRead(jdbc, "settle-analyzed-" + size, full,
+                        () -> as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)));
+                jdbc.update("""
+                        INSERT INTO fr_fin_payment(id,payable_id,company_id,project_id,amount_cents,operator_user_id)
+                        SELECT ? + row_number() OVER (),payable_id,company_id,project_id,100,?
+                        FROM fr_eng_supply WHERE company_id=? AND project_id=? AND payable_id IS NOT NULL
+                        """, IDS.getAndAdd(count), ledgerFinance.userId(), store.orgId(), projectId);
+                jdbc.execute("ANALYZE fr_fin_payment");
+                var paid = new java.util.HashMap<String, Object>(full);
+                paid.put("materialsPaidCents", 100L * count);
+                paid.put("materialsRemainingCents", cost - 100L * count);
+                checkRead(jdbc, "settle-part-paid-" + size, paid,
+                        () -> as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)));
+            }
         }
     }
 
