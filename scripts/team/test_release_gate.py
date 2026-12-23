@@ -115,7 +115,10 @@ class GateTest(unittest.TestCase):
                     self.assertIn(field, summary)
                 if mode == "wechat":
                     self.assertIn("不发布正式版", summary)
-                self.assert_manual(GITHUB_RUN_ATTEMPT="2")
+                rerun, message = self.release(GITHUB_RUN_ATTEMPT="2")
+                self.assertEqual(rerun, {"approve": "false"})
+                self.assertIn("Run workflow", message)
+                self.assertNotIn("Approve and deploy", message)
                 self.assert_manual(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT,
                                    BACKEND=BACK, MODE=mode)
 
@@ -220,6 +223,7 @@ class GateTest(unittest.TestCase):
             ("main", FRONT, "miniprogram/app.js", "wechat"),
             ("main", FRONT, "project.config.json", "wechat"),
             ("backend-main", BACK, "平台程序/admin-ui/src/app.vue", "deploy"),
+            ("backend-main", BACK, "平台程序/admin-ui/clone-upload.html", "deploy"),
             ("backend-main", BACK, "平台程序/yudao-platform-server/src/main/java/X.java", "deploy"),
             ("backend-main", BACK, "平台程序/domains/franchise/src/main/resources/app.yml", "deploy"),
         ):

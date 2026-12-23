@@ -118,7 +118,7 @@ def application_path(branch, path):
     if relative.startswith("admin-ui/"):
         ui = relative.removeprefix("admin-ui/")
         return ui.startswith(("src/", "public/", "build/", "vendor/", "types/")) or ui in {
-            "index.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+            "index.html", "clone-upload.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
             "postcss.config.js", "vite.config.ts", "uno.config.ts", "tsconfig.json",
         }
     return relative == "pom.xml" or (
@@ -258,8 +258,10 @@ def main(env, get=api):
             print("approve=false", file=output)
             return
         mode, frontend, backend, artifact, tier = candidate
-        if env.get("GITHUB_RUN_ATTEMPT") != "1":
-            tier = "manual"
+        if env.get("GITHUB_RUN_ATTEMPT", "1") != "1":
+            print("云端不接受重跑的申请。请核对上一轮执行结果后，用 Run workflow 在 main 重新申请。", file=summary)
+            print("approve=false", file=output)
+            return
         report(summary, number, mode, frontend, backend, artifact, tier)
         if tier == "auto":
             print("auto_display=true", file=output)
