@@ -4,7 +4,6 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngClosureDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngClosureMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionTermMapper;
-import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngMaterialMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectMapper;
@@ -26,6 +25,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -48,8 +48,7 @@ class EngClosurePayloadTest {
         EngClosureService service = new EngClosureService(projectService, planService, closures,
                 mock(cn.iocoder.yudao.module.franchise.engineering.dal.FrEngExpenseMapper.class),
                 mock(FrEngPlanNodeMapper.class), collectionTerms,
-                collections, supplies,
-                mock(FrEngMaterialMapper.class), commands, ledger,
+                collections, supplies, commands, ledger,
                 mock(org.springframework.jdbc.core.JdbcTemplate.class),
                 mock(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.class));
 
@@ -66,15 +65,12 @@ class EngClosurePayloadTest {
         when(closures.selectByProject(100L, 9L)).thenReturn(new FrEngClosureDO().setId(1L)
                 .setDeliveredAt(LocalDate.of(2026, 10, 31)));
         when(projectService.bumpRevision(post, project)).thenReturn(6L);
-        // settleSummary 聚合查询（空集即可，不影响 payload 断言）
-        when(supplies.selectByProject(100L, 9L)).thenReturn(java.util.List.of());
-        when(collectionTerms.selectByProject(100L, 9L)).thenReturn(java.util.List.of());
-        when(collections.selectByProject(100L, 9L)).thenReturn(java.util.List.of());
-        when(ledger.paidCentsByPayableIds(eq(post), any())).thenReturn(Map.of());
 
         service.settle(post, 9L, new EngClosureService.SettleCommand(
                 LocalDate.of(2026, 11, 1), "结算说明", 88L), "key-1");
 
+        // 项目经理只看期次名称，不能为脱敏结果预先加载材料及账务明细。
+        verifyNoInteractions(supplies, ledger, collectionTerms, collections);
         ArgumentCaptor<Object> replayPayload = ArgumentCaptor.forClass(Object.class);
         verify(commands).replayed(eq(post), eq("key-1"), replayPayload.capture(), eq(legacyPayload));
         ArgumentCaptor<Object> recordPayload = ArgumentCaptor.forClass(Object.class);
