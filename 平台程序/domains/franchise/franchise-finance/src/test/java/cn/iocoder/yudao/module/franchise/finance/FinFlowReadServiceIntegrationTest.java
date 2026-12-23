@@ -120,6 +120,37 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void reusesOnlyUnchangedCompanyDataAndInvalidatesBothSidesOfAMove() {
+        long other = fixture.store().orgId();
+        companies.add(other);
+        var empty = flows.summary(lead, null);
+        seedReceipt(other, base, null, "异店", 1000, day, "manual", "other", "客户", "O1");
+        assertThat(flows.summary(lead, null)).isSameAs(empty);
+        jdbc.update("UPDATE fr_fin_receipt SET company_id=? WHERE id=?", company, base);
+        var received = flows.summary(lead, null);
+        assertThat(received.incomingCents()).isEqualTo(1000);
+        jdbc.update("UPDATE fr_fin_receipt SET name=name WHERE id=?", base);
+        assertThat(flows.summary(lead, null).revision()).isNotEqualTo(received.revision());
+        jdbc.update("UPDATE fr_fin_receipt SET company_id=? WHERE id=?", other, base);
+        assertThat(flows.summary(lead, null)).isEqualTo(empty);
+    }
+
+    @Test
+    void fallsBackWhileTrackingIsDisabledAndDiscardsThePreDisableCache() {
+        seedReceipt(company, base, null, "收款", 1000, day, "manual", "safety", "客户", "F1");
+        var original = flows.summary(lead, null);
+        jdbc.execute("ALTER TABLE fr_fin_receipt DISABLE TRIGGER fr_flow_update");
+        try {
+            jdbc.update("UPDATE fr_fin_receipt SET amount_cents=1200 WHERE id=?", base);
+            assertThat(flows.summary(lead, null).incomingCents()).isEqualTo(1200);
+        } finally {
+            jdbc.execute("ALTER TABLE fr_fin_receipt ENABLE TRIGGER fr_flow_update");
+        }
+        assertThat(flows.summary(lead, null).revision()).isNotEqualTo(original.revision());
+        assertThat(flows.summary(lead, null)).isEqualTo(new FinFlowReadService(jdbc).summary(lead, null));
+    }
+
+    @Test
     void keepsJourneySortSearchAmountDirectionAndUndatedRules() {
         long sameId = base + 30;
         long project = base + 60;

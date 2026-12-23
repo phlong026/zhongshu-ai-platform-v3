@@ -307,47 +307,65 @@ public class FinFlowReadService {
         ) totals
         """;
 
-    // 只共享同一主库可重复读快照内的计算。其他库写入也可能使快照失效，
-    // 此时重新求业务版本，不能把数据库事务号当作客户端的版本。
+    // 只有主库只读可重复读事务才能在读取标记后安全复用结果。触发器缺失或禁用时走单条 SQL。
+    // 把触发器自身的版本也纳入标识，避免停用后重新启用时复用旧值。
     private static final String SNAPSHOT = """
-        SELECT CASE WHEN current_setting('transaction_isolation')='repeatable read'
-                     AND current_setting('transaction_read_only')='on'
-                     AND pg_current_xact_id_if_assigned() IS NULL AND pg_my_temp_schema()=0
-                     AND NOT pg_is_in_recovery()
-          THEN json_build_array(inet_server_addr(),inet_server_port(),pg_postmaster_start_time(),
-                 current_database(),current_schemas(true),current_user,pg_current_snapshot())::text END, lower(?::text)
+        SELECT json_build_array(inet_server_addr(), inet_server_port(), pg_postmaster_start_time(),
+                 current_database(), current_schemas(true), current_user, to_regclass('public.fr_fin_flow_version')::oid,
+                 string_agg(t.oid::text||':'||t.xmin::text, ',' ORDER BY t.oid))::text db, lower(?::text) word
+        FROM pg_trigger t
+        WHERE t.tgfoid=to_regprocedure('public.fr_fin_mark_flow_change()')
+          AND t.tgenabled IN ('O','A') AND pg_table_is_visible(t.tgrelid)
+        HAVING count(*)=44 AND to_regclass('public.fr_fin_flow_version') IS NOT NULL
+          AND current_setting('transaction_isolation')='repeatable read'
+          AND current_setting('transaction_read_only')='on'
+          AND pg_current_xact_id_if_assigned() IS NULL AND pg_my_temp_schema()=0
+          AND NOT pg_is_in_recovery()
         """;
 
-    private record Scope(long company, DateRange range, String snapshot) {}
+    private record Scope(long company, DateRange range, String database) {}
     private record ReadView(ReadState state, String word) {}
     private final Map<Scope, ReadState> recent = new LinkedHashMap<>(4, 0.75f, true);
 
     private ReadView view(long company, DateRange range, String word) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
                 || !TransactionSynchronizationManager.isCurrentTransactionReadOnly()) return new ReadView(null, word);
-        return jdbc.queryForObject(SNAPSHOT, (rs, i) -> {
-            String snapshot = rs.getString(1);
-            if (snapshot == null) return new ReadView(null, word);
-            Scope scope = new Scope(company, range, snapshot);
-            synchronized (recent) {
-                ReadState state = recent.computeIfAbsent(scope, ReadState::new);
+        var snapshots = jdbc.queryForList(SNAPSHOT, word);
+        if (snapshots.isEmpty()) return new ReadView(null, word);
+        var snapshot = snapshots.get(0);
+        Scope scope = new Scope(company, range, (String) snapshot.get("db"));
+        // 事务号按分配顺序递增，提交可能倒序。比较每个范围内所有可见的提交。
+        Map<String, String> versions = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT bucket, string_agg(writer::text, ',' ORDER BY writer)
+                FROM public.fr_fin_flow_version
+                WHERE company_id=? OR (company_id=0 AND bucket='!')
+                GROUP BY bucket
+                """, rs -> { versions.put(rs.getString(1), rs.getString(2)); }, company);
+        synchronized (recent) {
+            ReadState state = recent.get(scope);
+            if (state == null || !state.versions.equals(versions)) {
+                state = new ReadState(scope, versions);
+                recent.put(scope, state);
                 if (recent.size() > 2) recent.remove(recent.keySet().iterator().next());
-                return new ReadView(state, rs.getString(2));
             }
-        }, word);
+            return new ReadView(state, (String) snapshot.get("word"));
+        }
     }
 
     // 只在相同范围内合并首次读取，失败不发布结果。权限和操作按钮仍逐请求计算。
     private final class ReadState {
         private final Scope scope;
+        private final Map<String, String> versions;
         private Totals totals;
         private final Object keyLock = new Object();
         private volatile List<FlowKey> keys;
         private boolean searchable;
         private boolean oversized;
 
-        ReadState(Scope scope) {
+        ReadState(Scope scope, Map<String, String> versions) {
             this.scope = scope;
+            this.versions = versions;
         }
 
         synchronized Totals totals() {
