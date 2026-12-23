@@ -30,6 +30,13 @@ public final class CashAttributionSql {
           ) cp ON true
           WHERE r.company_id=(SELECT org FROM cfg) AND NOT r.deleted
         ),
+        -- 先按公司归集一次设计垫付，避免统计信息过期时每笔付款都重扫付款和应付表。
+        design_advances AS MATERIALIZED (
+          SELECT a.id::text advance_ref, a.company_id, split_part(o.source_ref,':',1) commission_id
+          FROM fr_fin_payment a
+          JOIN fr_fin_payable o ON o.company_id=a.company_id AND o.id=a.payable_id
+          WHERE a.company_id=(SELECT org FROM cfg) AND o.source_type='design'
+        ),
         payment_context AS (
           SELECT m.*, q.book_id,
                  COALESCE(NULLIF(trim(q.category),''), CASE WHEN q.source_type='manual'
@@ -44,14 +51,13 @@ public final class CashAttributionSql {
           FROM fr_fin_payment m
           LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id
           LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
-          LEFT JOIN fr_fin_payment advance ON q.source_type='reimbursement'
-            AND advance.company_id=q.company_id AND advance.id::text=q.source_ref
-          LEFT JOIN fr_fin_payable original ON original.company_id=advance.company_id AND original.id=advance.payable_id
+          LEFT JOIN design_advances original ON q.source_type='reimbursement'
+            AND original.company_id=q.company_id AND original.advance_ref=q.source_ref
           LEFT JOIN LATERAL (
             SELECT min(p.id) project_id FROM fr_eng_project p
             WHERE p.company_id=m.company_id AND
               ((q.source_type='design' AND p.source_commission_id::text=split_part(q.source_ref,':',1))
-               OR (original.source_type='design' AND p.source_commission_id::text=split_part(original.source_ref,':',1))
+               OR p.source_commission_id::text=original.commission_id
                OR (q.source_type='performance' AND q.source_ref LIKE 'perf-commission:contract:%'
                    AND p.sale_contract_id::text=split_part(q.source_ref,':',3)))
             HAVING count(*)=1
