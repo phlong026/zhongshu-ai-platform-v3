@@ -96,12 +96,14 @@ def stage(pkg, archive, tree, web_tree, previous):
                      flyway=previous["flyway"], prefix=prefix)
     prepare.prepare(args)
     shutil.copyfile(EXECUTOR, root / "release_executor.py")
+    shutil.copyfile(BASE / "bridge.py", root / "bridge.py")
     save(root / "cloud-source.json", pkg)
     return root
 
 
 def run_executor(root, action):
-    raw = command(["/usr/bin/python3", "-I", "-B", str(root / "release_executor.py"), action], timeout=420)
+    raw = command(["/usr/bin/python3", "-I", "-B", str(root / "release_executor.py"), action],
+                  timeout=900 if action == "deploy" else 420)
     return json.loads(raw)
 
 
@@ -128,30 +130,51 @@ def confirm(api, pkg, key, mode):
          "obsolete_approval")
 
 
-def activate(api, pkg, root, key, mode="deploy"):
-    run_executor(root, "preflight")
+def manual(reason):
+    return {"status": "manual_release_required", "reason": reason}
+
+
+def activate(api, pkg, root, key, mode="deploy", previous=None):
+    before = run_executor(root, "preflight")
+    if mode == "auto_deploy":
+        manifest = json.loads((root / "manifest.json").read_bytes())
+        if not before["jar_sha256"] == previous["old_jar"] == manifest["jar_sha256"]:
+            return manual("candidate_jar_changed")
     pair = (pkg["frontend"], pkg["backend"])
     need(src.heads(api) == pair, "stale_heads")
     backup(root)
     confirm(api, pkg, key, mode)
+    if previous is not None:
+        need(live() == previous, "predecessor_changed")
     once(key)
     result = run_executor(root, "deploy")
     need(result["source"] == pkg["backend"] and result["main_merge_commit"] == pkg["frontend"]
          and result["health"]["readiness"] == "UP", "cutover_unconfirmed")
-    need(live()["backend"] == pkg["backend"], "runtime_mismatch")
+    current = live()
+    need((current["frontend"], current["backend"]) == pair, "runtime_mismatch")
     return {"status": "deployed", "release": root.name}
 
 
-def upload(api, pkg, lite, key, mode="wechat"):
+def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
     if not WX.is_file():
         return {"status": "wechat_pending", "reason": "wechat_credentials_missing"}
     if not UPLOAD.is_file():
         return {"status": "wechat_pending", "reason": "isolated_sdk_review_required"}
+    # A backend pairing receipt cannot stand in for a successful WeChat upload.
+    baseline = STATE / "wechat-last-upload.json"
+    frontend = pkg["frontend"]
+    if mode == "auto_wechat":
+        if backend_risk != "none":
+            return manual("wechat_backend_mismatch")
+        previous = json.loads(baseline.read_bytes()) if baseline.is_file() else {}
+        if previous.get("status") != "wechat_uploaded" or not prepare.hex_value(previous.get("frontend"), 40):
+            return manual("wechat_baseline_missing")
+        if classification(api, "main", previous["frontend"], frontend) != "auto":
+            return manual("cumulative_changes_require_approval")
     # The worker is a separate, unprivileged service. Its credentials and dependencies
     # are never loaded into the GitHub client, nor is project code run by this service.
     spool = STATE / "wechat"
     spool.mkdir(mode=0o700, exist_ok=True)
-    frontend = pkg["frontend"]
     with tempfile.TemporaryDirectory(dir=spool) as temp:
         archive = Path(temp) / "project.tar.gz"
         api.copy("https://codeload.github.com/" + src.REPO + "/tar.gz/" + frontend,
@@ -162,7 +185,8 @@ def upload(api, pkg, lite, key, mode="wechat"):
             entry.chmod(0o755 if entry.is_dir() else 0o644)
         project.chmod(0o755)
         need(src.heads(api) == (frontend, pkg["backend"]), "stale_wechat")
-        need(classification(api, "backend-main", live()["backend"], pkg["backend"]) in ("none", "control"),
+        compatible = ("none",) if mode == "auto_wechat" else ("none", "control")
+        need(classification(api, "backend-main", live()["backend"], pkg["backend"]) in compatible,
              "wechat_backend_mismatch")
         version = datetime.now(timezone.utc).strftime("1.0.%Y%m%d.%H%M%S")
         confirm(api, pkg, key, mode)
@@ -179,6 +203,7 @@ def upload(api, pkg, lite, key, mode="wechat"):
             timeout=230)
         result = json.loads(output)
         need(result["status"] == "uploaded" and result["frontend"] == frontend, "wechat_unconfirmed")
+        save(baseline, dict(status="wechat_uploaded", frontend=frontend, request=key, version=version))
         return {"status": "wechat_uploaded", "version": version, "files": count}
 
 
@@ -197,14 +222,21 @@ def intent(api, pair, now, consumed, since=0):
         mode, run = chosen
         if mode != "preflight":
             reviews = api.get("actions/runs/%d/approvals" % row["id"])
-            if not reviews and row.get("event") == "workflow_run":
-                return None  # A documentation or infrastructure change has no approval job.
-            need(src.approved(reviews), "owner_approval_missing")
+            if reviews == [] and row.get("event") == "workflow_run":
+                if not src.auto_display(api, row):
+                    return None  # Documentation or infrastructure changes may skip both jobs.
+                mode = "auto_" + mode
+            else:
+                need(src.approved(reviews), "owner_approval_missing")
             source = api.get("actions/runs/%d" % run)
             completed = datetime.fromisoformat(source["updated_at"].replace("Z", "+00:00")).timestamp()
             need(completed <= created, "candidate_rebuilt_after_request")
             if row["event"] == "workflow_run":
-                need([source["head_branch"], source["head_sha"]] == row["display_title"].split()[3:],
+                need(source["id"] == run and source["path"] == src.PAIR and source["event"] == "push"
+                     and (not mode.startswith("auto_") or source["run_attempt"] == 1)
+                     and source["repository"]["id"] == source["head_repository"]["id"] == src.REPO_ID
+                     and source["status"] == "completed" and source["conclusion"] == "success"
+                     and [source["head_branch"], source["head_sha"]] == row["display_title"].split()[3:],
                      "wrong_queue_source")
         return mode, run, "request-" + str(row["id"])
     return None
@@ -216,7 +248,8 @@ def classification(api, branch, before, after):
     compare = api.get("compare/" + before + "..." + after)
     need(compare["status"] == "ahead", "not_descendant")
     files = compare["files"]
-    if not files or len(files) >= 300 or any(x["status"] not in ("added", "modified") for x in files):
+    if not files or len(files) >= 300 or any(
+            x["status"] not in ("added", "modified") or "previous_filename" in x for x in files):
         return "manual"
     paths = {x["filename"] for x in files}
     # First install changes the deployment tools without changing the live API.
@@ -226,15 +259,8 @@ def classification(api, branch, before, after):
         return "control"
     import policy
     result = policy.classify(branch, paths)
-    if result == "manual":
-        return result
-    for revision in (before, after):
-        tree = api.get("git/trees/" + revision + "?recursive=1")
-        if tree["truncated"]:
-            return "manual"
-        modes = {x["path"]: x["mode"] for x in tree["tree"]}
-        if any(modes.get(p) != "100644" for p in paths if revision == after or p in modes):
-            return "manual"
+    if result == "manual" or not src.modified_blobs(api, before, after, files):
+        return "manual"
     return result
 
 
@@ -283,16 +309,20 @@ def reconcile(api):
     previous = live()
     mini = classification(api, "main", previous["frontend"], pair[0])
     backend = classification(api, "backend-main", previous["backend"], pair[1])
-    mode, _, key = selected or (choose(mini, backend), pkg["run"], pair_key)
+    intent_mode, _, key = selected or (choose(mini, backend), pkg["run"], pair_key)
+    mode = intent_mode.removeprefix("auto_")
     meta = dict(pkg, mode=mode, request=key, at=timestamp(), mini_risk=mini, backend_risk=backend)
+    if mode != intent_mode:
+        meta["authorization"] = "auto-display"
+    manual_deploy = intent_mode == "auto_deploy" and (backend != "auto" or mini not in ("none", "auto"))
     if mode == "unchanged":
         save(pair_path, dict(meta, status="unchanged"))
         return dict(meta, status="unchanged")
     need(not (STATE / (key + ".started")).exists() and not (STATE / (key + "-wechat.started")).exists(),
          "manual_reconciliation_required")
-    if mode == "wechat":
+    if intent_mode == "wechat":
         need(backend in ("none", "control"), "production_backend_differs")
-    if mode in ("deploy", "combined"):
+    if mode in ("deploy", "combined") and not manual_deploy:
         need(previous["backend"] != pair[1], "backend_already_active")
     with tempfile.TemporaryDirectory(dir=STATE) as temp:
         archive = delivery(api, pkg, temp, prior)
@@ -300,15 +330,18 @@ def reconcile(api):
         root = stage(pkg, archive, tree, web_tree, previous)
         try:
             result = {"status": "preflight_passed"}
-            if mode in ("deploy", "combined"):
-                result = activate(api, pkg, root, key, mode)
+            if manual_deploy:
+                run_executor(root, "preflight")
+                result = manual("cumulative_changes_require_approval")
+            elif mode in ("deploy", "combined"):
+                result = activate(api, pkg, root, key, intent_mode, previous)
                 result["backend_status"] = result["status"]
             else:
                 run_executor(root, "preflight")
             if mode in ("combined", "wechat"):
                 if mode == "combined":
                     save(STATE / (key + ".backend.json"), dict(meta, **result))
-                result.update(upload(api, pkg, archive, key, mode))
+                result.update(upload(api, pkg, archive, key, intent_mode, backend))
                 result["wechat_status"] = result["status"]
         finally:
             # Never clean a directory once an actual cutover might have started.
