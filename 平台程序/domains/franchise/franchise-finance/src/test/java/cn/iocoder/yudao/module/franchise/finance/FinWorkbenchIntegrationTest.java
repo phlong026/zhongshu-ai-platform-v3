@@ -157,7 +157,7 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
  private void runProcurementProjection(java.util.function.Consumer<MaterialProcurementTodoProjectionFixture> scenario){
   // Temporary engineering fixtures share one JDBC connection and leave no data for other tests.
   new TransactionTemplate(transactions).executeWithoutResult(status -> {
-   scenario.accept(new MaterialProcurementTodoProjectionFixture(jdbc));
+   scenario.accept(new MaterialProcurementTodoProjectionFixture(jdbc,workbench));
    status.setRollbackOnly();
   });
  }
@@ -710,6 +710,67 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   assertThat(rejected.get()).isEqualTo(1);
   assertThat(companyAmount("received_cents")).isEqualTo(6000);
  }
+
+ @Test void deskOnlyShowsCurrentStoreOpenBalancesAndLeadCorrections() throws Exception {
+  var controller=new cn.iocoder.yudao.module.franchise.finance.controller.admin.FinWorkbenchController(workbench,currentPost);
+  var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+  var day=LocalDate.now();
+  long payment=workbench.register(post,"desk-part",new FinWorkbenchService.EntryCommand(
+      "company","expense","运费","运输",10000,day,"供应商","公司账户",null,null,"COMPANY",null,null,null,3000L));
+  long receipt=workbench.register(post,"desk-receipt",new FinWorkbenchService.EntryCommand(
+      "company","receipt","原收款","其他收款",5000,day,"业主","公司账户",null,null,null,null,null));
+  long correction=IdWorker.getId();
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,reason,operator_user_id,date,
+        void_reason,void_by_user_id,voided_at)
+      VALUES(?,?,?,1000,'已作废','退回',?,?,'更正重登',?,now())
+      """,correction,post.orgId(),receipt,post.userId(),day,post.userId());
+  assertThatThrownBy(()->workbench.desk(fixture.post(post.orgId(),"sales",null))).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+  var result=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/desk",Map.of());
+  assertThat(result.path("payables")).hasSize(1);
+  assertThat(result.at("/payables/0/paidCents").asLong()).isEqualTo(3000);
+  assertThat(result.at("/payables/0/remainingCents").asLong()).isEqualTo(7000);
+  assertThat(result.path("corrections")).isEmpty();
+  currentPost.use(fixture.post(post.orgId(),"finance-lead",null));
+  var lead=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/desk",Map.of());
+  assertThat(lead.at("/corrections/0/id").asText()).isEqualTo(Long.toString(correction));
+  currentPost.use(fixture.post(fixture.store().orgId(),"finance-lead",null));
+  var other=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/desk",Map.of("orgId",Long.toString(post.orgId())));
+  assertThat(other.path("payables")).isEmpty();
+  assertThat(other.path("corrections")).isEmpty();
+  currentPost.use(post);
+  jdbc.update("UPDATE fr_fin_payment SET pending_link_cents=500,link_status='PENDING_LINK' WHERE id=?",payment);
+  jdbc.update("""
+      INSERT INTO fr_fin_refund(id,company_id,payment_id,amount_cents,refund_direction,reason,operator_user_id,date)
+      VALUES(?,?,?,800,'expense','退回',?,?)
+      """,IdWorker.getId(),post.orgId(),payment,post.userId(),day);
+  var returned=(com.fasterxml.jackson.databind.JsonNode)pairedGet(mvc,"/desk",Map.of());
+  assertThat(returned.at("/payables/0/remainingCents").asLong()).isEqualTo(7800);
+  // 设计应付的来源不可变，每种来源使用独立原单。
+  for (String type : java.util.List.of("design","performance")) {
+   long payableId=IdWorker.getId();
+   String sourceRef=type.equals("design")?"321:1:FULL":"perf-commission:contract:123";
+   jdbc.update("""
+       INSERT INTO fr_fin_payable(id,company_id,stage,total_cents,recipient,status,source_type,source_ref)
+       VALUES(?,?,?,10000,'收款方','进行中',?,?)
+       """,payableId,post.orgId(),type.equals("design")?"FULL":"performance",
+       type,sourceRef);
+   jdbc.update("""
+       INSERT INTO fr_fin_payment(id,company_id,payable_id,amount_cents,operator_user_id,pay_date)
+       VALUES(?,?,?,2200,?,?)
+       """,IdWorker.getId(),post.orgId(),payableId,post.userId(),day);
+   assertThat(workbench.desk(post).payables()).filteredOn(row->Long.toString(payableId).equals(row.get("id")))
+       .singleElement().satisfies(row->assertThat(row).containsEntry("sourceType",type)
+           .containsEntry("sourceRef",sourceRef).containsEntry("paidCents",2200L)
+           .containsEntry("remainingCents",7800L).containsEntry("canPay",true));
+  }
+ }
+
+ @Test void financeDeskPageReads() throws Exception {
+  String client=System.getProperty("finance.desk.client");
+  if(client!=null) FinanceDeskBenchmark.run(client,post,currentPost,jdbc,workbench,context);
+ }
+ @Resource org.springframework.context.ApplicationContext context;
 
  @Test void pairedLedgerBusinessResponses() throws Exception {
   LocalDate date=LocalDate.now();

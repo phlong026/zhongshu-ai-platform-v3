@@ -74,6 +74,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class FinancePageHttpContractTest {
 
     @Test
+    void deskRequiresFinanceQueryEvenWithRegistrationPermission() {
+        String path="/franchise/finance/workbench/desk";
+        context.withBean(FinWorkbenchController.class).run(ctx->{
+            var http=MockMvcBuilders.standaloneSetup(ctx.getBean(FinWorkbenchController.class)).build();
+            when(directory.roleHasPermission("finance","franchise:fin:register")).thenReturn(true);
+            when(directory.roleHasPermission("finance","franchise:fin:query")).thenReturn(false);
+            assertThatThrownBy(()->http.perform(get(path))).hasRootCauseInstanceOf(AccessDeniedException.class);
+            when(directory.roleHasPermission("finance","franchise:fin:query")).thenReturn(true);
+            http.perform(get(path)).andExpect(status().isOk());
+            verify(ctx.getBean(cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class)).desk(FINANCE);
+        });
+    }
+
+    @Test
     void receiptAccountPermissionsDirectoryAndVersionSpecificWriteRoute() {
         String path="/franchise/finance/workbench/receipt-accounts",id="9223372036854775800";
         context.withBean(FinReceiptAccountService.class,()->mock(FinReceiptAccountService.class))
