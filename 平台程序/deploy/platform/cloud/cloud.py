@@ -12,6 +12,7 @@ import tempfile
 import time
 import uuid
 
+QUEUE_MODES = ("auto_release", "schema_release")
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE))
 import github_source as src
@@ -160,7 +161,7 @@ def restricted_app_role():
 
 def activate(api, pkg, root, key, mode="deploy", previous=None):
     before = run_executor(root, "preflight")
-    if mode == "auto_deploy":
+    if mode in QUEUE_MODES:
         # Preflight authenticates the candidate against its manifest and compares
         # packaged migrations. Its returned digest belongs to the running predecessor.
         need(before["jar_sha256"] == previous["old_jar"], "predecessor_changed")
@@ -244,15 +245,13 @@ def run_upload(project, frontend, version, key):
     return json.loads(output)
 
 
-def wechat_status(frontend, mode, backend_risk):
+def wechat_status(frontend):
     if not WX.is_file():
         return {"status": "wechat_pending", "reason": "wechat_credentials_missing"}
     if not UPLOAD.is_file():
         return {"status": "wechat_pending", "reason": "isolated_sdk_review_required"}
     # A backend pairing receipt cannot stand in for a successful WeChat upload.
     baseline = STATE / "wechat-last-upload.json"
-    if mode == "auto_wechat" and backend_risk not in ("none", "control"):
-        return manual("wechat_backend_mismatch")
     previous = json.loads(baseline.read_bytes()) if baseline.is_file() else {}
     if previous.get("status") == "wechat_uploaded" and previous.get("frontend") == frontend:
         # Older successful receipts predate the robot field. Never infer it or replay an upload.
@@ -274,9 +273,9 @@ def prepare_wechat(api, pkg, lite, key, temp):
     return project, transfer
 
 
-def upload(api, pkg, lite, key, mode="wechat", backend_risk=None, *, prepared=None):
+def upload(api, pkg, lite, key, mode="wechat", *, prepared=None):
     frontend = pkg["frontend"]
-    status = wechat_status(frontend, mode, backend_risk)
+    status = wechat_status(frontend)
     if status:
         return status
     # The worker is a separate, unprivileged service. Its credentials and dependencies
@@ -288,8 +287,9 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None, *, prepared=No
         project.chmod(0o755)
         need(src.heads(api) == (frontend, pkg["backend"]), "stale_wechat")
         compatible = ("none", "control")
-        need(classification(api, "backend-main", live()["backend"], pkg["backend"]) in compatible,
-             "wechat_backend_mismatch")
+        risk = classification(api, "backend-main", live()["backend"], pkg["backend"],
+                              automatic=mode in QUEUE_MODES)
+        need(risk in compatible, "wechat_backend_mismatch")
         version = datetime.now(timezone.utc).strftime("1.0.%Y%m%d.%H%M%S")
         confirm(api, pkg, key, mode)
         need(available_kib() >= 9 * 1024**2, "wechat_memory_low")
@@ -306,39 +306,69 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None, *, prepared=No
         return receipt
 
 
-def intent(api, pair, now, consumed, since=0):
-    # Only the newest relevant request may run. Never fall back to an older approval.
-    runs = api.get("actions/runs?branch=main&head_sha=" + pair[0] + "&per_page=50")["workflow_runs"]
+def latest_request(api, runs, pair):
+    # Queue IDs follow completion order. A slower build from the first merge
+    # cannot supersede the current pair or revive a previous manual approval.
+    queued = []
+    seen_queue = False
     for row in sorted(runs, key=lambda r: r["id"], reverse=True):
         if row["path"] != src.CONTROL:
             continue
-        created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp()
-        if created < since or not 0 <= now - created <= 7200 or row["id"] in consumed:
-            return None
+        if row.get("event") != "workflow_run":
+            if not seen_queue:
+                return row
+            break
+        seen_queue = True
         chosen = src.request(row, *pair)
-        if not chosen:
-            return None
-        mode, run = chosen
-        if mode != "preflight":
-            reviews = api.get("actions/runs/%d/approvals" % row["id"])
-            if reviews == [] and row.get("event") == "workflow_run":
-                if not src.auto_job(api, row, mode):
-                    return None  # Documentation or infrastructure changes may skip both jobs.
-                mode = "auto_" + mode
-            else:
-                need(src.approved(reviews), "owner_approval_missing")
-            source = api.get("actions/runs/%d" % run)
-            completed = datetime.fromisoformat(source["updated_at"].replace("Z", "+00:00")).timestamp()
-            need(completed <= created, "candidate_rebuilt_after_request")
-            if row["event"] == "workflow_run":
-                need(source["id"] == run and source["path"] == src.PAIR and source["event"] == "push"
-                     and (not mode.startswith("auto_") or source["run_attempt"] == 1)
-                     and source["repository"]["id"] == source["head_repository"]["id"] == src.REPO_ID
-                     and source["status"] == "completed" and source["conclusion"] == "success"
-                     and [source["head_branch"], source["head_sha"]] == row["display_title"].split()[3:],
-                     "wrong_queue_source")
-        return mode, run, "request-" + str(row["id"])
-    return None
+        if chosen:
+            queued.append((chosen[1], row["id"], row))
+    if not queued:
+        return None
+    newest = max(queued)[2]
+    # Only the backend event can hold a schema approval for this exact pair.
+    # A concurrent frontend check cannot authorize or discard that decision.
+    if newest["display_title"].split()[3] == "main":
+        for _, number, row in queued:
+            if row["display_title"].split()[3] == "backend-main" and src.approved(
+                    api.get(f"actions/runs/{number}/approvals")):
+                return row
+    return newest
+
+
+def intent(api, pair, now, consumed, since=0):
+    runs = api.get("actions/runs?branch=main&head_sha=" + pair[0] + "&per_page=50")["workflow_runs"]
+    row = latest_request(api, runs, pair)
+    if not row:
+        return None
+    created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp()
+    if created < since or not 0 <= now - created <= 7200 or row["id"] in consumed:
+        return None
+    chosen = src.request(row, *pair)
+    if not chosen:
+        return None
+    mode, run = chosen
+    if mode != "preflight":
+        reviews = api.get("actions/runs/%d/approvals" % row["id"])
+        if reviews == [] and row.get("event") == "workflow_run":
+            if not src.queue_job(api, row, mode):
+                return None
+            mode = "auto_release"
+        else:
+            need(src.approved(reviews), "owner_approval_missing")
+            if row.get("event") == "workflow_run":
+                need(src.queue_job(api, row, mode, schema_approved=True), "invalid_schema_approval")
+                mode = "schema_release"
+        source = api.get("actions/runs/%d" % run)
+        completed = datetime.fromisoformat(source["updated_at"].replace("Z", "+00:00")).timestamp()
+        need(completed <= created, "candidate_rebuilt_after_request")
+        if row["event"] == "workflow_run":
+            need(source["id"] == run and source["path"] == src.PAIR and source["event"] == "push"
+                 and source["run_attempt"] == 1
+                 and source["repository"]["id"] == source["head_repository"]["id"] == src.REPO_ID
+                 and source["status"] == "completed" and source["conclusion"] == "success"
+                 and [source["head_branch"], source["head_sha"]] == row["display_title"].split()[3:],
+                 "wrong_queue_source")
+    return mode, run, "request-" + str(row["id"])
 
 
 def reviewed_restore(item):
@@ -348,20 +378,23 @@ def reviewed_restore(item):
             and item["status"] == "modified" and "previous_filename" not in item)
 
 
-def classification(api, branch, before, after, *, auto_deploy=False):
+def classification(api, branch, before, after, *, automatic=False):
     if before == after:
         return "none"
     compare = api.get("compare/" + before + "..." + after)
     need(compare["status"] == "ahead", "not_descendant")
     files = compare["files"]
-    if auto_deploy:
+    if automatic:
         import policy
-        if (branch != "backend-main" or not files or len(files) >= 300
-                or not src.merged_backend(api, before, after)
-                or policy.backend_release([item for item in files if not reviewed_restore(item)]) != "auto"
-                or not policy.verified_files(before, after, files, api.get)):
-            return "manual"
-        return "auto"
+        need(len(files) < 300 and src.merged_prs(api, branch, before, after)
+             and policy.verified_files(before, after, files, api.get, branch), "unverified_cumulative_changes")
+        if branch == "main":
+            changed = any(policy.application_path(branch, path) for item in files
+                          for path in (item["filename"], item.get("previous_filename", "")))
+            return "auto" if changed else "control"
+        tier = policy.backend_release([item for item in files if not reviewed_restore(item)])
+        need(tier in ("none", "auto", "manual"), "unverified_database_changes")
+        return "control" if tier == "none" else tier
     if not files or len(files) >= 300 or any(
             x["status"] not in ("added", "modified") or "previous_filename" in x for x in files):
         return "manual"
@@ -384,6 +417,28 @@ def classification(api, branch, before, after, *, auto_deploy=False):
     return result
 
 
+def release_plan(api, pair, previous, *, schema_approved=False):
+    # A paired frontend SHA in an API deployment says nothing about WeChat.
+    path = STATE / "wechat-last-upload.json"
+    if path.is_file():
+        receipt = json.loads(path.read_bytes())
+        need(receipt.get("status") == "wechat_uploaded" and prepare.hex_value(receipt.get("frontend"), 40),
+             "invalid_wechat_receipt")
+        mini = classification(api, "main", receipt["frontend"], pair[0], automatic=True)
+    else:
+        # First upload still needs verified history from the trusted production pair.
+        classification(api, "main", previous["frontend"], pair[0], automatic=True)
+        mini = "auto"
+    backend = classification(api, "backend-main", previous["backend"], pair[1], automatic=True)
+    if backend == "manual" and not schema_approved:
+        mode = "preflight"
+    elif backend in ("auto", "manual"):
+        mode = "combined" if mini == "auto" else "deploy"
+    else:
+        mode = "wechat" if mini == "auto" else "unchanged"
+    return mode, mini, backend
+
+
 def choose(mini, backend):
     # Path classification may skip a build. It never grants production permission.
     return "unchanged" if mini == backend == "none" else "preflight"
@@ -401,7 +456,8 @@ def delivery(api, pkg, temp, prior, *, previous=None, stats=None):
     # Bound disk use to one cached bundle. Even a cache hit must pass all source checks.
     cache = STATE / "delivery.zip"
     last = STATE / "last-transfer.json"
-    same = prior and prior.get("digest") == pkg["digest"] and prior.get("index") == pkg.get("index")
+    same = (prior and prior.get("status") != "unchanged" and prior.get("digest") == pkg["digest"]
+            and prior.get("index") == pkg.get("index"))
     # A transfer is not an approval. A blocked preflight can reuse bytes, but must run again.
     if not same and "index" in pkg and last.is_file():
         same = json.loads(last.read_bytes())["package"] == pkg
@@ -437,35 +493,53 @@ def reconcile(api):
     pair_path = STATE / (pair_key + ".json")
     prior = json.loads(pair_path.read_bytes()) if pair_path.exists() else None
     consumed = set()
-    if prior and prior["request"].startswith("request-"):
+    retry = (prior and prior.get("authorization") in ("auto-release", "schema-approved")
+             and prior["status"] == "wechat_pending"
+             and WX.is_file() and UPLOAD.is_file())
+    if prior and not retry and prior["request"].startswith("request-"):
         consumed.add(int(prior["request"].split("-")[1]))
     selected = intent(api, pair, time.time(), consumed, GH.stat().st_mtime)
-    if prior and (not selected or selected[2] == prior["request"]):
+    if prior and (not selected or (not retry and selected[2] == prior["request"])):
         return prior
     pkg = src.candidate(api, *pair, number=selected[1] if selected else None)
     if selected and selected[0] != "preflight":
         trust.check_control(api, pair)
-    auto_deploy = bool(selected and selected[0] == "auto_deploy")
-    if auto_deploy:
+    automatic = bool(selected and selected[0] in QUEUE_MODES)
+    schema_approved = bool(selected and selected[0] == "schema_release")
+    if automatic:
         need("index" in pkg, "missing_delivery_index")
     previous = live()
-    mini = classification(api, "main", previous["frontend"], pair[0])
-    backend = classification(api, "backend-main", previous["backend"], pair[1], auto_deploy=auto_deploy)
-    intent_mode, _, key = selected or (choose(mini, backend), pkg["run"], pair_key)
-    mode = intent_mode.removeprefix("auto_")
+    if automatic:
+        mode, mini, backend = release_plan(api, pair, previous, schema_approved=schema_approved)
+    else:
+        mini = classification(api, "main", previous["frontend"], pair[0])
+        backend = classification(api, "backend-main", previous["backend"], pair[1])
+        mode = selected[0] if selected else choose(mini, backend)
+    intent_mode, _, key = selected or (mode, pkg["run"], pair_key)
     meta = dict(pkg, mode=mode, request=key, at=timestamp(), mini_risk=mini, backend_risk=backend)
-    if mode != intent_mode:
-        meta["authorization"] = "auto-wechat" if mode == "wechat" else "auto-deploy"
-    # A deploy switches only the API and admin UI. It cannot publish the paired mini program.
-    manual_deploy = auto_deploy and backend != "auto"
+    if automatic:
+        meta["authorization"] = "schema-approved" if schema_approved else "auto-release"
     if mode == "unchanged":
-        save(pair_path, dict(meta, status="unchanged"))
-        return dict(meta, status="unchanged")
-    need(not (STATE / (key + ".started")).exists() and not (STATE / (key + "-wechat.started")).exists(),
-         "manual_reconciliation_required")
-    if intent_mode == "wechat":
+        record = dict(meta, status="unchanged")
+        save(pair_path, record)
+        if selected:
+            save(STATE / (key + ".json"), record)
+        return record
+    backend_receipt = STATE / (key + ".backend.json")
+    started = STATE / (key + ".started")
+    need(not (STATE / (key + "-wechat.started")).exists(), "manual_reconciliation_required")
+    if started.exists():
+        # Retry only an unstarted upload after a proven, healthy cutover.
+        need(automatic and mode == "wechat" and backend_receipt.is_file(), "manual_reconciliation_required")
+        done = json.loads(backend_receipt.read_bytes())
+        need(done["request"] == key and done["backend_status"] == "deployed"
+             and all(done[name] == pkg[name] for name in ("frontend", "backend", "run", "digest"))
+             and previous["backend"] == pair[1] and previous["frontend"] == pair[0]
+             and previous["jar_path"].parent.name == done["release"], "manual_reconciliation_required")
+        meta.update(backend_status="deployed", release=done["release"])
+    if mode == "wechat":
         need(backend in ("none", "control"), "production_backend_differs")
-    if mode in ("deploy", "combined") and not manual_deploy:
+    if mode in ("deploy", "combined"):
         need(previous["backend"] != pair[1], "backend_already_active")
     with tempfile.TemporaryDirectory(dir=STATE) as temp:
         start = time.monotonic()
@@ -477,11 +551,11 @@ def reconcile(api):
         try:
             result = {"status": "preflight_passed"}
             # Do not start a new source transfer after the backend cutover.
-            deferred = wechat_status(pair[0], mode, backend) if mode == "combined" else None
+            deferred = wechat_status(pair[0]) if mode == "combined" else None
             prepared = None
             if mode == "combined" and not deferred:
                 prepared = prepare_wechat(api, pkg, archive, key, temp)
-            if manual_deploy:
+            if automatic and mode == "preflight":
                 run_executor(root, "preflight")
                 result = manual("cumulative_changes_require_approval")
             elif mode in ("deploy", "combined"):
@@ -489,19 +563,22 @@ def reconcile(api):
                 result["backend_status"] = result["status"]
             else:
                 run_executor(root, "preflight")
-            if mode in ("combined", "wechat"):
-                if mode == "combined":
-                    save(STATE / (key + ".backend.json"), dict(meta, **result))
-                result.update(deferred or upload(api, pkg, archive, key, intent_mode, backend, prepared=prepared))
+            if mode == "combined" and result["status"] == "deployed":
+                # Commit the backend fact before a new heads check can interrupt the upload.
+                save(backend_receipt, dict(meta, **result))
+                inflight.unlink()
+                sync_directory(STATE)
+            if mode == "wechat" or (mode == "combined" and result["status"] == "deployed"):
+                result.update(deferred or upload(api, pkg, archive, key, intent_mode, prepared=prepared))
                 result["wechat_status"] = result["status"]
         except src.Block as error:
-            if (not auto_deploy or str(error) != "migration_change_requires_manual_release"
+            if (not automatic or str(error) != "migration_change_requires_manual_release"
                     or (STATE / (key + ".started")).exists()):
                 raise
             result = manual(str(error))
         finally:
             # Never clean a directory once an actual cutover might have started.
-            if not (STATE / (key + ".started")).exists():
+            if mode not in ("deploy", "combined") or not started.exists():
                 shutil.rmtree(root)
     record = dict(meta, **result)
     save(pair_path, record)

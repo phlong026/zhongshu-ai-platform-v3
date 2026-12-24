@@ -254,11 +254,11 @@ def approved(history):
     return env.get("id") == PRODUCTION and row["state"] == "approved" and row["user"]["id"] == OWNER
 
 
-def merged_backend(api, before, after):
+def merged_prs(api, branch, before, after):
     """A later merge must not grant deployment rights to a pending direct push."""
     current = after
-    for row in api.get("activity?ref=backend-main&per_page=100"):
-        if (row["ref"] != "refs/heads/backend-main" or row["activity_type"] != "pr_merge"
+    for row in api.get(f"activity?ref={branch}&per_page=100"):
+        if (row["ref"] != "refs/heads/" + branch or row["activity_type"] != "pr_merge"
                 or row["after"] != current or row["before"] == current
                 or not re.fullmatch("[0-9a-f]{40}", row["before"])):
             return False
@@ -268,13 +268,16 @@ def merged_backend(api, before, after):
     return False
 
 
-def auto_job(api, row, mode):
-    """The two first-attempt permissions are mutually exclusive and bound to the source branch."""
+def queue_job(api, row, mode, *, schema_approved=False):
+    """Accept only the unified first-attempt marker, never an old single-branch grant."""
     if mode not in ("deploy", "wechat") or row["event"] != "workflow_run" or row["run_attempt"] != 1:
         return False
     jobs = api.listing("actions/runs/%d/attempts/1/jobs" % row["id"], "jobs")
-    expected = {"check": "success", "auto-deploy": "skipped", "auto-wechat": "skipped", "approve": "skipped"}
-    expected["auto-wechat" if mode == "wechat" else "auto-deploy"] = "success"
+    expected = {"check": "success", "auto-release": "success", "approve": "skipped"}
+    if schema_approved:
+        if mode != "deploy":
+            return False
+        expected = {"check": "success", "auto-release": "skipped", "approve": "success"}
     # The attempt-specific endpoint also covers skipped jobs which can omit run_attempt.
     return (len(jobs) == len(expected)
             and all(job["run_id"] == row["id"] and job.get("run_attempt", 1) == 1
