@@ -673,8 +673,8 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
         check.run();
         jdbc.update("UPDATE fr_fin_receipt SET name='移动后' WHERE id=?", base + 1);
         check.run();
-        assertThat(scans).containsExactly("依赖", "完整", "完整", "完整", "完整", "完整",
-                "依赖", "完整", "完整", "依赖", "完整", "完整");
+        assertThat(scans).containsExactly("依赖", "完整", "局部", "局部", "局部", "局部", "完整",
+                "依赖", "完整", "完整", "依赖", "完整", "局部", "完整");
     }
 
     @Test

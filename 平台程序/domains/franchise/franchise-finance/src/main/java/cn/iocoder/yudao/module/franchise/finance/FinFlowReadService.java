@@ -39,6 +39,17 @@ public class FinFlowReadService {
     // 退款可跨月，改名、作废或补录会改变搜索和可退额。版本覆盖本组织的关联行，
     // 不依赖时间戳精度，也不把事务号或其他组织的信息返回客户端。
     // 月内原单已带行版本，只补查退款涉及且未出现在当前流水内的原单。收付同号不能互相去重。
+    // 收款更正不改变付款、退款或其关联行集合。把可见收款单独聚合，合并后仍是原行集的计数和异或值。
+    private static final String RECEIPT_TOTALS = """
+        count(*) items,COALESCE(bit_xor(fingerprint),0) signature,COALESCE(sum(received),0) received
+        FROM (
+          SELECT id,hash_record_extended(ROW(rel,id,stamp),0) fingerprint,
+            CASE WHEN NOT internal_transfer THEN amount_cents END received
+          FROM scoped WHERE source_kind='receipt'
+        ) receipts
+        """;
+    private static final String MERGED_REVISION =
+            "md5((b.items+r.items)::text||':'||(b.signature # r.signature)::text) revision";
     private static final String VERSION = """
         , extra AS (
           SELECT origin_kind,origin_id FROM scoped WHERE source_kind='refund'
@@ -52,8 +63,7 @@ public class FinFlowReadService {
           SELECT tableoid rel,id,xmin stamp,material_id FROM fr_eng_supply
           WHERE company_id=(SELECT org FROM cfg) AND payable_id IN (SELECT payable_id FROM paid)
         ), versions AS (
-          SELECT rel,id,stamp FROM scoped WHERE source_kind='receipt'
-          UNION ALL SELECT tableoid,id,xmin FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)
+          SELECT tableoid,id,xmin FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)
             AND id IN (SELECT origin_id FROM extra WHERE origin_kind='receipt')
           UNION ALL SELECT rel,id,stamp FROM paid
           UNION ALL SELECT tableoid,id,xmin FROM fr_fin_refund WHERE company_id=(SELECT org FROM cfg)
@@ -73,11 +83,13 @@ public class FinFlowReadService {
           UNION ALL SELECT tableoid,id,xmin FROM fr_eng_material WHERE company_id=(SELECT org FROM cfg)
             AND id IN (SELECT material_id FROM supplies)
           UNION ALL SELECT rel,id,stamp FROM supplies
+        ), version_base AS (
+          SELECT count(*) items,COALESCE(bit_xor(hash_record_extended(v,0)),0) signature FROM versions v
+        ), receipt_totals AS (SELECT
+        """ + RECEIPT_TOTALS + """
         ), revision_state AS (
-          SELECT md5(count(*)::text||':'||COALESCE(bit_xor(hash_record_extended(v,0)),0)::text) revision
-          FROM versions v
-        )
-        """;
+          SELECT b.items,b.signature,r.received,
+        """ + MERGED_REVISION + " FROM version_base b CROSS JOIN receipt_totals r) ";
 
     // 一次只排序原单键。汇总无须工程名称、凭证、可退额等展示数据。
     private static final String SCOPED = """
@@ -276,7 +288,7 @@ public class FinFlowReadService {
         """ + OUTPUT;
 
     private record FlowKey(long id, String kind, boolean incoming, String text) {}
-    private record Totals(FlowSummary summary, long count) {}
+    private record Totals(FlowSummary summary, long count, long items, long signature, long otherIncome) {}
 
     private static final String PAGE = """
         , filtered AS MATERIALIZED (
@@ -316,13 +328,20 @@ public class FinFlowReadService {
         """ + OUTPUT;
     private static final String SNAPSHOT_VERSION = ", revision_state AS (SELECT ?::text revision)";
     private static final String SUMMARY = SCOPED + VERSION + """
-        SELECT totals.incoming,totals.outgoing,totals.n,v.revision
+        SELECT totals.*,v.*
         FROM revision_state v CROSS JOIN (
-          SELECT count(*) n, COALESCE(sum(amount_cents) FILTER (WHERE sign='+' AND NOT internal_transfer),0) incoming,
+          SELECT count(*) n,COALESCE(sum(amount_cents) FILTER (
+            WHERE sign='+' AND source_kind<>'receipt' AND NOT internal_transfer),0) other_income,
             COALESCE(sum(amount_cents) FILTER (WHERE sign<>'+' AND NOT internal_transfer),0) outgoing
           FROM scoped
         ) totals
         """;
+
+    private static final String RECEIPT_DELTA = SCOPED + """
+        , version_base AS (SELECT ?::bigint items,?::bigint signature),
+        flow_delta AS (SELECT bool_or(id=?) present,
+        """ + RECEIPT_TOTALS + ") SELECT r.present,r.received," + MERGED_REVISION
+            + " FROM version_base b CROSS JOIN flow_delta r";
 
     // 只有主库只读可重复读事务才能在读取标记后安全复用结果。触发器缺失或禁用时走单条 SQL。
     // 把触发器自身的版本也纳入标识，避免停用后重新启用时复用旧值。
@@ -402,7 +421,8 @@ public class FinFlowReadService {
         private final Map<String, Version> versions;
         private final Origin correction;
         private volatile Set<String> requiredBuckets;
-        private final boolean reuseDependencies;
+        private final Origin change;
+        private final Totals previous;
         private volatile Totals totals;
         private final Object keyLock = new Object();
         private volatile List<FlowKey> keys;
@@ -414,9 +434,9 @@ public class FinFlowReadService {
             this.versions = versions;
             // 触发器只为组织、编号、日期、可见性均未变的单次更正提供前驱。
             // 先确认前一份汇总已完成，避免借用尚未发布的依赖或保留历代状态。
-            Origin change = prior != null && prior.totals != null ? singleCorrection(prior.versions, versions) : null;
-            reuseDependencies = change != null;
-            if (reuseDependencies) requiredBuckets = prior.requiredBuckets;
+            change = prior != null && prior.totals != null ? singleCorrection(prior.versions, versions) : null;
+            previous = change == null ? null : prior.totals;
+            if (change != null) requiredBuckets = prior.requiredBuckets;
             correction = change != null && prior.searchable ? change : null;
             if (correction != null) keys = prior.keys;
         }
@@ -432,8 +452,12 @@ public class FinFlowReadService {
 
         synchronized Totals totals() {
             if (totals == null) {
-                if (!reuseDependencies) requiredBuckets = dependencies(scope);
-                totals = readSummary(scope.company(), scope.range());
+                if (change == null) requiredBuckets = dependencies(scope);
+                // 付款可能改挂应付，跨月或不可见原单的版本也在基数内，均须重新计算。
+                if (change != null && "receipt".equals(change.kind())) {
+                    totals = correctedReceipts(scope, change.id(), previous);
+                }
+                if (totals == null) totals = readSummary(scope.company(), scope.range());
             }
             return totals;
         }
@@ -630,10 +654,24 @@ public class FinFlowReadService {
 
     private Totals readSummary(long company, DateRange range) {
         Map<String, Object> row = jdbc.queryForMap(SUMMARY, baseArgs(company, range).toArray());
-        long incoming = ((Number) row.get("incoming")).longValue();
+        long otherIncome = ((Number) row.get("other_income")).longValue();
         long outgoing = ((Number) row.get("outgoing")).longValue();
-        FlowSummary summary = new FlowSummary(incoming, outgoing, incoming - outgoing, String.valueOf(row.get("revision")));
-        return new Totals(summary, ((Number) row.get("n")).longValue());
+        return new Totals(summary(row, otherIncome, outgoing), (long) row.get("n"),
+                (long) row.get("items"), (long) row.get("signature"), otherIncome);
+    }
+
+    private Totals correctedReceipts(Scope scope, long id, Totals previous) {
+        List<Object> args = baseArgs(scope.company(), scope.range());
+        args.addAll(List.of(previous.items(), previous.signature(), id));
+        var row = jdbc.queryForMap(RECEIPT_DELTA, args.toArray());
+        if (!Boolean.TRUE.equals(row.get("present"))) return null;
+        var summary = summary(row, previous.otherIncome(), previous.summary().outgoingCents());
+        return new Totals(summary, previous.count(), previous.items(), previous.signature(), previous.otherIncome());
+    }
+
+    private static FlowSummary summary(Map<String, Object> row, long otherIncome, long outgoing) {
+        long incoming = otherIncome + ((Number) row.get("received")).longValue();
+        return new FlowSummary(incoming, outgoing, incoming - outgoing, (String) row.get("revision"));
     }
 
     private static Map<String, Object> present(Map<String, Object> raw, String role) {
