@@ -102,7 +102,23 @@ class GateTest(unittest.TestCase):
 
     def assert_manual(self, **overrides):
         result, _ = self.release(**overrides)
-        self.assertEqual(result, {"approve": "true"})
+        expected = {"approve": "true"}
+        if overrides.get("MODE") in ("wechat", "combined") or (
+                "MODE" not in overrides and self.run_info["head_branch"] == "main"):
+            expected["wechat_source"] = "true"
+        self.assertEqual(result, expected)
+
+    def test_manual_source_only_for_verified_wechat_and_combined_requests(self):
+        for mode in ("wechat", "combined", "deploy", "preflight"):
+            request = dict(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT, BACKEND=BACK, MODE=mode)
+            output, _ = self.release(**request)
+            self.assertEqual(output.get("wechat_source"), "true" if mode in ("wechat", "combined") else None)
+            self.assertNotIn("auto_wechat", output)
+            self.assertEqual(output["approve"], "false" if mode == "preflight" else "true")
+            self.assertNotIn("wechat_source", self.release(**request, GITHUB_RUN_ATTEMPT="2")[0])
+        with self.assertRaises(ValueError):
+            self.release(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT, BACKEND=BACK,
+                         MODE="wechat", GITHUB_SHA=PREVIOUS)
 
     def test_verified_push_gets_only_its_own_marker_and_dispatch_still_needs_approval(self):
         for branch, mode in (("main", "wechat"), ("backend-main", "deploy")):
@@ -111,7 +127,7 @@ class GateTest(unittest.TestCase):
                 result, summary = self.release()
                 self.assertIn("MODE " + mode, summary)
                 if mode == "wechat":
-                    self.assertEqual(result, {"approve": "false", "auto_wechat": "true"})
+                    self.assertEqual(result, {"approve": "false", "auto_wechat": "true", "wechat_source": "true"})
                     self.assertIn("auto-wechat", summary)
                     self.assertIn("不发布正式版", summary)
                     self.assertNotIn("Approve and deploy", summary)
@@ -144,7 +160,7 @@ class GateTest(unittest.TestCase):
                 elif status == "renamed":
                     change["previous_filename"] = old[0]["path"] = "miniprogram/original.js"
                 self.diff(FRONT, change)
-                self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true"})
+                self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true", "wechat_source": "true"})
                 self.fetch.assert_called()
 
     def test_standard_wechat_merge_with_other_files_requires_complete_evidence(self):
@@ -159,7 +175,7 @@ class GateTest(unittest.TestCase):
         self.data[f"compare/{PREVIOUS}...{FRONT}"] = comparison
         self.assert_manual()
         comparison["files"].append(dict(filename=other["path"], status="added", sha=other["sha"]))
-        self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true"})
+        self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true", "wechat_source": "true"})
         comparison["files"] *= 150
         self.assert_manual()
 
@@ -287,17 +303,29 @@ class GateTest(unittest.TestCase):
             self.assertNotIn("uses:", marker)
             self.assertIn("auto_" + kind + ": ${{ steps.gate.outputs.auto_" + kind + " }}", jobs)
 
-    def test_only_auto_wechat_archives_the_verified_commit_in_the_check_job(self):
+    def test_wechat_archive_uses_a_sparse_checkout_and_the_verified_commit(self):
         yml = (Path(__file__).resolve().parents[2] / ".github/workflows/cloud-release.yml").read_text()
         check = yml.split("  check:\n", 1)[1].split("\n  auto-display:", 1)[0]
+        before_checkout = check.split("uses: actions/checkout@", 1)[0]
+        self.assertIn("git version", before_checkout)
+        self.assertIn('printf \'%s\\n\' 2.28.0 "$version" | sort -VC', before_checkout)
+        self.assertIn("sparse-checkout-cone-mode: false", check)
+        patterns = check.split("sparse-checkout: |\n")[1].split("      - name:", 1)[0].split()
+        self.assertEqual(patterns, ["/.gitattributes", "/scripts/team/policy.py",
+                                    "/scripts/team/release_gate.py", "/miniprogram/", "/project.config.json"])
         steps = check.split("run: python3 -I -B scripts/team/release_gate.py", 1)[1]
         self.assertEqual(steps.count("      - name: "), 2)
         archive, upload = (steps + "\n").split("      - name: ")[1:]
         for step in (archive, upload):
-            self.assertIn("if: steps.gate.outputs.auto_wechat == 'true'", step)
+            self.assertIn("if: steps.gate.outputs.wechat_source == 'true'", step)
             self.assertNotIn("GH_TOKEN", step)
-        self.assertIn('git archive --format=tar.gz --prefix="zhongshu-ai-platform-v3-${GITHUB_SHA}/" '
-                      '"$GITHUB_SHA" -- miniprogram project.config.json > "$RUNNER_TEMP/wechat-source.tar.gz"', archive)
+        self.assertNotIn("git archive", archive)
+        for field in ("shell: bash", 'GIT_NO_LAZY_FETCH: "1"',
+                      'git diff --quiet "$GITHUB_SHA" -- miniprogram project.config.json',
+                      'git ls-tree -rz --name-only "$GITHUB_SHA" -- miniprogram project.config.json |',
+                      'tar --null --no-recursion --transform="s,^,zhongshu-ai-platform-v3-${GITHUB_SHA}/,"',
+                      '-czf "$RUNNER_TEMP/wechat-source.tar.gz" -T -'):
+            self.assertIn(field, archive)
         self.assertIn("uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4", upload)
         for field in ("name: wechat-source", "path: ${{ runner.temp }}/wechat-source.tar.gz",
                       "if-no-files-found: error", "retention-days: 1", "compression-level: 0"):
