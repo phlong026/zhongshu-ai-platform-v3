@@ -41,7 +41,27 @@ public final class EngPaymentDates {
     }
 
     public static boolean formalRoof(StageBalance stage) {
-        return stage.stageId()!=null && "LEGACY_TOPPING".equals(stage.trigger()) && !stage.afterDelivery();
+        return stage.stageId()!=null && ("LEGACY_TOPPING".equals(stage.trigger()) || "ON_TOPPING".equals(stage.trigger())) && !stage.afterDelivery();
+    }
+
+    public static boolean formalWorkEvent(StageBalance stage) {
+        return formalRoof(stage) || stage.stageId()!=null && "ON_START".equals(stage.trigger()) && !stage.afterDelivery();
+    }
+
+    public static LocalDate formalWorkDate(JdbcTemplate jdbc,long org,long project,Long contract,
+            Integer version,String trigger,LocalDate today) {
+        if (!"ON_START".equals(trigger)) return formalRoofDate(jdbc,org,project,contract,version,today);
+        if (contract==null || version==null) return null;
+        return jdbc.query("""
+                SELECT p.actual_start_at FROM fr_eng_project p
+                JOIN fr_sale_contract c ON c.id=p.sale_contract_id AND c.company_id=p.company_id AND c.customer_id=p.customer_id
+                  AND c.status='SIGNED' AND NOT c.deleted AND c.payment_plan_version=p.payment_plan_version
+                WHERE p.company_id=? AND p.id=? AND c.id=? AND c.payment_plan_version=?
+                  AND p.parent_project_id IS NULL AND p.source_type IN ('HANDOVER','MANUAL')
+                  AND p.actual_start_at BETWEEN c.signed_date AND ?
+                  AND NOT EXISTS(SELECT 1 FROM fr_eng_project other WHERE other.company_id=p.company_id AND other.sale_contract_id=c.id
+                    AND other.parent_project_id IS NULL AND other.source_type IN ('HANDOVER','MANUAL') AND other.id<>p.id)
+                """,rs->rs.next()?rs.getObject(1,LocalDate.class):null,org,project,contract,version,today);
     }
 
     // A historical plan date cannot prove that this contract's current project actually topped out.
@@ -122,7 +142,7 @@ public final class EngPaymentDates {
     // Also controls the existing arrival-evidence form: physical completion and eligibility to remind are different.
     public static boolean waitingForWork(StageBalance stage,List<FrEngPlanNodeDO> nodes) {
         String t=stage.trigger();
-        return ("NODE_COMPLETED".equals(t) || "ON_FINISH".equals(t) || "LEGACY_TOPPING".equals(t)
+        return ("ON_START".equals(t) || "ON_TOPPING".equals(t) || "NODE_COMPLETED".equals(t) || "ON_FINISH".equals(t) || "LEGACY_TOPPING".equals(t)
                 || t==null && ("CAP_DONE".equals(stage.stage()) || "TOPPING".equals(stage.stage())))
                 && ordinaryDue(t,stage.stage(),stage.nodeIndex(),stage.dueDate(),nodes,false)==null;
     }

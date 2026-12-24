@@ -69,7 +69,7 @@ public class ContractReceivableTodoProvider implements TodoProvider {
                 JOIN fr_customer customer ON customer.id = c.customer_id AND customer.company_id = c.company_id
                 WHERE s.company_id = ? AND c.status = 'SIGNED' AND NOT c.deleted AND c.signed_date <= ?
                   AND NOT s.deleted AND s.plan_version = c.payment_plan_version
-                  AND s.trigger_type IN ('ON_SIGN', 'DATE', 'MANUAL', 'BEFORE_START', 'NODE_COMPLETED', 'ON_FINISH', 'LEGACY_TOPPING')
+                  AND s.trigger_type IN ('ON_SIGN', 'DATE', 'MANUAL', 'BEFORE_START', 'ON_START', 'ON_TOPPING', 'NODE_COMPLETED', 'ON_FINISH', 'LEGACY_TOPPING')
                   AND s.status IN ('PENDING','OPEN','SETTLED') AND s.amount_cents > 0
                   AND NOT EXISTS (
                       SELECT 1 FROM fr_sale_collection_declaration d
@@ -88,14 +88,15 @@ public class ContractReceivableTodoProvider implements TodoProvider {
                     WHEN e.trigger_type IN ('DATE','MANUAL') THEN e.due_date
                     WHEN e.trigger_type = 'BEFORE_START' AND (p.prepared_at AT TIME ZONE 'Asia/Shanghai')::date >= e.signed_date
                         THEN (p.prepared_at AT TIME ZONE 'Asia/Shanghai')::date
-                    WHEN e.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING') THEN node.completion_date
+                    WHEN e.trigger_type = 'ON_START' AND p.actual_start_at >= e.signed_date THEN p.actual_start_at
+                    WHEN e.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING','ON_TOPPING') THEN node.completion_date
                     WHEN e.trigger_type = 'ON_FINISH' THEN finish.completion_date
                 END AS due_on
                 FROM eligible e
                 LEFT JOIN LATERAL (
                     SELECT MIN(p0.id) AS id
                     FROM fr_eng_project p0
-                    WHERE (e.after_delivery IS TRUE OR e.trigger_type IN ('BEFORE_START','NODE_COMPLETED','ON_FINISH','LEGACY_TOPPING'))
+                    WHERE (e.after_delivery IS TRUE OR e.trigger_type IN ('BEFORE_START','ON_START','ON_TOPPING','NODE_COMPLETED','ON_FINISH','LEGACY_TOPPING'))
                       AND p0.company_id = e.company_id AND p0.sale_contract_id = e.contract_id
                       AND p0.parent_project_id IS NULL AND p0.source_type IN ('HANDOVER','MANUAL')
                     HAVING COUNT(*) = 1
@@ -111,8 +112,8 @@ public class ContractReceivableTodoProvider implements TodoProvider {
                     FROM fr_eng_plan_node n
                     WHERE n.company_id = p.company_id AND n.project_id = p.id AND p.actual_start_at >= e.signed_date
                       AND (e.trigger_type = 'NODE_COMPLETED' AND n.node_index = e.trigger_node_index
-                        OR e.trigger_type = 'LEGACY_TOPPING' AND n.milestone = 'TOPPING')
-                ) node ON e.after_delivery IS NOT TRUE AND e.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING')
+                        OR e.trigger_type IN ('LEGACY_TOPPING','ON_TOPPING') AND n.milestone = 'TOPPING')
+                ) node ON e.after_delivery IS NOT TRUE AND e.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING','ON_TOPPING')
                 LEFT JOIN LATERAL (
                     SELECT CASE WHEN COUNT(*) > 0
                                      AND COUNT(*) FILTER (WHERE n.status = 'DONE' AND n.completed_at >= p.actual_start_at) = COUNT(*)
@@ -128,7 +129,8 @@ public class ContractReceivableTodoProvider implements TodoProvider {
             LEFT JOIN (
             """ + UnifiedStageAccountPort.STAGE_NET + """
             ) net ON net.company_id = d.company_id AND net.stage_id = d.id
-            WHERE (d.due_on <= ? OR h.submitted_at IS NOT NULL) AND d.amount_cents > COALESCE(net.collected, 0)
+            WHERE (d.due_on <= ? OR (h.submitted_at IS NOT NULL AND d.trigger_type NOT IN ('ON_START','ON_TOPPING')))
+              AND d.amount_cents > COALESCE(net.collected, 0)
             ORDER BY d.due_on, d.contract_id, d.sequence, d.id
             """;
 
@@ -185,7 +187,7 @@ public class ContractReceivableTodoProvider implements TodoProvider {
             String title = "核对" + stage + (stage.endsWith("款") ? "" : "款") + " · " + rs.getString("customer_name");
             String status = rs.getBoolean("after_delivery") ? "交付后收款待核对" : switch (rs.getString("trigger_type")) {
                 case "BEFORE_START" -> "开工款待核对"; // A preparation event is not a contractual overdue date.
-                case "NODE_COMPLETED", "LEGACY_TOPPING" -> "节点收款待核对";
+                case "NODE_COMPLETED", "LEGACY_TOPPING", "ON_TOPPING" -> "节点收款待核对";
                 case "ON_FINISH" -> "完工收款待核对";
                 default -> due.isBefore(today) ? "逾期收款待核对" : "今日到期收款待核对";
             };

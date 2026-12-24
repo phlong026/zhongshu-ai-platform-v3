@@ -288,6 +288,24 @@ class ContractCommissionPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT total_cents FROM fr_fin_payable",Long.class)).isEqualTo(502L);
     }
 
+    @Test void namedRoofTriggerRecognizesOnlyActualToppingAndAllItsPaidTerms() {
+        jdbc.update("UPDATE fr_sale_payment_stage SET trigger_type='ON_TOPPING',trigger_node_index=NULL WHERE id IN (102,103)");
+        jdbc.update("UPDATE fr_sale_payment_stage SET trigger_type='ON_SIGN' WHERE id=101");
+        as(boss);
+        clock.now=Instant.now().minus(45,ChronoUnit.DAYS);
+        service.saveStoreRates(boss,new SaveStoreRates(0,"0","500"),"store-rate");
+        link();
+        markSignedBy(sales);
+        as(finance);
+        assertThat(service.list(finance)).isEmpty();
+        top();
+        pay(91,102,2050);
+        assertThat(service.list(finance)).isEmpty();
+        pay(92,103,3000);
+        assertThat(service.list(finance)).singleElement().satisfies(t->assertThat(t.appPath()).contains("commissionFact=topping"));
+        assertThat(service.release(finance,exact("ENGINEERING","topping"),"new-roof")).isTrue();
+    }
+
     @Test void olderPerContractRuleStillWorksWithoutNewFormalEventProof() {
         prepareEngineeringClaimWithoutSigningAudit();
         as(boss);

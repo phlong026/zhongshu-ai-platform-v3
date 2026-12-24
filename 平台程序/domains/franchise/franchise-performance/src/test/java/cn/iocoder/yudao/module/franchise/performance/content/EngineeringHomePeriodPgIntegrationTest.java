@@ -245,6 +245,34 @@ class EngineeringHomePeriodPgIntegrationTest extends FranchisePgIntegrationTest 
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.current.receiving").value(2));
     }
 
+    @Test @Transactional
+    void actualStartAndRoofDatesDriveNewTermsWithoutPlanDates() {
+        schema();
+        var me=fixture.post(fixture.store().orgId(),"project-manager",null);
+        long org=me.orgId();
+        project(21,me,null,1L,2,"PENDING_START");
+        jdbc.update("INSERT INTO fr_sale_contract(id,company_id,customer_id,status,signed_date,payment_plan_version) VALUES(1,?,101,'SIGNED','2026-02-04',2)",org);
+        term(org,301,1,2,10000,"ON_START",null,"2026-02-23",false);
+        term(org,302,1,2,8000,"ON_TOPPING",null,"2026-02-24",false);
+        jdbc.update("""
+                INSERT INTO fr_eng_plan_node(id,company_id,project_id,name,node_index,status,milestone,baseline_end_date,end_date,completed_at)
+                VALUES(201,?,21,'主体封顶',8,'DONE','TOPPING','2026-02-24','2026-02-25','2026-02-27')
+                """,org);
+        var service=home();
+        assertThat(rows(service.detail(me,"week",TODAY,"unreceived",1))).isEmpty();
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at='2026-02-25',status='IN_PROGRESS' WHERE id=21");
+        assertThat(rows(service.detail(me,"week",TODAY,"unreceived",1))).extracting(r->r.get("id"))
+                .containsExactly("302","301");
+        assertThat(map(service.record(me,"week",TODAY,"unreceived",21,301,1L,2).get("row")))
+                .containsEntry("dueOn","2026-02-25");
+        assertThat(map(service.record(me,"week",TODAY,"unreceived",21,302,1L,2).get("row")))
+                .containsEntry("dueOn","2026-02-27");
+        jdbc.update("UPDATE fr_eng_plan_node SET completed_at='2026-02-24' WHERE id=201");
+        assertThat(rows(service.detail(me,"week",TODAY,"unreceived",1))).extracting(r->r.get("id")).containsExactly("301");
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=1 WHERE id=21");
+        assertThat(rows(service.detail(me,"week",TODAY,"unreceived",1))).isEmpty();
+    }
+
     private void project(long id,PostSnapshot owner,Long assigned,Long contract,int version,String status){
         jdbc.update("""
             INSERT INTO fr_eng_project(id,company_id,customer_id,sale_contract_id,manager_user_id,

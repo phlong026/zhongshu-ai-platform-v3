@@ -112,7 +112,7 @@ public class SalesTodoProvider implements TodoProvider {
     private static boolean usesProjectDate(TodoCandidate stage) {
         if (stage.afterDelivery()) return true;
         return switch (stage.triggerType()) {
-            case "BEFORE_START", "NODE_COMPLETED", "ON_FINISH", "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> true;
+            case "BEFORE_START", "ON_START", "ON_TOPPING", "NODE_COMPLETED", "ON_FINISH", "LEGACY_BASE_DONE", "LEGACY_TOPPING" -> true;
             default -> false;
         };
     }
