@@ -55,13 +55,16 @@ export const useUserStore = defineStore('admin-user', {
         return null
       }
       let userInfo = wsCache.get(CACHE_KEY.USER)
-      if (!userInfo) {
+      try {
         userInfo = await getInfo()
-      } else {
-        // 特殊：在有缓存的情况下，进行加载。但是即使加载失败，也不影响后续的操作，保证可以进入系统
-        try {
-          userInfo = await getInfo()
-        } catch (error) {}
+      } catch (error) {
+        // 网络异常允许沿用已有缓存，会话失效则由拦截器清理并跳转。
+        if (getAccessToken() && !userInfo) throw error
+      }
+      // 并行字典请求也可能已触发 401，迟到的资料不能写回旧权限。
+      if (!getAccessToken()) {
+        this.resetState()
+        return null
       }
       this.permissions = new Set(userInfo.permissions || []) // 兜底为 [] https://t.zsxq.com/xCJew
       this.roles = userInfo.roles
