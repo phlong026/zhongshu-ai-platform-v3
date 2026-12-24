@@ -1808,10 +1808,19 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(engineer,()->assets.readDownload(actor(engineer),quoteFile,token(result.path("quoteTicket").asText()))).bytes()).isEqualTo(quotedPdf);
         assertProgress(customer,7);
         prepare(project,engineer);
-        assertThat(jdbc.queryForList("SELECT trigger_type FROM fr_sale_payment_stage WHERE contract_id=? AND NOT deleted",String.class,contract))
-                .containsExactlyInAnyOrder("ON_SIGN","ON_TOPPING","ON_FINISH");
-        long signingStage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND trigger_type='ON_SIGN' AND amount_cents=30000",Long.class,contract);
-        as(finance,()->contracts.collect(finance,signingStage,new SaleContractService.CollectCommand(30000,"bank",key(),today()),key()));
+        var stages=jdbc.queryForList("""
+                SELECT trigger_type || ':' || amount_cents FROM fr_sale_payment_stage
+                WHERE contract_id=? AND NOT deleted ORDER BY sequence
+                """,String.class,contract);
+        // 后端先合入时，主线小程序仍按开工前四成和完工六成办理。
+        if (stages.contains("BEFORE_START:40000")) {
+            assertThat(stages).containsExactly("BEFORE_START:40000","ON_FINISH:60000");
+            collectBeforeStart(contract);
+        } else {
+            assertThat(stages).containsExactly("ON_SIGN:30000","ON_TOPPING:40000","ON_FINISH:30000");
+            long signingStage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND trigger_type='ON_SIGN' AND NOT deleted",Long.class,contract);
+            as(finance,()->contracts.collect(finance,signingStage,new SaleContractService.CollectCommand(30000,"bank",key(),today()),key()));
+        }
         var eng=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
         org.springframework.test.util.ReflectionTestUtils.setField(eng,"plans",plans);
         org.springframework.test.util.ReflectionTestUtils.setField(eng,"currentPost",currentPost);
