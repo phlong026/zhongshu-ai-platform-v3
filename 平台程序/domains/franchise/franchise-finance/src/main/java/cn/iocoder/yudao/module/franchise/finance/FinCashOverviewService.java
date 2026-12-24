@@ -364,6 +364,26 @@ public class FinCashOverviewService {
         return out;
     }
 
+    /** 财务首页只读角标。沿用资金归集窗口及岗位校验，仅计算待补归属数量。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> rangedEntryCount(PostSnapshot post,String period,String groupKey,int pageNo,int pageSize,
+                                                String range,String asOf,String rangeView) {
+        if (!"finance".equals(rangeView) || !"unassigned".equals(groupKey) || pageNo!=1 || pageSize!=1) {
+            throw exception(REFERENCE_INVALID_FIN);
+        }
+        access.require(post,false);
+        Window window=Window.select(post,period,range,asOf,rangeView);
+        var args=new java.util.ArrayList<>(java.util.Arrays.asList(window.args(post.orgId())));
+        args.add(groupKey);
+        long total=jdbc.queryForObject(CASH+"SELECT count(*) FROM cash WHERE "+MONTH+" AND group_key=?",
+                Long.class,args.toArray());
+        access.require(post,false);
+        var out=new LinkedHashMap<String,Object>(Map.of("total",total,"pageNo",1,"pageSize",1,
+                "groupKey",groupKey,"countOnly",true));
+        window.putRange(out,period);
+        return out;
+    }
+
     private CashPage entries(PostSnapshot post,Window window,String groupKey,int pageNo,int pageSize) {
         if (groupKey == null || groupKey.length()>100 || pageNo<1 || pageSize<1 || pageSize>100) {
             throw exception(REFERENCE_INVALID_FIN);

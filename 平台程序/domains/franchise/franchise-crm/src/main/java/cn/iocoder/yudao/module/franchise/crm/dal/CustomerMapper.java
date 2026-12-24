@@ -4,7 +4,9 @@ import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
+import cn.iocoder.yudao.module.franchise.crm.CustomerService.FollowSummary;
 import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -120,26 +122,31 @@ public interface CustomerMapper extends BaseMapperX<CustomerDO> {
      * 预约跟进统计未流失且日期晚于今天的客户（含暂缓客户保留的未来再联系日期）；
      * 跟进中 = 跟进过且未流失、未暂缓。可见范围沿用同一个 visibility 条件。
      */
-    @org.apache.ibatis.annotations.Select("SELECT count(*) AS \"total\","
-            + " count(*) FILTER (WHERE NOT " + LOST + " AND NOT " + PAUSED + " AND (last_follow_at IS NULL OR next_visit_date <= #{today})) AS \"due\","
-            + " count(*) FILTER (WHERE NOT " + LOST + " AND (next_visit_date > #{today} OR (" + PAUSED + " AND next_visit_date IS NOT NULL))) AS \"appointments\","
-            + " count(*) FILTER (WHERE NOT " + LOST + " AND NOT " + PAUSED + " AND next_visit_date < #{today}) AS \"overdue\","
-            + " count(*) FILTER (WHERE last_follow_at IS NOT NULL AND NOT " + LOST + " AND NOT " + PAUSED + ") AS \"following\","
-            + " count(*) FILTER (WHERE " + LOST + ") AS \"lost\","
-            + " count(*) FILTER (WHERE " + PAUSED + ") AS \"paused\""
-            + " FROM fr_customer ${ew.customSqlSegment}")
-    java.util.Map<String, Object> selectFollowSummaryMap(@org.apache.ibatis.annotations.Param("ew")
-                                                          com.baomidou.mybatisplus.core.conditions.Wrapper<CustomerDO> wrapper,
-                                                          @org.apache.ibatis.annotations.Param("today") java.time.LocalDate today);
+    @Select("""
+            SELECT count(*) AS total,
+                   count(*) FILTER (WHERE lost IS NOT TRUE AND paused IS NOT TRUE
+                      AND (last_follow_at IS NULL OR next_visit_date <= #{today})) AS due,
+                   count(*) FILTER (WHERE lost IS NOT TRUE
+                      AND (next_visit_date > #{today} OR (paused AND next_visit_date IS NOT NULL))) AS appointments,
+                   count(*) FILTER (WHERE lost IS NOT TRUE AND paused IS NOT TRUE AND next_visit_date < #{today}) AS overdue,
+                   count(*) FILTER (WHERE last_follow_at IS NOT NULL AND lost IS NOT TRUE AND paused IS NOT TRUE) AS following,
+                   count(*) FILTER (WHERE lost) AS lost, count(*) FILTER (WHERE paused) AS paused
+            FROM fr_customer
+            LEFT JOIN (
+                SELECT company_id AS workflow_company, customer_id,
+                       bool_or(status = 'LOST') AS lost, bool_or(status = 'PAUSED') AS paused
+                FROM fr_customer_workflow
+                WHERE status IN ('LOST', 'PAUSED')
+                GROUP BY company_id, customer_id
+            ) w ON w.workflow_company = fr_customer.company_id AND w.customer_id = fr_customer.id
+            ${ew.customSqlSegment}
+            """)
+    FollowSummary countFollowSummary(@Param("ew") Wrapper<CustomerDO> wrapper, @Param("today") LocalDate today);
 
-    default cn.iocoder.yudao.module.franchise.crm.CustomerService.FollowSummary selectFollowSummary(Consumer<LambdaQueryWrapperX<CustomerDO>> visibility, java.time.LocalDate today) {
+    default FollowSummary selectFollowSummary(Consumer<LambdaQueryWrapperX<CustomerDO>> visibility, LocalDate today) {
         LambdaQueryWrapperX<CustomerDO> query = new LambdaQueryWrapperX<>();
         visibility.accept(query);
-        var row = selectFollowSummaryMap(query, today);
-        if (row == null) return new cn.iocoder.yudao.module.franchise.crm.CustomerService.FollowSummary(0, 0, 0, 0, 0, 0, 0);
-        java.util.function.Function<String, Long> count = key -> row.get(key) instanceof Number value ? value.longValue() : 0L;
-        return new cn.iocoder.yudao.module.franchise.crm.CustomerService.FollowSummary(count.apply("total"), count.apply("due"), count.apply("appointments"),
-                count.apply("overdue"), count.apply("following"), count.apply("lost"), count.apply("paused"));
+        return countFollowSummary(query, today);
     }
 
     /** 当前可见范围内出现过的负责人（去重），供 Web 负责人筛选下拉。 */

@@ -2,6 +2,8 @@ package cn.iocoder.yudao.module.franchise.engineering.content;
 
 import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.franchise.api.EngineeringLedgerQueryPort;
+import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort;
+import cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngClosureDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngExpenseDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngClosureMapper;
@@ -9,11 +11,9 @@ import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionTermDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngCollectionTermMapper;
-import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngMaterialMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngPlanNodeMapper;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngProjectDO;
-import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSupplyDO;
 import cn.iocoder.yudao.module.franchise.engineering.dal.FrEngSupplyMapper;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.platform.command.dal.CommandEventDO;
@@ -21,7 +21,6 @@ import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -51,9 +50,8 @@ public class EngClosureService {
     private final FrEngCollectionTermMapper collectionTerms;
     private final FrEngCollectionMapper collections;
     private final FrEngSupplyMapper supplies;
-    private final FrEngMaterialMapper materials;
     private final FranchiseCommands commands;
-    private final cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages;
+    private final UnifiedStageAccountPort unifiedStages;
     private final EngineeringLedgerQueryPort ledger;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
@@ -61,10 +59,10 @@ public class EngClosureService {
                              FrEngClosureMapper closures, cn.iocoder.yudao.module.franchise.engineering.dal.FrEngExpenseMapper expenses,
                              FrEngPlanNodeMapper planNodes,
                              FrEngCollectionTermMapper collectionTerms, FrEngCollectionMapper collections,
-                             FrEngSupplyMapper supplies, FrEngMaterialMapper materials,
+                             FrEngSupplyMapper supplies,
                              FranchiseCommands commands, EngineeringLedgerQueryPort ledger,
                              org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
-                             cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort unifiedStages) {
+                             UnifiedStageAccountPort unifiedStages) {
         this.projectService = projectService;
         this.planService = planService;
         this.closures = closures;
@@ -73,7 +71,6 @@ public class EngClosureService {
         this.collectionTerms = collectionTerms;
         this.collections = collections;
         this.supplies = supplies;
-        this.materials = materials;
         this.commands = commands;
         this.unifiedStages = unifiedStages;
         this.ledger = ledger;
@@ -299,139 +296,131 @@ public class EngClosureService {
 
     // ===================== 结算屏汇总（蓝本 settleSummary :160） =====================
 
+    private static final List<String> LEGACY_STAGES = List.of(FrEngCollectionTermDO.STAGE_SIGN_AFTER,
+            FrEngCollectionTermDO.STAGE_BASE_DONE, FrEngCollectionTermDO.STAGE_CAP_DONE);
+
     public Map<String, Object> settleSummary(PostSnapshot post, long projectId) {
         FrEngProjectDO project = projectService.requireProject(post, projectId);
-        // The settlement projection mixes all costs, payments and margin; managers read individually granted sections in the ledger.
-        boolean full = EngProjectService.isFinanceOrAbove(post);
-        var supplyRows = supplies.selectByProject(post.orgId(), projectId);
-        Map<Long, Long> paidByPayable = ledger.paidCentsByPayableIds(post,
-                supplyRows.stream()
-                        .map(FrEngSupplyDO::getPayableId).filter(java.util.Objects::nonNull).toList());
+        Long contractId = project.getSaleContractId();
+        if (contractId == null && project.getCustomerId() != null) {
+            contractId = unifiedStages.activeContractId(post, project.getCustomerId());
+        }
+        var balances = contractId == null ? List.<StageBalance>of() : unifiedStages.stageBalances(post, contractId);
+        boolean legacy = balances == null || balances.isEmpty();
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("projectId", projectId);
+        // 工程岗位只看期次名称，单独授权的金额仍从账本分区读取。
+        if (!EngProjectService.isFinanceOrAbove(post)) {
+            var names = legacy ? LEGACY_STAGES : balances.stream().map(StageBalance::stage).toList();
+            view.put("collectionStages", names.stream().map(stage -> Map.of("stage", stage)).toList());
+            return view;
+        }
+
+        var supplyRows = supplies.settlementLines(post.orgId(), projectId);
+        var payableIds = supplyRows.stream().map(FrEngSupplyMapper.SettlementLine::payableId)
+                .filter(Objects::nonNull).toList();
+        var paidByPayable = ledger.paidCentsByPayableIds(post, payableIds);
         long materialsTotal = 0;
         long materialsPaid = 0;
         long materialsRemaining = 0;
         boolean materialOverpaid = false;
         boolean cancelledMaterialDebt = false;
-        for (FrEngSupplyDO s : supplyRows) {
-            var material = materials.selectById(s.getMaterialId());
-            boolean cancelled = material != null && cn.iocoder.yudao.module.franchise.engineering.dal.FrEngMaterialDO
-                    .STATUS_CANCELLED.equals(material.getStatus());
-            long cost = 0;
-            long paid = s.getPayableId() == null ? 0 : paidByPayable.getOrDefault(s.getPayableId(), 0L);
-            if (s.getPayableId() != null) {
-                // 取消需用不注销原债务；已挂接后只取有效原应付，不能用零需用量或旧采购金额覆盖财务核定。
-                var financial = jdbcTemplate.queryForList("SELECT total_cents FROM fr_fin_payable WHERE id=? AND company_id=? AND NOT deleted AND status<>'已作废'",
-                        Long.class, s.getPayableId(), post.orgId());
-                cost = financial.isEmpty() ? 0 : financial.get(0);
-            } else if (material != null && !cancelled && s.getUnitPriceCents() != null && s.getUnitPriceCents() > 0) {
-                cost = BigDecimal.valueOf(s.getUnitPriceCents()).multiply(material.getQuantity())
-                        .setScale(0, java.math.RoundingMode.HALF_UP).longValueExact()
-                        + (s.getFreightCents() == null ? 0 : s.getFreightCents());
-            }
+        for (var line : supplyRows) {
+            long cost = line.costCents();
+            long paid = line.payableId() == null ? 0 : paidByPayable.getOrDefault(line.payableId(), 0L);
             materialsTotal += cost;
             materialsPaid += paid;
-            // Excess on one original payable cannot offset another supplier's debt.
+            // 一张原单的超付款不能抵消另一家供应商的欠款。
             materialsRemaining += Math.max(0, cost - paid);
             materialOverpaid |= paid > cost;
-            cancelledMaterialDebt |= cancelled && (cost > 0 || paid > 0);
+            cancelledMaterialDebt |= line.cancelled() && (cost > 0 || paid > 0);
         }
-        List<Map<String, Object>> stages = new java.util.ArrayList<>();
+        view.put("materialsTotalCents", materialsTotal);
+        view.put("materialsPaidCents", materialsPaid);
+        view.put("materialsRemainingCents", materialsRemaining);
+        view.put("materialsNote", materialOverpaid ? "有材料实际付款超过原应付，请财务核对原单及退款；其他待付按原单计算。"
+                : cancelledMaterialDebt ? "已取消材料仍有原应付或实际付款，请财务核对原付款事项。" : "");
+        // M09-T04：直接费用真实汇总——Σ已确认费用（成本口径）；已付=经应付清偿的现金（付款不重计成本）；
+        // 分入的公司费用增加项目成本，现金与待付款继续归原应付。
+        var financeCosts = new java.util.HashMap<>(ledger.projectCostAmounts(post, projectId));
+        payableIds.forEach(financeCosts::remove);
+        var expenseAmounts = new java.util.HashMap<Long, Long>();
+        long expensesTotal = ledger.allocatedCostCents(post, projectId);
+        long expensesRemaining = 0;
+        boolean hasRevisedExpense = false;
+        for (FrEngExpenseDO expense : expenses.selectByProject(post.orgId(), projectId)) {
+            Long id = expense.getPayableId();
+            Long financialAmount = id == null ? null : financeCosts.remove(id);
+            if (FrEngExpenseDO.STATUS_REGISTERED.equals(expense.getStatus())) {
+                long amount = financialAmount == null ? expense.getAmountCents() : financialAmount;
+                expensesTotal += amount;
+                if (id == null) expensesRemaining += amount;
+                else expenseAmounts.merge(id, amount, Long::sum);
+                hasRevisedExpense |= financialAmount != null
+                        && !financialAmount.equals(expense.getAmountCents());
+            }
+        }
+        // 剩余原单由财务直接登记或划入项目账，原单已计成本，无需复制一张工程费用单。
+        expensesTotal += financeCosts.values().stream().mapToLong(Long::longValue).sum();
+        expenseAmounts.putAll(financeCosts);
+        var paidByExpense = ledger.paidCentsByPayableIds(post, expenseAmounts.keySet());
+        long expensesPaid = paidByExpense.values().stream().mapToLong(Long::longValue).sum();
+        // 逐原应付计算欠款；一笔超付或核减后待退款的现金，不能抵消另一笔仍应支付的费用。
+        expensesRemaining += expenseAmounts.entrySet().stream().mapToLong(entry ->
+                Math.max(0, entry.getValue() - paidByExpense.getOrDefault(entry.getKey(), 0L))).sum();
+        // 展示工程修订与原财务单据的差异，不变更结算口径或触发账务动作。
+        if (hasRevisedExpense) {
+            var reviewRows = jdbcTemplate.query("""
+                    SELECT e.id, e.name, e.amount_cents, p.id payable_id, p.total_cents
+                    FROM fr_eng_expense e JOIN fr_fin_payable p ON p.id=e.payable_id
+                      AND p.company_id=e.company_id AND p.project_id=e.project_id
+                    WHERE e.company_id=? AND e.project_id=? AND e.status='REGISTERED'
+                      AND NOT p.deleted AND p.status<>'已作废'
+                      AND p.stage='engineering_expense' AND p.total_cents<>e.amount_cents
+                      AND (p.source_type IS NULL OR
+                        (p.source_type='engineering_expense'
+                         AND p.source_ref=concat('engineering-expense:', e.project_id, ':', e.id)))
+                    ORDER BY e.id
+                    """, (rs, n) -> {
+                long current = rs.getLong("amount_cents");
+                long net = paidByExpense.getOrDefault(rs.getLong("payable_id"), 0L);
+                return Map.<String, Object>of("expenseId", rs.getString("id"), "name", rs.getString("name"),
+                        "revisedCents", current, "bookedCents", rs.getLong("total_cents"),
+                        "netPaidCents", net, "netAboveRevisedCents", Math.max(0, net - current));
+            }, post.orgId(), projectId);
+            if (!reviewRows.isEmpty()) view.put("expenseReviewRows", reviewRows);
+        }
+        view.put("expensesTotalCents", expensesTotal);
+        view.put("expensesPaidCents", expensesPaid);
+        view.put("expensesRemainingCents", expensesRemaining);
+
+        if (legacy) balances = legacyBalances(post, projectId, contractId);
+        var stages = new ArrayList<Map<String, Object>>();
         long receivedTotal = 0;
-        Long summaryContractId=project.getSaleContractId()!=null?project.getSaleContractId():project.getCustomerId()==null?null:unifiedStages.activeContractId(post,project.getCustomerId());
-        var balances=summaryContractId==null?List.<cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance>of():unifiedStages.stageBalances(post,summaryContractId);
-        var stageNames=balances==null||balances.isEmpty()?List.of(FrEngCollectionTermDO.STAGE_SIGN_AFTER,FrEngCollectionTermDO.STAGE_BASE_DONE,FrEngCollectionTermDO.STAGE_CAP_DONE):balances.stream().map(cn.iocoder.yudao.module.franchise.api.UnifiedStageAccountPort.StageBalance::stage).toList();
-        for (String stage : stageNames) {
-            var current=balances==null?null:balances.stream().filter(b->stage.equals(b.stage())).findFirst().orElse(null);
-            long expected = current!=null?current.expectedCents():collectionTerms.selectByProject(post.orgId(), projectId).stream()
-                    .filter(t -> stage.equals(t.getStage())).mapToLong(FrEngCollectionTermDO::getAmountCents)
-                    .findFirst().orElse(0L);
-            long confirmed;
-            // M07-T06/R2 P1-1：统一余额贯穿读侧——有统一合同时期累计经统一端口；无合同回退工程留痕行
-            Long uContractId = summaryContractId;
-            if (uContractId != null) {
-                confirmed = unifiedStages.stageCollectedCents(post, uContractId, stage);
-            } else {
-                confirmed = collections.selectByProject(post.orgId(), projectId).stream()
-                        .filter(c -> stage.equals(c.getStage()))
-                        .mapToLong(FrEngCollectionDO::getAmountCents).sum();
-            }
-            receivedTotal += confirmed;
+        for (var balance : balances) {
+            receivedTotal += balance.collectedCents();
             Map<String, Object> row = new LinkedHashMap<>();
-            row.put("stage", stage);
-            if (full) {
-                row.put("expectedCents", expected);
-                row.put("confirmedCents", confirmed);
-                row.put("remainingCents", Math.max(0, expected - confirmed));
-            }
+            row.put("stage", balance.stage());
+            row.put("expectedCents", balance.expectedCents());
+            row.put("confirmedCents", balance.collectedCents());
+            row.put("remainingCents", Math.max(0, balance.expectedCents() - balance.collectedCents()));
             stages.add(row);
         }
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("projectId", projectId);
-        if (full) {
-            view.put("materialsTotalCents", materialsTotal);
-            view.put("materialsPaidCents", materialsPaid);
-            view.put("materialsRemainingCents", materialsRemaining);
-            view.put("materialsNote", materialOverpaid ? "有材料实际付款超过原应付，请财务核对原单及退款；其他待付按原单计算。"
-                    : cancelledMaterialDebt ? "已取消材料仍有原应付或实际付款，请财务核对原付款事项。" : "");
-            // M09-T04：直接费用真实汇总——Σ已确认费用（成本口径）；已付=经应付清偿的现金（付款不重计成本）；
-            // 分入的公司费用增加项目成本，现金与待付款继续归原应付。
-            var financeCosts = new java.util.HashMap<>(ledger.projectCostAmounts(post, projectId));
-            supplyRows.stream().map(FrEngSupplyDO::getPayableId).filter(java.util.Objects::nonNull)
-                    .forEach(financeCosts::remove);
-            var expenseAmounts = new java.util.HashMap<Long, Long>();
-            long expensesTotal = ledger.allocatedCostCents(post, projectId);
-            long expensesRemaining = 0;
-            boolean hasRevisedExpense = false;
-            for (FrEngExpenseDO expense : expenses.selectByProject(post.orgId(), projectId)) {
-                Long id = expense.getPayableId();
-                Long financialAmount = id == null ? null : financeCosts.remove(id);
-                if (FrEngExpenseDO.STATUS_REGISTERED.equals(expense.getStatus())) {
-                    long amount = financialAmount == null ? expense.getAmountCents() : financialAmount;
-                    expensesTotal += amount;
-                    if (id == null) expensesRemaining += amount;
-                    else expenseAmounts.merge(id, amount, Long::sum);
-                    hasRevisedExpense |= financialAmount != null
-                            && !financialAmount.equals(expense.getAmountCents());
-                }
-            }
-            // 剩余原单由财务直接登记或划入项目账，原单已计成本，无需复制一张工程费用单。
-            expensesTotal += financeCosts.values().stream().mapToLong(Long::longValue).sum();
-            expenseAmounts.putAll(financeCosts);
-            var paidByExpense = ledger.paidCentsByPayableIds(post, expenseAmounts.keySet());
-            long expensesPaid = paidByExpense.values().stream().mapToLong(Long::longValue).sum();
-            // 逐原应付计算欠款；一笔超付或核减后待退款的现金，不能抵消另一笔仍应支付的费用。
-            expensesRemaining += expenseAmounts.entrySet().stream().mapToLong(entry ->
-                    Math.max(0, entry.getValue() - paidByExpense.getOrDefault(entry.getKey(), 0L))).sum();
-            // 展示工程修订与原财务单据的差异，不变更结算口径或触发账务动作。
-            if (hasRevisedExpense) {
-                var reviewRows = jdbcTemplate.query("""
-                        SELECT e.id, e.name, e.amount_cents, p.id payable_id, p.total_cents
-                        FROM fr_eng_expense e JOIN fr_fin_payable p ON p.id=e.payable_id
-                          AND p.company_id=e.company_id AND p.project_id=e.project_id
-                        WHERE e.company_id=? AND e.project_id=? AND e.status='REGISTERED'
-                          AND NOT p.deleted AND p.status<>'已作废'
-                          AND p.stage='engineering_expense' AND p.total_cents<>e.amount_cents
-                          AND (p.source_type IS NULL OR
-                            (p.source_type='engineering_expense'
-                             AND p.source_ref=concat('engineering-expense:', e.project_id, ':', e.id)))
-                        ORDER BY e.id
-                        """, (rs, n) -> {
-                    long current = rs.getLong("amount_cents");
-                    long net = paidByExpense.getOrDefault(rs.getLong("payable_id"), 0L);
-                    return Map.<String, Object>of("expenseId", rs.getString("id"), "name", rs.getString("name"),
-                            "revisedCents", current, "bookedCents", rs.getLong("total_cents"),
-                            "netPaidCents", net, "netAboveRevisedCents", Math.max(0, net - current));
-                }, post.orgId(), projectId);
-                if (!reviewRows.isEmpty()) view.put("expenseReviewRows", reviewRows);
-            }
-            view.put("expensesTotalCents", expensesTotal);
-            view.put("expensesPaidCents", expensesPaid);
-            view.put("expensesRemainingCents", expensesRemaining);
-            view.put("collectionStages", stages);
-            view.put("collectionTotalCents", receivedTotal);
-        } else {
-            view.put("collectionStages", stages);
-        }
+        view.put("collectionStages", stages);
+        view.put("collectionTotalCents", receivedTotal);
         return view;
+    }
+
+    private List<StageBalance> legacyBalances(PostSnapshot post, long projectId, Long contractId) {
+        var terms = collectionTerms.selectByProject(post.orgId(), projectId);
+        // 有合同但没有完整期次时仍由统一账提供净实收，只有无合同才读工程留痕。
+        var receipts = contractId == null ? collections.selectByProject(post.orgId(), projectId) : List.<FrEngCollectionDO>of();
+        return LEGACY_STAGES.stream().map(stage -> {
+            long expected = terms.stream().filter(t -> stage.equals(t.getStage()))
+                    .mapToLong(FrEngCollectionTermDO::getAmountCents).findFirst().orElse(0L);
+            long confirmed = contractId != null ? unifiedStages.stageCollectedCents(post, contractId, stage)
+                    : receipts.stream().filter(c -> stage.equals(c.getStage())).mapToLong(FrEngCollectionDO::getAmountCents).sum();
+            return new StageBalance(stage, expected, confirmed);
+        }).toList();
     }
 }

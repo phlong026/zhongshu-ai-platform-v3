@@ -927,17 +927,91 @@ public class FinWorkbenchService implements cn.iocoder.yudao.module.franchise.ap
         if(projectAccounting!=null)result.put("accounting",projectAccounting);
         return result;
     }
-    private static final String REIMBURSEMENTS = """
-        SELECT q.id::text AS payable_id,q.project_id::text,q.book_id::text,q.recipient,q.stage,m.id::text AS origin_payment_id,
-          m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
-            WHERE f.company_id=m.company_id AND f.payment_id=m.id AND f.funding_type='EMPLOYEE'
-              AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL),0) AS eligible_cents,
+    private static final String NET_PAID = """
           COALESCE((SELECT sum(p.amount_cents-GREATEST(COALESCE(p.pending_link_cents,0),
             COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
               WHERE f.company_id=p.company_id AND f.payment_id=p.id AND f.status='已核实'
                 AND NOT f.deleted AND f.replaced_by_id IS NULL),0)))
             FROM fr_fin_payment p WHERE p.company_id=q.company_id AND p.payable_id=q.id
-              AND p.status='已核实' AND NOT p.deleted),0) AS reimbursed_cents,
+              AND p.status='已核实' AND NOT p.deleted),0)
+        """;
+
+    public record Desk(List<Map<String,Object>> payables, List<Map<String,Object>> corrections) {}
+
+    public record PaymentOptions(List<Map<String,Object>> payables, List<String> accounts) {}
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PaymentOptions paymentOptions(PostSnapshot post) {
+        var payables = openPayables(post);
+        // 对齐原选择器顺序。先付款再收款，同名账户只保留第一次出现的位置。
+        var accounts = jdbc.queryForList("""
+            SELECT account_name FROM (
+              SELECT DISTINCT ON (account_name) account_name, kind, create_time, id
+              FROM (
+                SELECT account_name, 1 kind, create_time, id FROM fr_fin_payment WHERE company_id=? AND NOT deleted
+                UNION ALL
+                SELECT account_name, 2 kind, create_time, id FROM fr_fin_receipt WHERE company_id=? AND NOT deleted
+              ) history WHERE account_name<>''
+              ORDER BY account_name, kind, create_time DESC, id DESC
+            ) choices ORDER BY kind, create_time DESC, id DESC
+            """, String.class, post.orgId(), post.orgId());
+        return new PaymentOptions(payables, accounts);
+    }
+
+    private List<Map<String,Object>> openPayables(PostSnapshot post) {
+        if (!"store".equals(post.orgType()) || !Set.of("finance","finance-lead").contains(post.roleCode())) {
+            throw exception(FIN_SOURCE_FORBIDDEN);
+        }
+        return jdbc.queryForList("""
+            WITH bills AS MATERIALIZED (
+              SELECT q.*,
+            """ + NET_PAID + """
+                ::bigint AS paid
+              FROM fr_fin_payable q
+              WHERE q.company_id=? AND NOT q.deleted AND q.status='进行中'
+                AND q.source_type IS DISTINCT FROM 'reimbursement'
+            )
+            SELECT q.id::text, q.project_id::text AS "projectId", q.book_id::text AS "bookId", q.recipient,
+                   q.stage, n.name, q.source_type AS "sourceType", q.source_ref AS "sourceRef",
+                   q.agreement_ref AS "agreementRef", q.total_cents AS "totalCents", q.paid AS "paidCents",
+                   q.total_cents-q.paid AS "remainingCents", true AS "canPay", false AS "materialReturnHold"
+            FROM bills q LEFT JOIN LATERAL (
+              SELECT e.name FROM (
+            """ + cn.iocoder.yudao.module.franchise.finance.dal.FinPayableMapper.ENGINEERING_NAMES + """
+              ) e WHERE e.company_id=q.company_id AND e.payable_id=q.id AND e.stage=q.stage LIMIT 1
+            ) n ON true
+            WHERE q.paid<q.total_cents AND (q.stage IS DISTINCT FROM 'engineering' OR (
+            """ + MATERIAL_REVIEW_ID + " IS NULL AND " + MaterialReturnResolutionSql.ALLOW_ORDINARY_PAYMENT + """
+            ))
+            ORDER BY q.create_time DESC,q.id DESC
+            """, post.orgId());
+    }
+
+    /** 首页只展示办理中的应付和待重登退款。报销走原有的员工余额查询，提交仍须核对原单。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Desk desk(PostSnapshot post) {
+        var payables = openPayables(post);
+        if (!"finance-lead".equals(post.roleCode())) return new Desk(payables, List.of());
+        var corrections = jdbc.queryForList("""
+            SELECT f.id::text, f.amount_cents AS "amountCents", f.date::text, f.status, f.void_reason AS "voidReason",
+                   f.refund_direction AS "refundDirection", f.receipt_id::text AS "receiptId", f.payment_id::text AS "paymentId"
+            FROM fr_fin_refund f
+            WHERE f.company_id=? AND NOT f.deleted AND f.status='已作废' AND f.void_reason='更正重登'
+              AND f.replaced_by_id IS NULL AND NOT EXISTS (
+                SELECT 1 FROM fr_fin_receipt r WHERE r.company_id=f.company_id AND r.id=f.receipt_id
+                  AND r.source_ref LIKE 'employee-recovery:%')
+            ORDER BY f.create_time DESC,f.id DESC
+            """, post.orgId());
+        return new Desk(payables, corrections);
+    }
+
+    private static final String REIMBURSEMENTS = """
+        SELECT q.id::text AS payable_id,q.project_id::text,q.book_id::text,q.recipient,q.stage,m.id::text AS origin_payment_id,
+          m.amount_cents-COALESCE((SELECT sum(f.amount_cents) FROM fr_fin_refund f
+            WHERE f.company_id=m.company_id AND f.payment_id=m.id AND f.funding_type='EMPLOYEE'
+              AND f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL),0) AS eligible_cents,
+        """ + NET_PAID + """
+          AS reimbursed_cents,
         """ + EmployeeRecoverySql.CURRENT + """
           AS recovered_cents, m.pay_date,m.payer_name,m.status AS origin_status
         FROM fr_fin_payable q JOIN fr_fin_payment m ON m.company_id=q.company_id AND m.id::text=q.source_ref

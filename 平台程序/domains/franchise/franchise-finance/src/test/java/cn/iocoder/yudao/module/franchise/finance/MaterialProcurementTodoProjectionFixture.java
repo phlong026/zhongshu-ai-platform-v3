@@ -27,7 +27,10 @@ final class MaterialProcurementTodoProjectionFixture {
     private final MaterialProcurementTodoProvider procurement;
     private final WorkbenchTodoProvider workbench;
 
-    MaterialProcurementTodoProjectionFixture(JdbcTemplate jdbc) {
+    private final FinWorkbenchService desk;
+
+    MaterialProcurementTodoProjectionFixture(JdbcTemplate jdbc, FinWorkbenchService desk) {
+        this.desk = desk;
         this.jdbc = jdbc;
         this.procurement = new MaterialProcurementTodoProvider(jdbc, FakeSystemDirectory.INSTANCE);
 
@@ -46,6 +49,8 @@ final class MaterialProcurementTodoProjectionFixture {
             CREATE TEMP TABLE fr_eng_material_movement(id bigint PRIMARY KEY,company_id bigint,project_id bigint,
                 material_id bigint,kind text,settlement_status text)
             """);
+        // 池化连接上已有的查询可能仍指向同名常规表，建好临时表后重新解析。
+        jdbc.execute("DISCARD PLANS");
         jdbc.update("INSERT INTO fr_eng_project VALUES (?,?,'南山项目','IN_PROGRESS')", PROJECT, ORG);
         jdbc.update("INSERT INTO fr_eng_material VALUES (?,?,?,?,'水泥',1000,'SUBMITTED')", MATERIAL, ORG, PROJECT, PLAN);
         jdbc.update("""
@@ -84,6 +89,9 @@ final class MaterialProcurementTodoProjectionFixture {
         jdbc.update("UPDATE fr_fin_payable SET total_cents=3000000 WHERE id=?", PAYABLE);
         assertThat(procurement.list(finance)).isEmpty();
         assertOrdinaryBalance(3_000_000);
+        jdbc.update("INSERT INTO fr_eng_material_movement VALUES (?,?,?,?,'RETURN','PENDING_SETTLE')",
+                PROJECT + 7, ORG, PROJECT, MATERIAL);
+        assertThat(desk.desk(finance).payables()).isEmpty();
     }
 
     void cancellationIsNotOrdinaryPaymentUntilExactEventReviewed() {
@@ -98,6 +106,7 @@ final class MaterialProcurementTodoProjectionFixture {
                 + "&projectId=" + PROJECT + "&materialReviewId=" + CANCEL;
         String key = "fr-fin-material:cancel:" + PAYABLE + ":" + CANCEL;
         assertOnlyReview(key, "材料已取消，原应付待核实", path);
+        assertThat(desk.desk(finance).payables()).isEmpty();
         assertThat(workbench.list(finance)).isEmpty();
         assertThat(procurement.list(finance)).extracting(TodoItem::key).containsExactly(key);
 
@@ -125,6 +134,8 @@ final class MaterialProcurementTodoProjectionFixture {
     }
 
     private void assertOrdinaryBalance(long expected) {
+        assertThat(desk.desk(finance).payables()).singleElement().satisfies(row ->
+            assertThat(row).containsEntry("id", Long.toString(PAYABLE)).containsEntry("remainingCents", expected));
         assertThat(workbench.list(finance)).singleElement().satisfies(todo -> {
             assertThat(todo.key()).isEqualTo("fr-fin-workbench:payable:" + PAYABLE);
             assertThat(todo.amountCents()).isEqualTo(expected);

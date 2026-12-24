@@ -1,19 +1,19 @@
 package cn.iocoder.yudao.module.franchise.finance;
 
-import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinAbnormalFundDO;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinAbnormalFundMapper;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinReceiptDO;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinReceiptMapper;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinRefundDO;
 import cn.iocoder.yudao.module.franchise.finance.dal.FinRefundMapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import jakarta.annotation.Resource;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
-import java.util.List;
+import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.RECONCILIATION_MONTH_INVALID;
@@ -48,44 +48,35 @@ public class FinReconciliationService {
         LocalDate start = LocalDate.parse(month + "-01");
         LocalDate end = start.plusMonths(1);
 
-        long gross = receiptMapper.selectList(new LambdaQueryWrapperX<FinReceiptDO>()
-                        .eq(FinReceiptDO::getCompanyId, companyId)
-                        .eq(FinReceiptDO::getStatus, FinReceiptService.STATUS_REGISTERED)
-                        .notExists("SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id={0} AND t.kind='TRANSFER' AND t.receipt_id=fr_fin_receipt.id",companyId)
-                        .ge(FinReceiptDO::getReceivedDate, start).lt(FinReceiptDO::getReceivedDate, end))
-                .stream().mapToLong(FinReconciliationService::cents).sum();
+        // 保留按表的组织权限过滤，让数据库只返回各口径的合计。
+        long gross = receiptMapper.<Number>selectObjs(new QueryWrapper<FinReceiptDO>()
+                .select("COALESCE(SUM(amount_cents),0)").lambda()
+                .eq(FinReceiptDO::getCompanyId, companyId)
+                .eq(FinReceiptDO::getStatus, FinReceiptService.STATUS_REGISTERED)
+                .notExists("SELECT 1 FROM fr_fin_fund_movement t WHERE t.company_id={0} "
+                        + "AND t.kind='TRANSFER' AND t.receipt_id=fr_fin_receipt.id", companyId)
+                .ge(FinReceiptDO::getReceivedDate, start).lt(FinReceiptDO::getReceivedDate, end))
+                .get(0).longValue();
 
-        // 退款只计 client 方向、未被更正替代的已核实记录（更正链旧行已随作废出口径）
-        long refunded = refundMapper.selectList(new LambdaQueryWrapperX<FinRefundDO>()
-                        .eq(FinRefundDO::getCompanyId, companyId)
-                        .eq(FinRefundDO::getStatus, "已核实")
-                        .eq(FinRefundDO::getRefundDirection, "client")
-                        .isNull(FinRefundDO::getReplacedById)
-                        .ge(FinRefundDO::getDate, start).lt(FinRefundDO::getDate, end))
-                .stream().mapToLong(FinReconciliationService::cents).sum();
+        long refunded = refundMapper.<Number>selectObjs(new QueryWrapper<FinRefundDO>()
+                .select("COALESCE(SUM(amount_cents),0)").lambda()
+                .eq(FinRefundDO::getCompanyId, companyId)
+                .eq(FinRefundDO::getStatus, "已核实")
+                .eq(FinRefundDO::getRefundDirection, "client")
+                .isNull(FinRefundDO::getReplacedById)
+                .ge(FinRefundDO::getDate, start).lt(FinRefundDO::getDate, end))
+                .get(0).longValue();
 
-        // 异常资金独立留痕不落月：全量已核待关联 + 日期待核（business_date 空）子集单列
-        List<FinAbnormalFundDO> pending = abnormalFundMapper.selectByCompany(
-                companyId, FinAbnormalFundDO.STATUS_PENDING_LINK, false);
-        long pendingCents = pending.stream().mapToLong(FinReconciliationService::cents).sum();
-        long datePendingCents = pending.stream()
-                .filter(f -> f.getBusinessDate() == null)
-                .mapToLong(FinReconciliationService::cents).sum();
+        // 异常资金不按月过滤，未定日期的子集单列。
+        Map<String, Object> pending = abnormalFundMapper.selectMaps(new QueryWrapper<FinAbnormalFundDO>()
+                .select("COALESCE(SUM(amount_cents),0) AS cents", "COUNT(*) AS entries",
+                        "COALESCE(SUM(CASE WHEN business_date IS NULL THEN amount_cents END),0) AS undated",
+                        "COUNT(*) - COUNT(business_date) AS missing")
+                .lambda().eq(FinAbnormalFundDO::getCompanyId, companyId)
+                .eq(FinAbnormalFundDO::getStatus, FinAbnormalFundDO.STATUS_PENDING_LINK)).get(0);
 
         return new MonthReconciliation(month, gross, refunded, gross - refunded,
-                pendingCents, pending.size(),
-                datePendingCents, (int) pending.stream().filter(f -> f.getBusinessDate() == null).count());
-    }
-
-    private static long cents(FinReceiptDO row) {
-        return row.getAmountCents() == null ? 0 : row.getAmountCents();
-    }
-
-    private static long cents(FinRefundDO row) {
-        return row.getAmountCents() == null ? 0 : row.getAmountCents();
-    }
-
-    private static long cents(FinAbnormalFundDO row) {
-        return row.getAmountCents() == null ? 0 : row.getAmountCents();
+                ((Number) pending.get("cents")).longValue(), ((Number) pending.get("entries")).intValue(),
+                ((Number) pending.get("undated")).longValue(), ((Number) pending.get("missing")).intValue());
     }
 }

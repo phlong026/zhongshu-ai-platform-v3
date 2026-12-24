@@ -259,6 +259,8 @@ public class SalesController {
 
     @GetMapping("/financial-stages") @PreAuthorize("@post.has('franchise:fin:query')")
     public CommonResult<?> financialStages(){return success(contracts.financialStages(post()));}
+    @GetMapping("/stages/{stage}/allocation-receipts") @PreAuthorize("@post.has('franchise:fin:query')")
+    public CommonResult<?> allocationReceipts(@PathVariable long stage){return success(contracts.allocationReceiptCandidates(post(),stage));}
     @PostMapping("/stages/{stage}/allocate-receipt/{receipt}") @PreAuthorize("@post.has('franchise:fin:register')")
     public CommonResult<?> allocate(@PathVariable long stage,@PathVariable long receipt,@RequestHeader("Idempotency-Key") String key){contracts.allocateReceipt(post(),stage,receipt,key);return success(true);}
     @PostMapping("/contracts/{id}/change-amounts") @PreAuthorize("@post.has('franchise:sale:write') or @post.has('franchise:fin:register')")
