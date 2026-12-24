@@ -75,11 +75,17 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
         seedReceipt(company, base, null, "先写", 1000, day, "manual", "first", "客户", "W1");
         seedReceipt(company, base + 1, null, "后写", 2000, day, "manual", "second", "客户", "W2");
         var before = flows.summary(lead, null);
+        var searches = new ArrayList<String>();
+        var service = countSearches(searches);
+        var tx = readTransaction();
+        java.util.function.Supplier<List<String>> revised = () -> keys(tx.execute(t ->
+                service.page(lead, null, "改", "all", null, null, 1, 20, null)).list());
+        assertThat(revised.get()).isEmpty();
         try (var first = jdbc.getDataSource().getConnection();
              var second = jdbc.getDataSource().getConnection()) {
             first.setAutoCommit(false);
             second.setAutoCommit(false);
-            String sql = "UPDATE fr_fin_receipt SET amount_cents=amount_cents+100 WHERE id=?";
+            String sql = "UPDATE fr_fin_receipt SET name=name || '改',amount_cents=amount_cents+100 WHERE id=?";
             try (var a = first.prepareStatement(sql); var b = second.prepareStatement(sql)) {
                 a.setQueryTimeout(5);
                 b.setQueryTimeout(5);
@@ -91,7 +97,10 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
                 second.commit();
                 var intermediate = flows.summary(lead, null);
                 assertThat(intermediate.incomingCents()).isEqualTo(3100);
+                assertThat(revised.get()).containsExactly("r-" + (base + 1));
                 first.commit();
+                assertThat(revised.get()).containsExactlyInAnyOrder("r-" + base, "r-" + (base + 1));
+                assertThat(searches).containsExactly("全量", "全量", "全量");
                 assertThatThrownBy(() -> flows.page(lead, null, null, "all", null, null, 2, 1, intermediate.revision()))
                         .isInstanceOfSatisfying(ServiceException.class, e -> assertThat(e.getCode()).isEqualTo(409));
             }
@@ -150,6 +159,17 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
             status.setRollbackOnly();
         });
         assertThat(jdbc.queryForObject(delta, String.class, company)).isEqualTo(previous + ":receipt:" + base);
+        tx.executeWithoutResult(status -> {
+            String rename = "UPDATE fr_fin_receipt SET name='多次更正' WHERE id=?";
+            String marker = "SELECT ctid::text FROM fr_fin_flow_version WHERE company_id=?";
+            jdbc.update(rename, base);
+            jdbc.update(rename, base + 1);
+            assertThat(jdbc.queryForObject(delta, String.class, company)).isNull();
+            String tuple = jdbc.queryForObject(marker, String.class, company);
+            jdbc.update(rename, base);
+            assertThat(jdbc.queryForObject(marker, String.class, company)).isEqualTo(tuple);
+            status.setRollbackOnly();
+        });
         jdbc.update("UPDATE fr_fin_receipt SET name='批量' WHERE company_id=?", company);
         assertThat(jdbc.queryForObject(delta, String.class, company)).isNull();
         jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", day.minusMonths(1), base);
@@ -537,6 +557,46 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void alternatingCompaniesReuseOnlyTheirOwnKeysWithinTheBound() {
+        var posts = new ArrayList<PostSnapshot>();
+        for (int i = 0; i < 5; i++) {
+            long org = fixture.store().orgId();
+            companies.add(org);
+            posts.add(fixture.post(org, FINANCE_LEAD, null));
+            seedReceipt(org, base + i, null, "公司" + i, 1000 + i, day, "manual", "r" + i, "客户", "X" + i);
+        }
+        var searches = new ArrayList<String>();
+        var service = countSearches(searches);
+        var tx = readTransaction();
+        java.util.function.IntConsumer query = i -> {
+            var page = tx.execute(t -> service.page(posts.get(i), null, "公司", "all", null, null, 1, 20, null));
+            assertThat(keys(page.list())).containsExactly("r-" + (base + i));
+        };
+        for (int i : new int[]{0, 1, 2, 3, 0, 1, 2, 3}) query.accept(i);
+        assertThat(searches).hasSize(4);
+        query.accept(4);
+        query.accept(0);
+        assertThat(searches).hasSize(6);
+    }
+
+    private FinFlowReadService countSearches(List<String> searches) {
+        return new FinFlowReadService(new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public <T> T query(String sql, PreparedStatementSetter setter, ResultSetExtractor<T> reader) {
+                if (sql.contains("lower(concat_ws(")) searches.add(sql.contains("flow_patch") ? "增量" : "全量");
+                return super.query(sql, setter, reader);
+            }
+        });
+    }
+
+    private TransactionTemplate readTransaction() {
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        tx.setReadOnly(true);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return tx;
+    }
+
+    @Test
     void aProvenSingleEditPatchesOnlyItsOriginalAndRefunds() {
         String month = day.toString().substring(0, 7);
         seedReceipt(company, base, null, "旧名称", 5000, day.minusMonths(1), "manual", "r", "客户", "R1");
@@ -545,18 +605,9 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
         seedRefund(company, base, base, null, 100, day, "client", "COMPANY", "退款");
         seedRefund(company, base + 1, null, base, 200, day, "expense", "COMPANY", "退回");
 
-        var source = jdbc.getDataSource();
         var searches = new ArrayList<String>();
-        var service = new FinFlowReadService(new JdbcTemplate(source) {
-            @Override
-            public <T> T query(String sql, PreparedStatementSetter setter, ResultSetExtractor<T> reader) {
-                if (sql.contains("lower(concat_ws(")) searches.add(sql.contains("flow_patch") ? "增量" : "全量");
-                return super.query(sql, setter, reader);
-            }
-        });
-        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-        tx.setReadOnly(true);
-        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        var service = countSearches(searches);
+        var tx = readTransaction();
         var direct = new FinFlowReadService(jdbc);
         java.util.function.Consumer<String> check = word -> {
             var expected = direct.page(lead, month, word, "all", null, null, 1, 20, null);

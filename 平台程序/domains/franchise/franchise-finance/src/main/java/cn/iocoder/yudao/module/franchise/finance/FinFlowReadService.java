@@ -84,8 +84,8 @@ public class FinFlowReadService {
           WHERE r.status='已登记' AND NOT r.deleted
           UNION ALL
           SELECT m.id,m.pay_date,'payment','−',m.amount_cents,
-            COALESCE(q.category='账户互转' AND EXISTS (SELECT FROM fr_fin_fund_movement x
-              WHERE x.company_id=m.company_id AND x.payment_id=m.id),false),m.id,'payment'
+            CASE WHEN q.category='账户互转' THEN EXISTS (SELECT FROM fr_fin_fund_movement x
+              WHERE x.company_id=m.company_id AND x.payment_id=m.id) ELSE false END,m.id,'payment'
           FROM fr_fin_payment m JOIN cfg c ON c.org=m.company_id
           LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id AND NOT q.deleted
           WHERE m.status='已核实' AND NOT m.deleted AND m.funding_type IS DISTINCT FROM 'EMPLOYEE'
@@ -101,9 +101,10 @@ public class FinFlowReadService {
         )
         """;
 
+    // 原单只有收、付两类。布尔值避免大批读取时把每类低估为千分之五，逐笔回表。
     private static final String DETAILS = """
         , originals AS (
-          SELECT origin_id id,origin_kind source_kind,bool_or(source_kind<>'refund') visible,
+          SELECT origin_id id,(origin_kind='receipt') is_receipt,bool_or(source_kind<>'refund') visible,
                  bool_or(internal_transfer) internal_transfer
           FROM wanted GROUP BY origin_id,origin_kind
         ), contract_projects AS MATERIALIZED (
@@ -138,7 +139,7 @@ public class FinFlowReadService {
             CASE WHEN r.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',2)
                  WHEN r.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',3) END contract_ref,
             COALESCE(r.project_id,CASE WHEN r.book_id IS NULL THEN contract.project_id END) routed_project
-          FROM fr_fin_receipt r JOIN originals o ON o.source_kind='receipt' AND o.id=r.id
+          FROM fr_fin_receipt r JOIN originals o ON o.is_receipt AND o.id=r.id
           LEFT JOIN fr_fin_book b ON b.company_id=r.company_id AND b.id=r.book_id
           LEFT JOIN contract_projects contract ON contract.company_id=r.company_id AND contract.contract_ref=
             CASE WHEN r.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',2)
@@ -158,7 +159,7 @@ public class FinFlowReadService {
                  WHEN q.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',3) END contract_ref,
             COALESCE(q.project_id,CASE WHEN q.id IS NULL THEN m.project_id END,
               CASE WHEN q.book_id IS NULL THEN contract.project_id END) routed_project
-          FROM fr_fin_payment m JOIN originals o ON o.source_kind='payment' AND o.id=m.id
+          FROM fr_fin_payment m JOIN originals o ON NOT o.is_receipt AND o.id=m.id
           LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id AND NOT q.deleted
           LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
           LEFT JOIN engineering_names n ON n.company_id=q.company_id AND n.payable_id=q.id AND n.stage=q.stage
@@ -245,6 +246,8 @@ public class FinFlowReadService {
         """;
 
     // 按原来的日期、编号、来源顺序保存窄键。跳页只取指定区间，行内容始终回库读取。
+    // 交替访问多个公司或月份时仍有复用空间。每个实例最多保留 48 万个键和 32 Mi 个字符。
+    private static final int MAX_SCOPES = 4;
     private static final int MAX_KEYS = 120_000;
     private static final int MAX_SEARCH_CHARS = 8 * 1024 * 1024;
     private static final String KEY_ORDER = """
@@ -359,7 +362,7 @@ public class FinFlowReadService {
             if (state == null || !state.matches(versions)) {
                 state = new ReadState(scope, versions, state);
                 recent.put(scope, state);
-                if (recent.size() > 2) recent.remove(recent.keySet().iterator().next());
+                if (recent.size() > MAX_SCOPES) recent.remove(recent.keySet().iterator().next());
             }
             return new ReadView(state, (String) snapshot.get("word"));
         }
