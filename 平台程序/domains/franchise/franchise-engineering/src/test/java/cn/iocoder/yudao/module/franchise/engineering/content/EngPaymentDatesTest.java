@@ -72,6 +72,12 @@ class EngPaymentDatesTest {
         }
     }
 
+    @Test void newRoofUsesFormalEventAndStartCannotBlockItsOwnOpening() {
+        assertThat(EngPaymentDates.formalRoof(balance("ON_TOPPING",null,null))).isTrue();
+        assertThat(EngPaymentDates.beforeStart("ON_START","STAGE_2")).isFalse();
+        assertThat(EngPaymentDates.beforeStart("ON_SIGN","STAGE_1")).isTrue();
+    }
+
     @Test void collectionDatesUseShanghaiCalendarWhenTheServerIsStillOnThePreviousDay() {
         Clock serverClock = Clock.fixed(Instant.parse("2026-11-26T16:30:00Z"), ZoneOffset.UTC);
         LocalDate shanghaiToday = LocalDate.of(2026, 11, 27);

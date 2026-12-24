@@ -52,8 +52,9 @@ public class SalePaymentProjectDatesAdapter implements SalePaymentProjectDatesPo
         Map<Long, LocalDate> result = new HashMap<>();
         for (var term : terms) {
             // A unique legacy handover without a frozen contract keeps its original completed-node reading.
-            LocalDate due = project.linked() && "LEGACY_TOPPING".equals(term.trigger()) && !term.afterDelivery()
-                    ? EngPaymentDates.formalRoofDate(jdbc, companyId,project.id(),contractId,term.planVersion(),today)
+            LocalDate due = !term.afterDelivery() && ("ON_START".equals(term.trigger()) || "ON_TOPPING".equals(term.trigger())
+                    || project.linked() && "LEGACY_TOPPING".equals(term.trigger()))
+                    ? EngPaymentDates.formalWorkDate(jdbc, companyId,project.id(),contractId,term.planVersion(),term.trigger(),today)
                     : EngPaymentDates.dueForSales(term, nodes, delivery);
             if (due != null) {
                 result.put(term.stageId(), due);

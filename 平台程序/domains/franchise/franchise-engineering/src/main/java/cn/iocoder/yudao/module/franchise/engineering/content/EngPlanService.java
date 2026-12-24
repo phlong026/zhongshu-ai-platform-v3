@@ -185,9 +185,13 @@ public class EngPlanService {
                 throw exception(ENGINEERING_INPUT_INVALID,"付款节点由正式合同继承，请刷新付款计划");
             if(cmd.contractAssetId()!=null && !java.util.Objects.equals(cmd.contractAssetId(),contractAssetId))
                 throw exception(ENGINEERING_INPUT_INVALID,"请使用正式合同中的签约凭据");
-            var indices=planNodes.selectByProject(post.orgId(),projectId).stream().map(FrEngPlanNodeDO::getNodeIndex).collect(java.util.stream.Collectors.toSet());
+            var paymentNodes=planNodes.selectByProject(post.orgId(),projectId);
+            var indices=paymentNodes.stream().map(FrEngPlanNodeDO::getNodeIndex).collect(java.util.stream.Collectors.toSet());
             if(formal.stages().stream().anyMatch(s->"NODE_COMPLETED".equals(s.trigger()) && !indices.contains(s.nodeIndex())))
                 throw exception(ENGINEERING_INPUT_INVALID,"付款计划引用了本工程不存在的施工节点，请由业务或财务更正合同约定");
+            if(formal.stages().stream().anyMatch(s->"ON_TOPPING".equals(s.trigger()))
+                    && paymentNodes.stream().filter(n->"TOPPING".equals(n.getMilestone())).count()!=1)
+                throw exception(ENGINEERING_INPUT_INVALID,"付款计划约定主体封顶，本工程必须有唯一主体封顶节点");
         } else {
             // Historical manual projects retain their explicit agreement. Draft entrustments are never read here.
             total=EngGuard.requirePositiveCents(cmd.total());
@@ -893,7 +897,7 @@ public class EngPlanService {
                 SELECT EXISTS(SELECT 1 FROM fr_sale_payment_stage s
                   JOIN cash v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
                   WHERE s.contract_id=? AND NOT s.deleted AND v.collected>0
-                    AND (s.stage='CAP_DONE' OR s.trigger_type='LEGACY_TOPPING'
+                    AND (s.stage='CAP_DONE' OR s.trigger_type IN ('LEGACY_TOPPING','ON_TOPPING')
                       OR (s.trigger_type='NODE_COMPLETED' AND s.trigger_node_index=?)))
                 """, Boolean.class, post.orgId(), EngGuard.actualDate(null), contract, node.getNodeIndex()));
         return paid ? TOPPING_PAID : null;

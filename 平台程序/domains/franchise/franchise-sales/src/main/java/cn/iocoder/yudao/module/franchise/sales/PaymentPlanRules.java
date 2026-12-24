@@ -12,7 +12,8 @@ import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionU
 public final class PaymentPlanRules {
     private PaymentPlanRules() {}
 
-    public static final Set<String> TRIGGERS = Set.of("ON_SIGN", "BEFORE_START", "NODE_COMPLETED", "ON_FINISH", "DATE", "MANUAL");
+    public static final Set<String> TRIGGERS = Set.of("ON_SIGN", "ON_START", "ON_TOPPING", "ON_FINISH",
+            "BEFORE_START", "NODE_COMPLETED", "DATE", "MANUAL");
     public record Input(Long stageId, String label, Long amountCents, Integer ratioBps,
                         LocalDate dueDate, String trigger, Integer nodeIndex,
                         @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
@@ -60,8 +61,8 @@ public final class PaymentPlanRules {
             if (afterDelivery && !Set.of("ON_FINISH", "DATE", "MANUAL").contains(trigger)) {
                 throw invalid("仅完工时、指定日期或待约定节点可标记为交付后支付");
             }
-            if ("ON_FINISH".equals(trigger) && Boolean.FALSE.equals(row.afterDelivery())) {
-                throw invalid("工程完工付款节点默认属于交付后支付，不可取消");
+            if ("ON_FINISH".equals(trigger) && !afterDelivery && row.stageId() == null) {
+                throw invalid("整房交付节点属于交付后支付，不可取消");
             }
             long amount;
             if (percentages) {

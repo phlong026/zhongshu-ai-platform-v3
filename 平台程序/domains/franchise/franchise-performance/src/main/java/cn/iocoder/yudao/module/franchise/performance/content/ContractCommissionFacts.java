@@ -42,7 +42,7 @@ final class ContractCommissionFacts {
         // A plan may split topping-out across several terms. Labels and ordinal positions are not keys.
         List<Stage> toppingTerms() {
             return stages.stream().filter(s -> s.amountCents()>0 && !s.afterDelivery()
-                    && ("LEGACY_TOPPING".equals(s.trigger()) || "NODE_COMPLETED".equals(s.trigger())
+                    && ("LEGACY_TOPPING".equals(s.trigger()) || "ON_TOPPING".equals(s.trigger()) || "NODE_COMPLETED".equals(s.trigger())
                     && toppingIndex!=null && toppingIndex.equals(s.nodeIndex()))).toList();
         }
         boolean toppingPaid() {

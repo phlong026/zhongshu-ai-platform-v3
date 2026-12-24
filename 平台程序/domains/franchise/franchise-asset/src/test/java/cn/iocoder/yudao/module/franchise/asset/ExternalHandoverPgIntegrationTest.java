@@ -1807,7 +1807,11 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(engineer,()->assets.readDownload(actor(engineer),designFile,token(result.path("designTicket").asText()))).bytes()).isEqualTo(PDF);
         assertThat(as(engineer,()->assets.readDownload(actor(engineer),quoteFile,token(result.path("quoteTicket").asText()))).bytes()).isEqualTo(quotedPdf);
         assertProgress(customer,7);
-        prepare(project,engineer); collectBeforeStart(contract);
+        prepare(project,engineer);
+        assertThat(jdbc.queryForList("SELECT trigger_type FROM fr_sale_payment_stage WHERE contract_id=? AND NOT deleted",String.class,contract))
+                .containsExactlyInAnyOrder("ON_SIGN","ON_TOPPING","ON_FINISH");
+        long signingStage=jdbc.queryForObject("SELECT id FROM fr_sale_payment_stage WHERE contract_id=? AND trigger_type='ON_SIGN' AND amount_cents=30000",Long.class,contract);
+        as(finance,()->contracts.collect(finance,signingStage,new SaleContractService.CollectCommand(30000,"bank",key(),today()),key()));
         var eng=new cn.iocoder.yudao.module.franchise.engineering.controller.admin.EngPlanController();
         org.springframework.test.util.ReflectionTestUtils.setField(eng,"plans",plans);
         org.springframework.test.util.ReflectionTestUtils.setField(eng,"currentPost",currentPost);

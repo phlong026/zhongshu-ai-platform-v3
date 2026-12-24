@@ -30,8 +30,8 @@ final class EngineeringReceivableFacts {
                          AND n.completed_at>=p.actual_start_at)=1 THEN max(n.completed_at) END completed_on
                 FROM fr_eng_plan_node n WHERE n.company_id=p.company_id AND n.project_id=p.id
                   AND (s.trigger_type='NODE_COMPLETED' AND n.node_index=s.trigger_node_index
-                       OR s.trigger_type='LEGACY_TOPPING' AND n.milestone='TOPPING')
-            ) node ON NOT s.after_delivery AND s.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING')
+                       OR s.trigger_type IN ('LEGACY_TOPPING','ON_TOPPING') AND n.milestone='TOPPING')
+            ) node ON NOT s.after_delivery AND s.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING','ON_TOPPING')
             LEFT JOIN LATERAL (
                 SELECT CASE WHEN count(*)>0 AND count(*) FILTER (WHERE n.status='DONE'
                          AND n.completed_at>=p.actual_start_at)=count(*) THEN max(n.completed_at) END completed_on
@@ -39,13 +39,14 @@ final class EngineeringReceivableFacts {
             ) finish ON NOT s.after_delivery AND s.trigger_type='ON_FINISH'
             CROSS JOIN LATERAL (
                 SELECT CASE
-                  WHEN s.after_delivery OR s.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING','ON_FINISH') THEN
+                  WHEN s.after_delivery OR s.trigger_type IN ('NODE_COMPLETED','LEGACY_TOPPING','ON_START','ON_TOPPING','ON_FINISH') THEN
                     CASE WHEN p.actual_start_at>=c.signed_date AND p.payment_plan_version=s.plan_version THEN
                       CASE WHEN s.after_delivery THEN
                         CASE WHEN s.trigger_type='ON_FINISH' THEN delivery.delivered_at
                              WHEN s.trigger_type IN ('DATE','MANUAL') AND s.due_date IS NOT NULL
                                AND delivery.delivered_at IS NOT NULL
                              THEN GREATEST(delivery.delivered_at,s.due_date) END
+                           WHEN s.trigger_type='ON_START' THEN p.actual_start_at
                            WHEN s.trigger_type='ON_FINISH' THEN finish.completed_on
                            ELSE node.completed_on END
                     END
