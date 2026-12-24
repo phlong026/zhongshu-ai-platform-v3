@@ -224,14 +224,13 @@ def run_upload(project, frontend, version, key):
     return json.loads(output)
 
 
-def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
+def wechat_status(frontend, mode, backend_risk):
     if not WX.is_file():
         return {"status": "wechat_pending", "reason": "wechat_credentials_missing"}
     if not UPLOAD.is_file():
         return {"status": "wechat_pending", "reason": "isolated_sdk_review_required"}
     # A backend pairing receipt cannot stand in for a successful WeChat upload.
     baseline = STATE / "wechat-last-upload.json"
-    frontend = pkg["frontend"]
     if mode == "auto_wechat" and backend_risk not in ("none", "control"):
         return manual("wechat_backend_mismatch")
     previous = json.loads(baseline.read_bytes()) if baseline.is_file() else {}
@@ -241,26 +240,29 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
         if "robot" in previous:
             receipt["robot"] = previous["robot"]
         return receipt
-    # The worker is a separate, unprivileged service. Its credentials and dependencies
-    # are never loaded into the GitHub client, nor is project code run by this service.
+    return None
+
+
+def prepare_wechat(api, pkg, lite, key, temp):
+    source = src.wechat_source(api, key, pkg["frontend"])
     spool = STATE / "wechat"
     spool.mkdir(mode=0o700, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=spool) as temp:
-        archive = Path(temp) / "project.tar.gz"
-        source = None
-        if mode == "auto_wechat":
-            source = src.wechat_source(api, key, frontend)
-        elif mode == "wechat":
-            source = src.prior_wechat_source(api, frontend, pkg["backend"])
-        if source is not None:
-            wrapper = Path(temp) / "wechat-source.zip"
-            api.download(source, wrapper)
-            mini_source.unwrap(wrapper, archive)
-        else:
-            api.copy("https://codeload.github.com/" + src.REPO + "/tar.gz/" + frontend,
-                     archive, mini_source.MAX_SOURCE)
-        project = Path(temp) / "project"
-        count = mini_source.extract(archive, lite, frontend, project)
+    project = Path(temp) / "project"
+    transfer = mini_source.assemble(api, source, lite, pkg["frontend"], spool / "cache.zip", project)
+    if transfer["source_transport"] == "archive":
+        transfer.update(source_id=source["id"], source_digest=source["digest"])
+    return project, transfer
+
+
+def upload(api, pkg, lite, key, mode="wechat", backend_risk=None, *, prepared=None):
+    frontend = pkg["frontend"]
+    status = wechat_status(frontend, mode, backend_risk)
+    if status:
+        return status
+    # The worker is a separate, unprivileged service. Its credentials and dependencies
+    # are never loaded into the GitHub client, nor is project code run by this service.
+    with tempfile.TemporaryDirectory(dir=STATE) as temp:
+        project, transfer = prepared or prepare_wechat(api, pkg, lite, key, temp)
         for entry in project.rglob("*"):
             entry.chmod(0o755 if entry.is_dir() else 0o644)
         project.chmod(0o755)
@@ -278,11 +280,9 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
              and result.get("frontend") == frontend and result.get("version") == version
              and all(type(result.get(k)) is int and result[k] > 0 for k in fields)
              and result["robot"] == 1 and result["total_bytes"] >= result["main_bytes"], "wechat_unconfirmed")
-        receipt = dict(status="wechat_uploaded", version=version, files=count,
+        receipt = dict(status="wechat_uploaded", version=version, **transfer,
                        **{name:result[name] for name in fields}, **timings(result))
-        if source is not None:
-            receipt.update(source_id=source["id"], source_digest=source["digest"], source_bytes=source["size"])
-        save(baseline, dict(receipt, frontend=frontend, request=key, at=timestamp()))
+        save(STATE / "wechat-last-upload.json", dict(receipt, frontend=frontend, request=key, at=timestamp()))
         return receipt
 
 
@@ -435,6 +435,11 @@ def reconcile(api):
         root = stage(pkg, archive, tree, web_tree, previous)
         try:
             result = {"status": "preflight_passed"}
+            # Do not start a new source transfer after the backend cutover.
+            deferred = wechat_status(pair[0], mode, backend) if mode == "combined" else None
+            prepared = None
+            if mode == "combined" and not deferred:
+                prepared = prepare_wechat(api, pkg, archive, key, temp)
             if manual_deploy:
                 run_executor(root, "preflight")
                 result = manual("cumulative_changes_require_approval")
@@ -446,7 +451,7 @@ def reconcile(api):
             if mode in ("combined", "wechat"):
                 if mode == "combined":
                     save(STATE / (key + ".backend.json"), dict(meta, **result))
-                result.update(upload(api, pkg, archive, key, intent_mode, backend))
+                result.update(deferred or upload(api, pkg, archive, key, intent_mode, backend, prepared=prepared))
                 result["wechat_status"] = result["status"]
         finally:
             # Never clean a directory once an actual cutover might have started.

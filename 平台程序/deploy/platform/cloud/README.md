@@ -14,7 +14,7 @@
 
 受保护的 `main` 合入 `miniprogram/` 或 `project.config.json` 的变更（包括业务逻辑），主线和配对检查通过，云端核实首次运行的 `check` 和 `auto-wechat` 成功、`auto-display` 和 `approve` 均跳过，才允许自动上传。纯工具和文档变更跳过。线上后端须与配对版本一致或只差部署控制文件。该任务只跑后端预检，不切换生产，不选择体验版，不提审、不发布正式版。
 
-云端从申请运行下载唯一的 `wechat-source`，检查来源、大小和摘要，逐个比对配对运行的 `delivery-lite` 清单与源码。首次上传不要求历史记录，成功后保存 `wechat-last-upload.json`。同一前端提交的后续申请返回 `wechat_already_uploaded`。若上传结果不确定，请用 `inflight.json` 中的版本和机器人核对公众平台。详见[微信上传说明](WECHAT.md)。
+自动上传、手动补传和联合发布共用[小程序增量取包流程](WECHAT.md#增量准备小程序源码)。首次只下载本次申请的小程序专用包，此后按当前配对清单复用内容并补取缺失文件。成功后保存 `wechat-last-upload.json`。同一前端提交的后续申请返回 `wechat_already_uploaded`。若上传结果不确定，请用 `inflight.json` 中的版本和机器人核对公众平台。
 
 ## 管理台展示文件自动发布
 
@@ -29,7 +29,7 @@
 1. 自动预检、人工预检和发布共用[增量传输](incremental.py)。云端先核实运行、摘要、工具指纹、配对版本、交接及迁移回退证据。无索引的包仍走完整下载，必须满足当前固定的信任指纹。新旧控制器和工作流的指纹不能混用。索引重复、失效、与原包不符或校验失败时停止。
 2. 在私有临时文件重建原 ZIP。优先复用线上摘要匹配的完整 JAR。若上一个已验证的缓存包也含有候选 JAR，可按本次摘要完整核对后复用，否则取整个 JAR。管理台按清单逐文件核实，重建确定性的 gzip 成员。原文件缺失、内容改变或压缩器字节不同就从同一制品获取相应区间。管理台旧散列资源按现有执行器规则保留，不在原目录覆盖或清理文件。
 3. 重建后仍核验 GitHub 完整 ZIP 摘要，随后从独立快照验证七个条目、JAR、管理台全部文件和小程序清单。备份、审批复核、数据库迁移检查、切流与回滚流程保持不变。仅微信上传及预检均不切换线上服务。
-4. 回执 `transfer.transport` 取值 `modules`、`cache` 或 `full`。用 `full_bytes` 与 `download_bytes` 对比完整包和成功下载的制品正文。模块模式另记 `index_bytes`、`range_bytes`、`jar_reused`、`web_reused` 和 `web_files`。`elapsed_ms` 包括取包、重组及来源校验，不含后面的执行器预检。微信独立源码制品大小另记 `source_bytes`。计数不含元数据请求、协议头或失败重试流量。
+4. 回执 `transfer.transport` 取值 `modules`、`cache` 或 `full`。用 `full_bytes` 与 `download_bytes` 对比完整包和成功下载的制品正文。模块模式另记 `index_bytes`、`range_bytes`、`jar_reused`、`web_reused` 和 `web_files`。`elapsed_ms` 包括取包、重组及来源校验，不含后面的执行器预检。微信源码另记 `source_transport`、`source_reused` 和 `source_bytes`。计数不含元数据请求、协议头或失败重试流量。
 
 
 GitHub 元数据优先使用 gzip，对解压后的响应设上限。服务器最多并行读取 8 个 512 KiB 的分段，逐段检查 HTTP 206、字节区间和长度。下载地址只在内存短暂使用，过期时由服务器凭只读令牌重新申请。临时中断只重试受影响的请求，单段最多 3 次。超时、来源变化、范围异常或整包 SHA-256 不符都停止。实际时长取决于线路、制品大小和配对验收时长，计时器间隔不等于部署完成时间。

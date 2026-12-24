@@ -306,7 +306,7 @@ class DisplayTierTest(unittest.TestCase):
                 patch.object(cloud, "intent", return_value=(mode, 333, "request-77")), \
                 patch.object(cloud.trust, "check_control") as pins, patch.object(cloud.trust, "verify"), \
                 patch.object(cloud, "live", side_effect=current), \
-                patch.object(cloud, "classification", side_effect=[mini, backend]), \
+                patch.object(cloud, "classification", side_effect=[mini, backend, "none"]), \
                 patch.object(src, "trees", return_value=("tree","web")), patch.object(cloud, "stage", return_value=target), \
                 patch.object(cloud, "run_executor", side_effect=execute), \
                 patch.object(cloud, "backup", side_effect=lambda root: order.append("backup")):
@@ -324,6 +324,62 @@ class DisplayTierTest(unittest.TestCase):
         self.assertEqual(result["status"], "deployed")
         self.assertEqual(result["mode"], "deploy")
         self.assertEqual(result["authorization"], "auto-display")
+
+    def test_combined_validates_wechat_source_before_starting_backend_cutover(self):
+        cloud.WX.touch()
+        cloud.UPLOAD.touch()
+        with patch.object(src, "wechat_source", return_value={"id": 8}), \
+                patch.object(cloud.mini_source, "assemble", side_effect=ValueError("changed source")), \
+                patch.object(cloud, "run_upload") as worker:
+            with self.assertRaisesRegex(ValueError, "changed source"):
+                self.simulate(mode="combined")
+        worker.assert_not_called()
+        for name in ("request-77.started", "request-77-wechat.started", "inflight.json", "request-77.backend.json"):
+            self.assertFalse((self.home/name).exists(), name)
+
+    def test_combined_assembles_once_then_waits_for_healthy_backend_before_upload(self):
+        cloud.WX.touch()
+        cloud.UPLOAD.touch()
+        def assemble(api, source, lite, sha, cache, project):
+            self.assertFalse((self.home/"request-77.started").exists())
+            project.mkdir()
+            return dict(files=100, source_transport="incremental", source_reused=99, source_bytes=123)
+        def worker(project, sha, version, key):
+            self.assertTrue(project.is_dir())
+            backend = json.loads((self.home/"request-77.backend.json").read_bytes())
+            self.assertEqual(backend["backend_status"], "deployed")
+            return dict(status="uploaded", frontend=sha, version=version, robot=1,
+                        total_bytes=200, main_bytes=100, package_count=2)
+        with patch.object(src, "wechat_source", return_value={"id": 8}), \
+                patch.object(cloud.mini_source, "assemble", side_effect=assemble) as prepare, \
+                patch.object(cloud, "available_kib", return_value=10*1024**2), \
+                patch.object(cloud, "run_upload", side_effect=worker) as upload:
+            result, order = self.simulate(mode="combined")
+        self.assertEqual(order, ["preflight", "backup", "deploy"])
+        self.assertEqual(result["wechat_status"], "wechat_uploaded")
+        self.assertEqual(result["source_reused"], 99)
+        self.assertEqual(result["source_bytes"], 123)
+        self.assertNotIn("source_id", result)
+        prepare.assert_called_once()
+        upload.assert_called_once()
+
+    def test_combined_without_wechat_credentials_preserves_pending_status(self):
+        with patch.object(src, "wechat_source") as source:
+            result, order = self.simulate(mode="combined")
+        self.assertEqual(order, ["preflight", "backup", "deploy"])
+        self.assertEqual(result["backend_status"], "deployed")
+        self.assertEqual(result["wechat_status"], "wechat_pending")
+        source.assert_not_called()
+
+    def test_combined_does_not_start_fetching_if_upload_enabled_during_deploy(self):
+        pending = dict(status="wechat_pending", reason="isolated_sdk_review_required")
+        with patch.object(cloud, "wechat_status", side_effect=[pending, None]), \
+                patch.object(src, "wechat_source", side_effect=AssertionError("late source fetch")) as source:
+            result, order = self.simulate(mode="combined")
+        self.assertEqual(order, ["preflight", "backup", "deploy"])
+        self.assertEqual(result["wechat_status"], "wechat_pending")
+        self.assertEqual(result["reason"], pending["reason"])
+        source.assert_not_called()
 
     def test_drift_during_backup_or_wrong_frontend_after_switch_is_detected(self):
         cloud.save(self.home/"manifest.json", dict(jar_sha256=self.previous["old_jar"]))
@@ -393,9 +449,9 @@ class DisplayTierTest(unittest.TestCase):
     def auto_upload(self, response, second_risk="control", available=10*1024**2):
         cloud.UPLOAD.touch()
         cloud.WX.touch()
-        def project(archive, lite, sha, target):
+        def project(api, source, lite, sha, cache, target):
             target.mkdir()
-            return 1279
+            return dict(files=1279, source_transport="archive", source_bytes=source["size"], source_reused=0)
         def worker(args, **opts):
             last = json.loads((self.home/"inflight.json").read_bytes())
             self.assertEqual((last["version"], last["robot"], last["frontend"]), (args[-1], 1, FRONT))
@@ -411,7 +467,7 @@ class DisplayTierTest(unittest.TestCase):
         with patch.object(cloud, "classification", return_value=second_risk), \
                 patch.object(cloud, "live", return_value={"backend":BACK}), \
                 patch.object(src, "wechat_source", return_value={"id":8, "digest":"f"*64, "size":160}), \
-                patch.object(cloud.mini_source, "unwrap"), patch.object(cloud.mini_source, "extract", side_effect=project), \
+                patch.object(cloud.mini_source, "assemble", side_effect=project), \
                 patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "confirm") as confirm, \
                 patch.object(cloud, "available_kib", return_value=available), \
                 patch.object(cloud, "command", side_effect=worker):
@@ -423,17 +479,20 @@ class DisplayTierTest(unittest.TestCase):
         cloud.UPLOAD.touch()
         cloud.WX.touch()
         source = {"id":8, "digest":"f"*64, "size":160}
-        with patch.object(src, "prior_wechat_source", return_value=source), \
-                patch.object(cloud.mini_source, "unwrap"), patch.object(cloud.mini_source, "extract") as extract, \
+        with patch.object(src, "wechat_source", return_value=source) as lookup, \
+                patch.object(cloud.mini_source, "assemble") as assemble, \
                 patch.object(cloud, "classification", return_value="control"), patch.object(src, "heads", return_value=PAIR), \
                 patch.object(cloud, "live", return_value={"backend":BACK}), patch.object(cloud, "run_upload") as worker, \
                 patch.object(cloud, "confirm", side_effect=src.Block("owner_approval_missing")) as confirm:
-            extract.side_effect = ValueError("inventory mismatch")
+            assemble.side_effect = ValueError("inventory mismatch")
             with self.assertRaisesRegex(ValueError, "inventory mismatch"):
                 cloud.upload(self.api, PKG, self.home/"lite", "request-78")
-            self.api.copy.assert_not_called()
-            self.assertEqual(extract.call_args.args[1:3], (self.home/"lite", FRONT))
-            extract.side_effect = lambda archive, lite, sha, dest: dest.mkdir()
+            lookup.assert_called_once_with(self.api, "request-78", FRONT)
+            self.assertEqual(assemble.call_args.args[:4], (self.api, source, self.home/"lite", FRONT))
+            def project(api, source, lite, sha, cache, dest):
+                dest.mkdir()
+                return dict(source_transport="cache", source_reused=4, source_bytes=0, files=4)
+            assemble.side_effect = project
             with self.assertRaisesRegex(src.Block, "owner_approval_missing"):
                 cloud.upload(self.api, PKG, self.home/"lite", "request-78")
             confirm.assert_called_once_with(self.api, PKG, "request-78", "wechat")
@@ -441,15 +500,20 @@ class DisplayTierTest(unittest.TestCase):
             self.assertFalse((self.home/"inflight.json").exists())
             self.assertFalse((self.home/"request-78-wechat.started").exists())
 
-    def test_manual_without_an_archive_keeps_the_pinned_source_download(self):
+    def test_no_mode_falls_back_to_a_repository_download_when_the_source_is_missing(self):
         cloud.UPLOAD.touch()
         cloud.WX.touch()
         self.api.get.return_value = {"workflow_runs":[]}
-        with patch.object(cloud.mini_source, "extract", side_effect=ValueError("unverified")):
-            with self.assertRaisesRegex(ValueError, "unverified"):
-                cloud.upload(self.api, PKG, self.home/"lite", "request-78")
-        self.assertEqual(self.api.copy.call_args.args[0], f"https://codeload.github.com/{src.REPO}/tar.gz/{FRONT}")
-        self.api.download.assert_not_called()
+        self.api.listing.return_value = []
+        for mode in ("wechat", "combined", "auto_wechat"):
+            with self.subTest(mode=mode), patch.object(cloud, "run_upload") as worker:
+                with self.assertRaisesRegex(src.Block, "missing_wechat_source"):
+                    cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode, "none")
+                self.api.listing.assert_called_with("actions/runs/78/artifacts", "artifacts")
+                self.api.copy.assert_not_called()
+                self.api.download.assert_not_called()
+                worker.assert_not_called()
+        self.assertFalse((self.home/"inflight.json").exists())
 
     def test_first_upload_accepts_control_only_difference_and_deduplicates_next_request(self):
         result = self.auto_upload({})
@@ -459,10 +523,12 @@ class DisplayTierTest(unittest.TestCase):
         self.assertEqual(baseline["request"], "request-77")
         self.assertEqual(result["total_bytes"], 203)
         self.assertEqual(baseline["source_bytes"], 160)
+        self.assertEqual(baseline["source_transport"], "archive")
+        self.assertEqual(baseline["source_id"], 8)
         self.api.copy.assert_not_called()
         repeated = cloud.upload(self.api, PKG, self.home/"lite", "request-78", "auto_wechat", "none")
         self.assertEqual(repeated["status"], "wechat_already_uploaded")
-        self.api.download.assert_called_once()
+        self.api.listing.assert_not_called()
 
     def test_ambiguous_upload_has_only_safe_timing_and_no_retry(self):
         import subprocess
