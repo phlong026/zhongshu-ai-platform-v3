@@ -7,11 +7,6 @@
    <text class="department-title">{{area==='business'?'业务概况':'工程概况'}}</text>
    <period-switch value="{{ownerRange}}" label="选择部门统计期间" bind:change="changeOwnerRange"/>
   </view>
-  <view class="department-date">
-   <picker wx:if="{{ownerRange==='month'}}" mode="date" fields="month" value="{{period}}" end="{{latestPeriod}}" bindchange="month" aria-label="选择月份，当前为{{periodText}}">
-    <view class="month-choice zs-select-trigger zs-select-compact"><text>{{periodText}}</text></view>
-   </picker>
-  </view>
   <view class="columns hero-row">
    <button wx:for="{{large}}" wx:key="key" id="k-{{item.key}}" class="cell" data-key="{{item.key}}" bindtap="metric" disabled="{{!item.known}}">
     <view class="hero-label">{{item.label}}</view>

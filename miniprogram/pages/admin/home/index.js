@@ -56,7 +56,7 @@ Page({
   ...base,
   data:{...base.data, ...emptyFinance(), board:Dashboard.homeMetrics(), projectStatus:[], overviewError:'', expandedFunds:false, ownerReport:null,
     ownerRange:'month', ownerRangeLoading:false, ownerRangeError:'', ownerWindow:null,
-    ownerRangeCaption:OwnerPeriod.caption('month'),
+    heroPreview:null,
     ownerArea:'home', ownerHomeMounted:false, ownerPanels:[], ownerWorkspaceVisible:false, ownerWorkspaceAccess:'', navigationIndex:10},
   onLoad(options={}) {
     base.onLoad.call(this, options);
@@ -225,7 +225,7 @@ Page({
     this.financeCurrentReady=false;
     this.cashRequest=this.reviewRequest=this.ownerRangeRequest=null;
     return {...emptyFinance(), board:Dashboard.homeMetrics(), ownerWindow:null,overviewError:'',
-      ownerRangeLoading:false,ownerRangeCaption:OwnerPeriod.caption(this.data.ownerRange),ownerRangeError:'',...(this.data.desk?{'desk.period':period}:{})};
+      ownerRangeLoading:false,heroPreview:null,ownerRangeError:'',...(this.data.desk?{'desk.period':period}:{})};
   },
   showOwnerHome() {
     base.onShow.call(this);
@@ -252,7 +252,7 @@ Page({
     this.financeCurrentReady=false;
     this.platPeriod=Home.currentPeriod();this.__ownerDay=OwnerPeriod.request('month').asOf;
     this.setData({...emptyFinance(), board:Dashboard.homeMetrics(), ownerRange:'month',ownerWindow:null,ownerRangeLoading:false,
-      ownerRangeError:'',ownerRangeCaption:OwnerPeriod.caption('month'),overviewLoading:false,projectStatus:[], overviewError:'', expandedFunds:false});
+      ownerRangeError:'',heroPreview:null,overviewLoading:false,projectStatus:[], overviewError:'', expandedFunds:false});
   },
   refreshPlatView() {
     base.refreshPlatView.call(this);
@@ -272,12 +272,19 @@ Page({
     const range=e.detail?.value??e.currentTarget.dataset.range,key=Workspace.scope();
     if (!OwnerPeriod.validRange(range)||range===this.data.ownerRange||this.data.ownerArea!=='home'||
         this.__ownerHidden||!key||this.ownerHomeScope!==key) return;
-    const today=this.ownerHomePeriodPatch();
+    const today=this.ownerHomePeriodPatch(), ledger=this.data.homeFinanceTab==='ledger';
+    const shown=ledger?this.data.financeWindow:this.data.ownerWindow;
+    const values=ledger?this.data.finance:this.data.board;
+    // Display only: the underlying metric/detail state is still cleared before the request.
+    const names={day:'今日',week:'本周',month:'本月',year:'本年'};
+    const heroPreview=today.board?null:shown?.range===this.data.ownerRange&&shown.asOf===this.__ownerDay
+      ?{label:'仍显示'+names[shown.range]+'数据',large:values.large,counts:values.counts}:this.data.heroPreview;
+
     this.__ownerResult=null;
     this.ownerRangeRequest=this.cashRequest=this.reviewRequest=null;
     this.setData({...today,ownerRange:range,ownerWindow:null,financeWindow:null,profitReview:null,
       board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),finance:Dashboard.financeSummary(),
-      ownerRangeCaption:OwnerPeriod.caption(range),ownerRangeError:'',cashError:'',moreBusy:false,moreError:''});
+      heroPreview,ownerRangeLoading:!ledger,cashLoading:ledger,ownerRangeError:'',cashError:'',moreBusy:false,moreError:''});
     return this.data.homeFinanceTab==='ledger'?this.reloadFinance(true):this.loadOwnerPeriod(false);
   },
   overview(e) {
@@ -308,7 +315,7 @@ Page({
         this.__ownerDue=view.known||view.reviewCount?{asOf:selected.asOf,metric,verified}:null;
       }
       this.setData({ownerWindow:this.__ownerResult.window,ownerRangeLoading:false,
-        ownerRangeCaption:OwnerPeriod.caption(selected.range,this.__ownerResult.verified),
+        heroPreview:null,
         board:Dashboard.homeMetrics(this.__ownerToday,this.__ownerResult,this.__ownerDue)});
     }).catch(error=>{
       if(!current())return;
@@ -317,7 +324,7 @@ Page({
       if(includeCurrent)this.__ownerDue=null;
       this.setData({ownerWindow:null,ownerRangeLoading:false,
         board:Dashboard.homeMetrics(this.__ownerToday,null,this.__ownerDue),
-        ownerRangeCaption:OwnerPeriod.caption(selected.range),
+        heroPreview:null,
         ownerRangeError:OwnerPeriod.unavailable(error)?'当前服务暂不支持日周月年统计':'期间统计暂不可用'});
     }).finally(()=>{if(this.ownerRangeRequest===request)this.ownerRangeRequest=null;});
     return request.promise;
@@ -330,11 +337,16 @@ Page({
   },
   switchHomeFinanceTab(e) {
     const tab=e.currentTarget.dataset.tab;
-    if (tab===this.data.homeFinanceTab || !['operating','ledger'].includes(tab)) return;
-    base.switchHomeFinanceTab.call(this,e);
-    if (this.data.homeFinanceTab==='ledger') {
+    const key=Workspace.scope();
+    if (tab===this.data.homeFinanceTab||!['operating','ledger'].includes(tab)||!key||
+        key!==this.ownerHomeScope||this.data.ownerArea!=='home'||this.__ownerHidden)return;
+    const day=this.ownerHomePeriodPatch(), ledger=tab==='ledger';
+    // Change label and first-frame state together: separate bridge updates can show a dash in between.
+    this.setData({...day,homeFinanceTab:tab,heroPreview:null,cashLoading:ledger,
+      ownerRangeLoading:!ledger&&!this.__ownerResult,ownerRangeError:'',cashError:'',projectError:''});
+    if (ledger) {
       WRPage.invalidate(this, 'ownerReport', 'BIZ');
-      this.ownerRangeRequest=null;this.setData({ownerRangeLoading:false,ownerRangeError:''});
+      this.ownerRangeRequest=null;
       return this.reloadFinance();
     }
     this.cashRequest=this.reviewRequest=null;
@@ -361,8 +373,8 @@ Page({
       if(!current())return;
       const financeWindow=OwnerPeriod.financeWindow(data,selected);
       if(!data.month)throw Error('收支数据不完整');
-      this.setData({finance:Dashboard.financeSummary(data),financeWindow,ownerRangeCaption:OwnerPeriod.caption(selected.range,true)});
-    }).catch(e=>handle(e,{cashError:'期间财务数据暂不可用',financeWindow:null,finance:Dashboard.financeSummary(),ownerRangeCaption:OwnerPeriod.caption(selected.range)}));
+      this.setData({finance:Dashboard.financeSummary(data),financeWindow,heroPreview:null});
+    }).catch(e=>handle(e,{cashError:'期间财务数据暂不可用',financeWindow:null,finance:Dashboard.financeSummary(),heroPreview:null}));
     // Finance pressure and project accounting stay on the present snapshot, independent of the pivot.
     const loads=[cash];
     if(rangeOnly!==true||!this.financeCurrentReady){
@@ -417,7 +429,8 @@ Page({
     }
   },
   metric(e) {
-    const {key}=e.currentTarget.dataset;
+    const {key,heroRange,heroTab}=e.currentTarget.dataset;
+    if(heroRange&&(this.data.heroPreview||heroRange!==this.data.ownerRange||heroTab!==this.data.homeFinanceTab))return;
     const actor=Workspace.scope();
     if(!actor||this.ownerHomeScope!==actor||this.__ownerHidden||this.data.ownerArea!=='home')return;
     if(key==='profit'){

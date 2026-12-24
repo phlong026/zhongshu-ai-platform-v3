@@ -378,11 +378,12 @@ test('老板业务 Tab 用渠道服务的关联、重复与跨月原单，显示
     return true;
   });
   const departmentUI = await h.runtime.currentPage();
-  h.page.month({ detail: { value: '2026-11' } }); await flush();
   await (await departmentUI.$('button[bindtap="openChannels"]')).tap(); await flush();
   const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
   assert.equal(ui.path, 'pages/admin/department/channel');
-  assert.deepEqual(routes[0], { period: '2026-11', pageNo: 1, pageSize: 30 });
+  assert.equal(routes[0].period,Home.currentPeriod());
+  await (await ui.$('picker[bindchange="month"]')).trigger('change',{value:'2026-11'});await flush();
+  assert.deepEqual(routes.at(-1), { period: '2026-11', pageNo: 1, pageSize: 30 });
   const group=page.data.groups[0];
   assert.deepEqual([group.leads,group.visits,group.contracts,group.amount],['2','0','0','-200']);
   assert.match(await (await ui.$('view.channel-group')).text(), /待关联 1.*重复线索 1.*跨月 1/);
@@ -1591,7 +1592,6 @@ test('老板主页、业务和工程不展示简报，业务仍可查看所选�
   const home=await setup();
   assert.equal(await (await home.runtime.currentPage()).$('button[bindtap="openBrief"]'),null);
   const dept=await setup({},'department','owner');
-  await dept.page.month({detail:{value:'2026-10'}});
   for(const area of ['business','engineering']){
     await dept.page.reload(area);
     const ui=await dept.runtime.currentPage();
@@ -1646,13 +1646,12 @@ test('老板期间交付只接收所选期间的项目原单',()=>{
 });
 
 
-test('老板业务和工程保留历史月，期间明细带上概况的日期',async()=>{
+test('老板业务和工程概况默认为当前月，期间明细带上概况的日期',async()=>{
   const h=departmentFixture(),page=h.page;
   page.onShow();await h.settle();
-  await Promise.all([page.month({detail:{value:'2026-10'}}),h.settle()]);
   const tap=key=>page.metric({currentTarget:{dataset:{key}}});
   tap('signed');
-  assert.match(h.navigation.at(-1).url,/metric=signed&period=2026-10$/);
+  assert.ok(h.navigation.at(-1).url.endsWith('metric=signed&period='+Home.currentPeriod()));
   const asOf=CRM.today();
   for(const [area,key,current] of [['business','signed','budgets'],['engineering','delivered','building']]){
     const reload=area==='business'?clickRange(page,'week'):page.reload(area);
@@ -1699,7 +1698,7 @@ test('老板和岗位工作台暂不展示合同建档或经营简报入口',()=
   }
 });
 
-test('统一期间控件，历史月份通过独立选择区可回看且不额外解释统计口径',async()=>{
+test('统一期间控件：部门概况不显示独立月份行，始终用本月、不改历史明细',async()=>{
   const h=await setup({},'department','boss');
   const view=()=>h.nodes().map(text).join('');
   for(const area of ['business','engineering']){
@@ -1714,12 +1713,10 @@ test('统一期间控件，历史月份通过独立选择区可回看且不额�
       assert.equal(h.nodes().filter(n=>hasClass(n,'range-choice')).length,4);
       assert.doesNotMatch(view(),/按当前状态|均为当前状态|\d+月\d+日/);
       assert.equal(h.nodes().some(n=>hasClass(n,'range-caption')),false);
-      assert.equal(h.nodes().some(n=>n.attrs?.bindchange==='month'),range==='month');
+      assert.equal(h.nodes().some(n=>n.attrs?.bindchange==='month'||hasClass(n,'department-date')),false);
     }
   }
-  await h.page.month({detail:{value:'2026-10'}});
-  assert.equal(h.page.data.period,'2026-10');
-  assert.match(text(h.nodes().find(n=>hasClass(n,'month-choice'))),/2026年10月/);
+  assert.equal(h.page.data.period,Home.currentPeriod());
 });
 
 test('各工作台概况不展示期间解释行，保留期间选择控件',()=>{
@@ -1731,7 +1728,8 @@ test('各工作台概况不展示期间解释行，保留期间选择控件',()=
   }
 });
 
-test('老板部门换期不卸载概览和下方工作台，保留同月团队，换月隐藏旧原单',async()=>{
+test('老板部门换期不卸载概览和下方工作台，保留同月团队，跨自然月隐藏旧原单',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-31T23:59:00+08:00')});
  const h=departmentFixture(),page=h.page;
  page.onShow();await h.settle();
  const initial=JSON.stringify(page.data.members);
@@ -1743,11 +1741,12 @@ test('老板部门换期不卸载概览和下方工作台，保留同月团队�
  page.metric({currentTarget:{dataset:{key:'signed'}}});assert.equal(h.navigation.length,0);
  await h.settle();await week;
  const month=clickRange(page,'month');await h.settle();await month;
- const oldMonth=page.month({detail:{value:'2026-10'}});
+ t.mock.timers.tick(120000);page.onShow();
+ assert.equal(page.data.period,'2027-01');
  assert.ok(page.data.periodFrame);assert.ok(page.data.periodFrame.team>0);
  assert.equal(page.data.members.length,0);assert.equal(page.data.focus.length,0);
  assert.ok(page.data.large.every(x=>x.value==='—'));
- await h.settle();await oldMonth;
+ await h.settle();
  const template=require('node:fs').readFileSync('miniprogram/pages/admin/department/panel.wxml','utf8');
  assert.match(template,/viewReady\|\|periodFrame/);
  assert.match(template,/class="message department-status"/);
@@ -1876,8 +1875,7 @@ test('老板业务四周期点已核视频原单，预算与采购保留自己�
    tap('videoPublications');assert.ok(h.navigation.at(-1).url.endsWith('&range='+range+'&asOf='+CRM.today()));
    tap('budgets');assert.match(h.navigation.at(-1).url,/metric=budgets&period=\d{4}-\d{2}$/);
  }
- await Promise.all([p.month({detail:{value:'2026-10'}}),h.settle()]);tap('videoPublications');
- assert.ok(h.navigation.at(-1).url.endsWith('&range=month&asOf=2026-10-31'));
+ assert.equal(require('../miniprogram/utils/business-home-period').anchorForMonth('2026-10','2026-12-23'),'2026-10-31');
  const missing=Dashboard.metrics({metrics:{publications:{total:999,centsExact:'0'},budgets:{total:1,centsExact:'0'}}},'2026-10');
  assert.equal(missing.business.find(x=>x.key==='videoPublications').known,false);
  const review=Dashboard.metrics({metrics:{videoPublications:evidence('videoPublications',0,'0',{unit:'条',unclassifiedCount:3})}},'2026-10');
@@ -1933,4 +1931,67 @@ test('老板报告：从财务和部门页返回保留周报，离开前的迟�
   answerReport(requests[2],'新周报');await flush();
   answerReport(requests[1],'过时周报');await flush();
   assert.equal(page.data.ownerReport.overview.lines[0].alertText,'新周报');
+});
+
+test('老板概况快切：冻结上期预览只读、状态不插行、迟到结果不覆盖',async()=>{
+ const h=await setup(),p=h.page,held={};const hero=()=>h.nodes().find(n=>hasClass(n,'hero-row')),status=()=>h.nodes().find(n=>hasClass(n,'overview-feedback'));
+ assert.ok(p.data.ownerWindow);const previous=p.data.board.large[0].value;
+ assert.ok(status());const running=range=>clickRange(p,range);
+ h.intercept((url,req)=>{if(url!==ownerRoute)return false;held[req.data.range]=req;return true;});
+ const week=running('week');await flush();
+ assert.ok(text(hero()).includes(previous));assert.match(text(status()),/上次.*本月|上次.*月度|仍显示.*月/);
+ const frozen=hero().children.filter(n=>n.tag==='button');assert.equal(frozen.length,2);assert.ok(frozen.every(n=>n.attrs.disabled));
+ const year=running('year');await flush();
+ cashSend(held.year,periodBoard(held.year,{signed:evidence('signed',1,'65000000')}));await year;
+ cashSend(held.week,periodBoard(held.week,{signed:evidence('signed',1,'100')}));await week;
+ assert.equal(p.data.ownerWindow.range,'year');assert.equal(p.data.board.large[0].value,'65');assert.ok(text(hero()).includes('65'));assert.doesNotMatch(text(status()),/上次|仍显示/);
+ const oldHero={key:'signed',heroRange:'year',heroTab:'operating'};
+ const day=running('day');await flush();const depth=getCurrentPages().length;
+ p.metric({currentTarget:{dataset:oldHero}});assert.equal(getCurrentPages().length,depth);held.day.fail({errMsg:'timeout'});await day;
+ assert.ok(status());assert.match(text(status()),/重试/);assert.ok(!text(hero()).includes('65'));assert.equal(p.data.ownerWindow,null);
+});
+test('老板首页只删红框，日报周报月报保留原明细、催办',()=>{
+ const fs=require('node:fs');const read=p=>fs.readFileSync(path.resolve('miniprogram',p),'utf8');
+ assert.doesNotMatch(read('pages/admin/home/index.wxml'),/ownerRangeCaption/);
+ const report=read('pages/admin/components/owner-report-board/index.wxml');
+ assert.doesNotMatch(report,/overview\.pills|orb-pills/);assert.match(report,/overview\.lines/);assert.match(report,/bindtap="openLine"/);
+ assert.match(read('pages/admin/work-reports/index.wxml'),/bindchange="pickPeriod"/);
+});
+
+test('老板财务首读等宽占位、已读切期明确旧期、离开财务不带金额，拒绝迟到和失权回写',async()=>{
+ const h=await setup({},'home','boss',[]),p=h.page,held=[];
+ const ui=await h.runtime.currentPage(),tab=key=>p.switchHomeFinanceTab({currentTarget:{dataset:{tab:key}}});
+ h.intercept((url,req)=>{if(!url.endsWith('/cash-overview'))return false;held.push(req);return true;});
+ const first=tab('ledger');await flush();
+ assert.ok(await ui.$('.hero-placeholder'));assert.equal(p.data.heroPreview,null);
+ cashSend(held[0],applyRange(cashOverview(held[0].data.period),held[0].data));await first;
+ const initial=p.data.finance.large.map(x=>x.value);
+ const sw=clickRange(p,'week');await flush();
+ assert.deepEqual(p.data.heroPreview.large.map(x=>x.value),initial);assert.match(await (await ui.$('.overview-feedback')).text(),/仍显示本月/);
+ tab('operating');await flush();assert.equal(p.data.heroPreview,null);
+ cashSend(held[1],applyRange(cashOverview(held[1].data.period),held[1].data));await sw;
+ assert.equal(p.data.homeFinanceTab,'operating');assert.equal(p.data.financeWindow,null);
+ const refresh=tab('ledger');await flush();cashSend(held[2],applyRange(cashOverview(held[2].data.period),held[2].data));await refresh;
+ const again=clickRange(p,'year');await flush();assert.match(p.data.heroPreview.label,/本周/);
+ held[3].success({statusCode:403,data:{code:403,msg:'无权查看'}});await again;await flush();
+ assert.equal(p.data.heroPreview,null);assert.ok(p.data.finance.large.every(x=>!x.known));assert.equal(p.data.financeWindow,null);
+});
+
+test('经营财务双向冷切：从切换标题的第一帧就有骨架，不依赖跨 setData 合帧',async()=>{
+ const h=await setup({},'home','boss',[]),p=h.page,held=[];
+ h.intercept((url,req)=>{if(url!==ownerRoute&&!url.endsWith('/cash-overview'))return false;held.push(req);return true;});
+ const frames=[],original=p.setData;
+ p.setData=function(patch,...rest){
+   const result=original.call(this,patch,...rest);
+   if(patch.homeFinanceTab){
+     const hero=h.nodes().find(n=>hasClass(n,'hero-row'));
+     frames.push({tab:patch.homeFinanceTab,placeholders:flatten([hero]).filter(n=>hasClass(n,'hero-placeholder')).length,values:text(hero)});
+   }
+   return result;
+ };
+ const tab=key=>p.switchHomeFinanceTab({currentTarget:{dataset:{tab:key}}});
+ tab('ledger');clickRange(p,'week');const back=tab('operating');await flush();
+ const reverse=held.find(r=>r.url.endsWith(ownerRoute));cashSend(reverse,periodBoard(reverse));await back;
+ assert.deepEqual(frames.map(f=>f.tab),['ledger','operating']);
+ for(const f of frames){assert.equal(f.placeholders,2,f.tab+'首帧：'+f.values);assert.doesNotMatch(f.values,/—/);}
 });

@@ -51,4 +51,12 @@
 .count-label,.count-amount{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .dashboard .tiles .tile-fit{font-size:28rpx;overflow:hidden;text-overflow:ellipsis}
 
-.owner-period-control{display:flex;flex-direction:column;align-items:flex-end;gap:4rpx}.owner-period-caption{font-size:20rpx;color:#8b8379;white-space:nowrap}
+/* The feedback lives in the card, not between the card and the report. */
+.dashboard .overview-feedback{height:44rpx;line-height:44rpx;text-align:center;font-size:22rpx;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dashboard .overview-feedback .feedback-retry{width:100%;height:100%;line-height:inherit;text-align:center;font-size:inherit;color:var(--brown);overflow:hidden;text-overflow:ellipsis}
+.dashboard .cover .hero-row{margin-top:0}
+.dashboard .cover .big-value{height:76rpx;line-height:76rpx}
+.dashboard .cover .count-row{box-sizing:border-box;min-height:66rpx}
+.hero-placeholder,.count-placeholder{display:inline-block;vertical-align:middle;background:#f3ede7;border-radius:6rpx}
+.hero-placeholder{width:54%;height:20rpx}
+.count-placeholder{width:24rpx;height:12rpx}

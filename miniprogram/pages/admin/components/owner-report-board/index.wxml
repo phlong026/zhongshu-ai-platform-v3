@@ -13,13 +13,6 @@
   </view>
 
   <block wx:if="{{report.overview}}">
-    <view class="orb-pills">
-      <view wx:for="{{report.overview.pills}}" wx:key="line" class="orb-pill {{item.tone}}">
-        <view class="orb-dot {{item.tone}}" aria-hidden="true" />
-        <text>{{item.text}}</text>
-      </view>
-    </view>
-
     <view wx:for="{{report.overview.lines}}" wx:key="line" class="orb-line {{item.cardTone}}">
       <view class="orb-line-top">
         <view class="orb-line-name">

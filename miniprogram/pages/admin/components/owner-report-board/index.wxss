@@ -8,12 +8,6 @@
 .orb-tabs{display:flex;background:#f3ede4;border-radius:16rpx;padding:4rpx;gap:4rpx;margin-bottom:14rpx}
 .orb-tab{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:24rpx;line-height:54rpx;height:54rpx;border-radius:12rpx;color:var(--zs-text-2,#6f665a);background:transparent;padding:0;margin:0;white-space:nowrap}
 .orb-tab.active{background:#fff;color:var(--zs-brand-press,#75451f);font-weight:600;box-shadow:0 2rpx 8rpx rgba(48,41,31,.08)}
-.orb-pills{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10rpx;margin-bottom:14rpx}
-.orb-pill{display:flex;align-items:center;justify-content:center;gap:8rpx;padding:8rpx 6rpx;border-radius:12rpx;font-size:21rpx;font-weight:600;background:#f3ede4;color:var(--zs-text-2,#6f665a)}
-.orb-pill.green{background:var(--zs-success-bg,#e8f4ec);color:var(--zs-success,#2e7d52)}
-.orb-pill.amber{background:var(--zs-warning-bg,#fbf0dc);color:var(--zs-warning,#8a5a12)}
-.orb-pill.red{background:var(--zs-danger-bg,#fdecea);color:var(--zs-danger,#b3402a)}
-.orb-dot{width:10rpx;height:10rpx;border-radius:50%;background:currentColor;flex-shrink:0}
 .orb-line{border:1rpx solid var(--zs-line,#eee8df);border-radius:18rpx;padding:16rpx 18rpx;background:#fff;margin-bottom:12rpx}
 .orb-line.warn{border-color:#ebd0a3;background:#fffdf8}
 .orb-line.alert{border-color:#e9c2ba;background:#fffafa}
