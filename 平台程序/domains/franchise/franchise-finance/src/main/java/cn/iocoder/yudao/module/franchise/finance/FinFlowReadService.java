@@ -139,6 +139,7 @@ public class FinFlowReadService {
         """;
 
     // 取页和补丁只关联指定原单。首搜直接从可见原单构建文本，无须先分组再按编号回表。
+    // 按页回查退款要走主键，再次引用 refunds 会让 PostgreSQL 先物化整月退款。
     private static final String SELECTED = """
         , originals AS (
           SELECT origin_id id,(origin_kind='receipt') is_receipt,bool_or(source_kind<>'refund') visible,
@@ -151,7 +152,8 @@ public class FinFlowReadService {
           SELECT m.*,o.visible,o.internal_transfer FROM fr_fin_payment m JOIN originals o ON NOT o.is_receipt AND o.id=m.id
           WHERE m.company_id=(SELECT org FROM cfg) AND NOT m.deleted
         ), refund_source AS (
-          SELECT f.* FROM refunds f JOIN wanted w ON w.source_kind='refund' AND w.id=f.id
+          SELECT f.* FROM fr_fin_refund f JOIN cfg c ON c.org=f.company_id
+          JOIN wanted w ON w.source_kind='refund' AND w.id=f.id
         )
         """;
     private static final String ROWS = """
