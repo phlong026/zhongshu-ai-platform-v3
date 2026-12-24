@@ -121,7 +121,7 @@ class Origin(unittest.TestCase):
         row = dict(id=77, head_sha=F, run_attempt=1, event="workflow_run")
         jobs = [dict(name=name, status="completed", conclusion=conclusion, run_id=77, head_sha=F,
                      run_attempt=1) for name, conclusion in
-                (("check", "success"), ("auto-display", "success"), ("auto-wechat", "skipped"), ("approve", "skipped"))]
+                (("check", "success"), ("auto-deploy", "success"), ("auto-wechat", "skipped"), ("approve", "skipped"))]
         self.api.listing.side_effect = None
         self.api.listing.return_value = jobs
         self.assertTrue(src.auto_job(self.api, row, "deploy"))
@@ -129,7 +129,7 @@ class Origin(unittest.TestCase):
         for change in (dict(run_attempt=2), dict(event="workflow_dispatch")):
             self.assertFalse(src.auto_job(self.api, dict(row, **change), "deploy"))
         for change in (dict(run_attempt=2), dict(run_id=23), dict(head_sha=B), dict(status="waiting"),
-                       dict(conclusion="skipped"), dict(name="check")):
+                       dict(conclusion="skipped"), dict(name="check"), dict(name="auto-display")):
             with self.subTest(change=change):
                 self.api.listing.return_value = [jobs[0], dict(jobs[1], **change), *jobs[2:]]
                 self.assertFalse(src.auto_job(self.api, row, "deploy"))
@@ -147,6 +147,17 @@ class Origin(unittest.TestCase):
         self.assertFalse(src.auto_job(self.api, row, "combined"))
         self.api.listing.return_value = [*wechat[:3], dict(jobs[3], conclusion="success")]
         self.assertFalse(src.auto_job(self.api, row, "wechat"))
+
+    def test_entire_pending_backend_history_must_be_merged_prs(self):
+        first = dict(ref="refs/heads/backend-main", after=B, before="c"*40, activity_type="pr_merge")
+        second = dict(first, after="c"*40, before=F)
+        self.api.get.side_effect = None
+        self.api.get.return_value = [first, second]
+        self.assertTrue(src.merged_backend(self.api, F, B))
+        for rows in ([], [first], [dict(first, after=F)], [first, dict(second, activity_type="push")],
+                     [dict(first, ref="refs/heads/main"), second], [first, dict(second, after=B)]):
+            self.api.get.return_value = rows
+            self.assertFalse(src.merged_backend(self.api, F, B))
 
     def test_wechat_artifact_must_belong_to_the_request_and_be_unique(self):
         item = dict(self.artifact, name="wechat-source", workflow_run={"id":77, "head_sha":F})

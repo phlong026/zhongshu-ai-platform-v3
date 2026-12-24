@@ -222,7 +222,7 @@ class CloudTest(unittest.TestCase):
                 cloud.live()
 
 
-class DisplayTierTest(unittest.TestCase):
+class ReleaseTierTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -286,26 +286,56 @@ class DisplayTierTest(unittest.TestCase):
                         self.api.get.return_value = dict(status="ahead", files=files)
                         self.assertEqual(cloud.classification(self.api, branch, BACK, FRONT), expected)
 
-    def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_deploy"):
+    def test_cumulative_schema_risk_cannot_be_hidden_by_a_later_java_change(self):
+        files = [dict(status="modified", filename="平台程序/domains/orders/src/main/java/Order.java", sha=FRONT)]
+        self.api.get.return_value = dict(status="ahead", files=files)
+        policy = Mock()
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "merged_backend") as merged:
+            def risk():
+                return cloud.classification(self.api, "backend-main", BACK, FRONT, auto_deploy=True)
+            merged.return_value = True
+            policy.backend_release.return_value = "auto"
+            policy.verified_files.return_value = True
+            self.assertEqual(risk(), "auto")
+            policy.verified_files.assert_called_once_with(BACK, FRONT, files, self.api.get)
+            policy.verified_files.return_value = False
+            self.assertEqual(risk(), "manual")
+            policy.verified_files.return_value = True
+            files.append(dict(status="added", filename="db/migration/V1.sql"))
+            policy.backend_release.return_value = "manual"
+            self.assertEqual(risk(), "manual")
+            policy.backend_release.assert_called_with(files)
+            policy.backend_release.return_value = "auto"
+            merged.return_value = False
+            self.assertEqual(risk(), "manual")
+
+    def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_deploy", migration=False, indexed=True):
         target = self.home/"stage"
         target.mkdir()
         cloud.save(target/"manifest.json", dict(jar_sha256=jar))
-        self.api.download.side_effect = lambda pkg, path: path.write_bytes(b"pinned")
+        pkg = dict(PKG, index={"id": 9}) if indexed else PKG
+
+        def assemble(api, package, path, previous, cache):
+            path.write_bytes(b"pinned")
+            return dict(transport="modules", download_bytes=50)
         order = []
 
         def execute(root, action):
             order.append(action)
             if action == "preflight":
+                if migration:
+                    raise src.Block("migration_change_requires_manual_release")
                 return dict(jar_sha256=self.previous["old_jar"])
             return dict(source=BACK, main_merge_commit=FRONT, health={"readiness": "UP"})
 
         def current():
             return dict(self.previous, backend=BACK) if "deploy" in order else self.previous
 
-        with patch.object(src, "heads", return_value=PAIR), patch.object(src, "candidate", return_value=PKG), \
+        with patch.object(src, "heads", return_value=PAIR), patch.object(src, "candidate", return_value=pkg), \
+                patch.object(cloud.incremental, "assemble", side_effect=assemble) as transfer, \
                 patch.object(cloud, "intent", return_value=(mode, 333, "request-77")), \
                 patch.object(cloud.trust, "check_control") as pins, patch.object(cloud.trust, "verify"), \
-                patch.object(cloud, "live", side_effect=current), \
+                patch.object(cloud, "live", side_effect=current), patch.object(cloud, "command", return_value=b"t"), \
                 patch.object(cloud, "classification", side_effect=[mini, backend, "none"]), \
                 patch.object(src, "trees", return_value=("tree","web")), patch.object(cloud, "stage", return_value=target), \
                 patch.object(cloud, "run_executor", side_effect=execute), \
@@ -313,17 +343,39 @@ class DisplayTierTest(unittest.TestCase):
             result = cloud.reconcile(self.api)
             self.assertEqual(cloud.reconcile(self.api), result)
             self.assertTrue(pins.called)
-            self.api.download.assert_called_once()
+            transfer.assert_called_once()
+            self.api.download.assert_not_called()
             self.assertFalse((self.home/"inflight.json").exists())
             return result, order
 
+    def test_automatic_deploy_never_falls_back_to_full_download(self):
+        with self.assertRaisesRegex(src.Block, "missing_delivery_index"):
+            self.simulate(indexed=False)
+        self.api.download.assert_not_called()
+        self.assertFalse((self.home/"request-77.started").exists())
+
+    def test_schema_capable_app_role_cannot_start_automatic_cutover(self):
+        for output in (b"f\n", b"", b"t\nf\n"):
+            with self.subTest(output=output), patch.object(cloud, "command", return_value=output) as query, \
+                    patch.object(cloud, "run_executor", return_value={"jar_sha256": self.previous["old_jar"]}), \
+                    patch.object(cloud, "backup") as backup:
+                result = cloud.activate(self.api, PKG, self.home, "request-77", "auto_deploy", self.previous)
+                self.assertEqual(result, cloud.manual("database_role_requires_review"))
+                sql = query.call_args.args[0][-1]
+                self.assertIn("BEGIN READ ONLY", sql)
+                self.assertIn("has_schema_privilege", sql)
+                self.assertIn("platform_app", sql)
+                backup.assert_not_called()
+                self.assertFalse((self.home/"request-77.started").exists())
+
     def test_auto_deploy_rechecks_predecessor_and_preserves_backup_and_once(self):
-        result, order = self.simulate()
+        result, order = self.simulate(jar="8"*64, mini="manual")
         self.assertEqual(order, ["preflight", "backup", "deploy"])
         self.assertTrue((self.home/"request-77.started").is_file())
         self.assertEqual(result["status"], "deployed")
         self.assertEqual(result["mode"], "deploy")
-        self.assertEqual(result["authorization"], "auto-display")
+        self.assertEqual(result["authorization"], "auto-deploy")
+        self.assertEqual(result["transfer"]["transport"], "modules")
 
     def test_combined_validates_wechat_source_before_starting_backend_cutover(self):
         cloud.WX.touch()
@@ -387,6 +439,7 @@ class DisplayTierTest(unittest.TestCase):
         after = dict(source=BACK, main_merge_commit=FRONT, health={"readiness": "UP"})
         with patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "backup"), \
                 patch.object(cloud, "confirm"), patch.object(cloud, "live") as current, \
+                patch.object(cloud, "command", return_value=b"t"), \
                 patch.object(cloud, "run_executor", side_effect=[before, before, after]) as run:
             current.return_value = dict(self.previous, backend="3"*40)
             with self.assertRaisesRegex(src.Block, "predecessor_changed"):
@@ -398,15 +451,15 @@ class DisplayTierTest(unittest.TestCase):
                 cloud.activate(self.api, PKG, self.home, "request-77", "deploy", self.previous)
             self.assertTrue((self.home/"inflight.json").exists())
 
-    def test_cumulative_risk_or_jar_change_only_preflights_once_and_requests_manual_release(self):
-        for change in (dict(mini="manual"), dict(backend="control"), dict(backend="manual"), dict(jar="8"*64)):
+    def test_cumulative_or_packaged_migration_risk_blocks_before_backup_and_cutover(self):
+        for change in (dict(backend="control"), dict(backend="manual"), dict(migration=True)):
             with self.subTest(change=change):
                 self.api.reset_mock()
                 result, order = self.simulate(**change)
                 self.assertEqual(order, ["preflight"])
                 self.assertFalse((self.home/"request-77.started").exists())
                 self.assertEqual(result["status"], "manual_release_required")
-                self.assertEqual(result["reason"], "candidate_jar_changed" if "jar" in change
+                self.assertEqual(result["reason"], "migration_change_requires_manual_release" if "migration" in change
                                  else "cumulative_changes_require_approval")
                 for path in self.home.glob("*.json"):
                     path.unlink()

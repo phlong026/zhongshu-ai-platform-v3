@@ -140,12 +140,32 @@ def manual(reason):
     return {"status": "manual_release_required", "reason": reason}
 
 
+def restricted_app_role():
+    # Reject permission drift even when a Java change has no migration file.
+    sql = """BEGIN READ ONLY;
+             SELECT NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
+                   OR has_database_privilege(oid, current_database(), 'CREATE')
+                   OR EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
+                   OR EXISTS (SELECT 1 FROM pg_namespace n
+                              WHERE has_schema_privilege(r.oid, n.oid, 'CREATE'))
+                   OR EXISTS (SELECT 1 FROM pg_class WHERE relowner = r.oid)
+                   OR EXISTS (SELECT 1 FROM pg_proc WHERE proowner = r.oid)
+                   OR EXISTS (SELECT 1 FROM pg_type WHERE typowner = r.oid))
+             FROM pg_roles r WHERE rolname = 'platform_app';
+             ROLLBACK;"""
+    result = command(["docker", "exec", "-u", "postgres", POSTGRES, "psql", "-XAtq",
+                      "-v", "ON_ERROR_STOP=1", "-d", "zhongshu_platform_b", "-c", sql], timeout=15)
+    return result.strip() == b"t"
+
+
 def activate(api, pkg, root, key, mode="deploy", previous=None):
     before = run_executor(root, "preflight")
     if mode == "auto_deploy":
-        manifest = json.loads((root / "manifest.json").read_bytes())
-        if not before["jar_sha256"] == previous["old_jar"] == manifest["jar_sha256"]:
-            return manual("candidate_jar_changed")
+        # Preflight authenticates the candidate against its manifest and compares
+        # packaged migrations. Its returned digest belongs to the running predecessor.
+        need(before["jar_sha256"] == previous["old_jar"], "predecessor_changed")
+        if not restricted_app_role():
+            return manual("database_role_requires_review")
     pair = (pkg["frontend"], pkg["backend"])
     need(src.heads(api) == pair, "stale_heads")
     backup(root)
@@ -321,12 +341,20 @@ def intent(api, pair, now, consumed, since=0):
     return None
 
 
-def classification(api, branch, before, after):
+def classification(api, branch, before, after, *, auto_deploy=False):
     if before == after:
         return "none"
     compare = api.get("compare/" + before + "..." + after)
     need(compare["status"] == "ahead", "not_descendant")
     files = compare["files"]
+    if auto_deploy:
+        import policy
+        if (branch != "backend-main" or not files or len(files) >= 300
+                or not src.merged_backend(api, before, after)
+                or policy.backend_release(files) != "auto"
+                or not policy.verified_files(before, after, files, api.get)):
+            return "manual"
+        return "auto"
     if not files or len(files) >= 300 or any(
             x["status"] not in ("added", "modified") or "previous_filename" in x for x in files):
         return "manual"
@@ -408,15 +436,19 @@ def reconcile(api):
     pkg = src.candidate(api, *pair, number=selected[1] if selected else None)
     if selected and selected[0] != "preflight":
         trust.check_control(api, pair)
+    auto_deploy = bool(selected and selected[0] == "auto_deploy")
+    if auto_deploy:
+        need("index" in pkg, "missing_delivery_index")
     previous = live()
     mini = classification(api, "main", previous["frontend"], pair[0])
-    backend = classification(api, "backend-main", previous["backend"], pair[1])
+    backend = classification(api, "backend-main", previous["backend"], pair[1], auto_deploy=auto_deploy)
     intent_mode, _, key = selected or (choose(mini, backend), pkg["run"], pair_key)
     mode = intent_mode.removeprefix("auto_")
     meta = dict(pkg, mode=mode, request=key, at=timestamp(), mini_risk=mini, backend_risk=backend)
     if mode != intent_mode:
-        meta["authorization"] = "auto-wechat" if mode == "wechat" else "auto-display"
-    manual_deploy = intent_mode == "auto_deploy" and (backend != "auto" or mini not in ("none", "auto"))
+        meta["authorization"] = "auto-wechat" if mode == "wechat" else "auto-deploy"
+    # A deploy switches only the API and admin UI. It cannot publish the paired mini program.
+    manual_deploy = auto_deploy and backend != "auto"
     if mode == "unchanged":
         save(pair_path, dict(meta, status="unchanged"))
         return dict(meta, status="unchanged")
@@ -453,6 +485,11 @@ def reconcile(api):
                     save(STATE / (key + ".backend.json"), dict(meta, **result))
                 result.update(deferred or upload(api, pkg, archive, key, intent_mode, backend, prepared=prepared))
                 result["wechat_status"] = result["status"]
+        except src.Block as error:
+            if (not auto_deploy or str(error) != "migration_change_requires_manual_release"
+                    or (STATE / (key + ".started")).exists()):
+                raise
+            result = manual(str(error))
         finally:
             # Never clean a directory once an actual cutover might have started.
             if not (STATE / (key + ".started")).exists():
