@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -287,6 +288,12 @@ public class FinFlowReadService {
     private static final String SEARCH_TEXT = "lower(concat_ws(' ',name,project_name,counterparty,transaction_no))";
     private static final String SEARCH_KEYS = SCOPED + ALL_DETAILS
             + " SELECT id,source_kind,sign='+'," + SEARCH_TEXT + " FROM flow_rows " + KEY_ORDER;
+    // 与全量搜索共用原单、工程及退款的展示口径，只缩小进入关联计算的候选集。
+    private static final String PATCH_KEYS = SCOPED + """
+        , flow_patch AS (
+          SELECT * FROM scoped WHERE origin_kind=? AND origin_id=?
+        ), wanted AS MATERIALIZED (SELECT * FROM flow_patch)
+        """ + DETAILS + " SELECT id,source_kind,sign='+'," + SEARCH_TEXT + " FROM flow_rows";
     private static final String SEARCH_PAGE = ALL_DETAILS + """
         , matches AS MATERIALIZED (
           SELECT * FROM flow_rows
@@ -326,6 +333,8 @@ public class FinFlowReadService {
 
     private record Scope(long company, DateRange range, String database) {}
     private record ReadView(ReadState state, String word) {}
+    private record Version(String writers, String delta) {}
+    private record Origin(String kind, long id) {}
     private final Map<Scope, ReadState> recent = new LinkedHashMap<>(4, 0.75f, true);
 
     private ReadView view(long company, DateRange range, String word) {
@@ -336,17 +345,19 @@ public class FinFlowReadService {
         var snapshot = snapshots.get(0);
         Scope scope = new Scope(company, range, (String) snapshot.get("db"));
         // 事务号按分配顺序递增，提交可能倒序。比较每个范围内所有可见的提交。
-        Map<String, String> versions = new LinkedHashMap<>();
+        Map<String, Version> versions = new LinkedHashMap<>();
+        // 旧库没有 delta 列，按原来的整组失效规则读取。
         jdbc.query("""
-                SELECT bucket, string_agg(writer::text, ',' ORDER BY writer)
-                FROM public.fr_fin_flow_version
+                SELECT bucket, string_agg(writer::text, ',' ORDER BY writer),
+                       CASE WHEN count(*)=1 THEN min(to_jsonb(v)->>'delta') END
+                FROM public.fr_fin_flow_version v
                 WHERE company_id=? OR (company_id=0 AND bucket='!')
                 GROUP BY bucket
-                """, rs -> { versions.put(rs.getString(1), rs.getString(2)); }, company);
+                """, rs -> { versions.put(rs.getString(1), new Version(rs.getString(2), rs.getString(3))); }, company);
         synchronized (recent) {
             ReadState state = recent.get(scope);
             if (state == null || !state.matches(versions)) {
-                state = new ReadState(scope, versions);
+                state = new ReadState(scope, versions, state);
                 recent.put(scope, state);
                 if (recent.size() > 2) recent.remove(recent.keySet().iterator().next());
             }
@@ -379,20 +390,24 @@ public class FinFlowReadService {
     // 只在相同范围内合并首次读取，失败不发布结果。权限和操作按钮仍逐请求计算。
     private final class ReadState {
         private final Scope scope;
-        private final Map<String, String> versions;
+        private final Map<String, Version> versions;
+        private final Origin correction;
         private volatile Set<String> requiredBuckets;
         private Totals totals;
         private final Object keyLock = new Object();
         private volatile List<FlowKey> keys;
-        private boolean searchable;
+        private volatile boolean searchable;
         private boolean oversized;
 
-        ReadState(Scope scope, Map<String, String> versions) {
+        ReadState(Scope scope, Map<String, Version> versions, ReadState prior) {
             this.scope = scope;
             this.versions = versions;
+            correction = prior != null && prior.searchable ? singleCorrection(prior.versions, versions) : null;
+            // 单行更正不改变可见性、方向和排序。只借用不可变列表，不保留历代状态。
+            if (correction != null) keys = prior.keys;
         }
 
-        boolean matches(Map<String, String> current) {
+        boolean matches(Map<String, Version> current) {
             Set<String> buckets = requiredBuckets;
             if (buckets == null) return versions.equals(current);
             for (String bucket : buckets) {
@@ -415,7 +430,8 @@ public class FinFlowReadService {
             synchronized (keyLock) {
                 if (search && oversized) return null;
                 if (keys == null || (search && !searchable)) {
-                    List<FlowKey> loaded = readKeys(scope, search);
+                    List<FlowKey> loaded = readKeys(scope, search, correction);
+                    if (correction != null && loaded != null) loaded = replaceText(keys, loaded);
                     if (loaded == null) {
                         oversized = true;
                         return null;
@@ -428,11 +444,48 @@ public class FinFlowReadService {
         }
     }
 
+    // 多个写者、漏读一代、多个范围变化，均无法证明这里只发生了一次更正。
+    private static Origin singleCorrection(Map<String, Version> before, Map<String, Version> after) {
+        if (!before.keySet().equals(after.keySet())) return null;
+        Origin result = null;
+        for (var entry : after.entrySet()) {
+            Version old = before.get(entry.getKey());
+            Version current = entry.getValue();
+            if (old.equals(current)) continue;
+            if (result != null || current.delta() == null) return null;
+            String[] parts = current.delta().split(":");
+            if (parts.length != 3 || !parts[0].equals(old.writers()) || !REFUNDABLE_KINDS.contains(parts[1])) return null;
+            result = new Origin(parts[1], Long.parseLong(parts[2]));
+        }
+        return result;
+    }
+
+    private static List<FlowKey> replaceText(List<FlowKey> previous, List<FlowKey> changes) {
+        if (changes.isEmpty()) return previous;
+        // 收、付、退允许同号。新列表承接既有顺序，老事务仍能使用原列表。
+        Map<Origin, FlowKey> changed = new HashMap<>();
+        for (FlowKey row : changes) changed.put(new Origin(row.kind(), row.id()), row);
+        int remaining = MAX_SEARCH_CHARS;
+        List<FlowKey> result = new ArrayList<>(previous.size());
+        for (FlowKey row : previous) {
+            FlowKey next = changed.getOrDefault(new Origin(row.kind(), row.id()), row);
+            if ((remaining -= next.text().length()) < 0) return null;
+            result.add(next);
+        }
+        return result;
+    }
+
     // 只有实际搜索才生成拼接文本。按批取数并限制保留字符数，超限改走完整 SQL。
-    private List<FlowKey> readKeys(Scope scope, boolean search) {
+    private List<FlowKey> readKeys(Scope scope, boolean search, Origin correction) {
         if (search) planSearch();
         List<Object> args = baseArgs(scope.company(), scope.range());
-        return jdbc.query(search ? SEARCH_KEYS : KEYS, ps -> {
+        String sql = search ? SEARCH_KEYS : KEYS;
+        if (correction != null) {
+            sql = PATCH_KEYS;
+            args.add(correction.kind());
+            args.add(correction.id());
+        }
+        return jdbc.query(sql, ps -> {
             ps.setFetchSize(2048);
             for (int i = 0; i < args.size(); i++) ps.setObject(i + 1, args.get(i));
         }, rs -> {

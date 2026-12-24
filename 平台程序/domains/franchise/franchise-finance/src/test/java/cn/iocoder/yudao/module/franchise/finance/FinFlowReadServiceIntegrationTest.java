@@ -101,6 +101,62 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void fixedSnapshotWritersCanCollectOldMarkersEvenAfterConcurrentCleanup() throws Exception {
+        seedReceipt(company, base, null, "甲", 1000, day, "manual", "first", "客户", "X1");
+        seedReceipt(company, base + 1, null, "乙", 2000, day, "manual", "other", "客户", "X2");
+        try (var first = jdbc.getDataSource().getConnection()) {
+            first.setTransactionIsolation(java.sql.Connection.TRANSACTION_REPEATABLE_READ);
+            first.setAutoCommit(false);
+            try (var sql = first.prepareStatement("UPDATE fr_fin_receipt SET name='迟交' WHERE id=?")) {
+                sql.setQueryTimeout(5);
+                try (var snapshot = first.createStatement()) {
+                    snapshot.setQueryTimeout(5);
+                    snapshot.executeQuery("SELECT 1").close();
+                }
+                jdbc.update("UPDATE fr_fin_receipt SET name='早交' WHERE id=?", base + 1);
+                sql.setLong(1, base);
+                assertThat(sql.executeUpdate()).isOne();
+                first.commit();
+            }
+        }
+        assertThat(flows.page(lead, null, "交", "all", null, null, 1, 20, null).total()).isEqualTo(2);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        for (int i = 0; i < 20; i++) {
+            tx.executeWithoutResult(status -> jdbc.update(
+                    "UPDATE fr_fin_receipt SET amount_cents=amount_cents+1 WHERE id=?", base));
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_fin_flow_version WHERE company_id=?",
+                Long.class, company)).isOne();
+        assertThat(flows.summary(lead, null).incomingCents()).isEqualTo(3020);
+    }
+
+    @Test
+    void onlyOneStableCorrectionCanDeclareItsPredecessor() {
+        seedReceipt(company, base, null, "甲", 1000, day, "manual", "first", "客户", "D1");
+        seedReceipt(company, base + 1, null, "乙", 2000, day, "manual", "other", "客户", "D2");
+        var previous = jdbc.queryForObject(
+                "SELECT writer::text FROM fr_fin_flow_version WHERE company_id=?", String.class, company);
+        jdbc.update("UPDATE fr_fin_receipt SET name='更正' WHERE id=?", base);
+        String delta = "SELECT delta FROM fr_fin_flow_version WHERE company_id=?";
+        assertThat(jdbc.queryForObject(delta, String.class, company)).isEqualTo(previous + ":receipt:" + base);
+
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        tx.executeWithoutResult(status -> {
+            jdbc.update("UPDATE fr_fin_receipt SET name='再次更正' WHERE id=?", base);
+            assertThat(jdbc.queryForObject(delta, String.class, company)).isNotNull();
+            jdbc.update("DELETE FROM fr_fin_receipt WHERE id=?", base + 1);
+            assertThat(jdbc.queryForObject(delta, String.class, company)).isNull();
+            status.setRollbackOnly();
+        });
+        assertThat(jdbc.queryForObject(delta, String.class, company)).isEqualTo(previous + ":receipt:" + base);
+        jdbc.update("UPDATE fr_fin_receipt SET name='批量' WHERE company_id=?", company);
+        assertThat(jdbc.queryForObject(delta, String.class, company)).isNull();
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", day.minusMonths(1), base);
+        assertThat(jdbc.queryForList(delta, String.class, company)).containsExactly(null, null);
+    }
+
+    @Test
     void oneTransactionMarksEachTouchedCompanyAndMonthOnce() {
         var tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
         tx.executeWithoutResult(status -> {
@@ -478,6 +534,53 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
             workers.shutdown();
             assertThat(workers.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
         }
+    }
+
+    @Test
+    void aProvenSingleEditPatchesOnlyItsOriginalAndRefunds() {
+        String month = day.toString().substring(0, 7);
+        seedReceipt(company, base, null, "旧名称", 5000, day.minusMonths(1), "manual", "r", "客户", "R1");
+        long payable = seedPayable(company, base, null, "运费", "供应商", "manual", "p");
+        seedPayment(company, base, payable, 3000, day, "COMPANY", "P1");
+        seedRefund(company, base, base, null, 100, day, "client", "COMPANY", "退款");
+        seedRefund(company, base + 1, null, base, 200, day, "expense", "COMPANY", "退回");
+
+        var source = jdbc.getDataSource();
+        var searches = new ArrayList<String>();
+        var service = new FinFlowReadService(new JdbcTemplate(source) {
+            @Override
+            public <T> T query(String sql, PreparedStatementSetter setter, ResultSetExtractor<T> reader) {
+                if (sql.contains("lower(concat_ws(")) searches.add(sql.contains("flow_patch") ? "增量" : "全量");
+                return super.query(sql, setter, reader);
+            }
+        });
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        tx.setReadOnly(true);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        var direct = new FinFlowReadService(jdbc);
+        java.util.function.Consumer<String> check = word -> {
+            var expected = direct.page(lead, month, word, "all", null, null, 1, 20, null);
+            var actual = tx.execute(t -> service.page(lead, month, word, "all", null, null, 1, 20, null));
+            assertThat(actual).isEqualTo(expected);
+        };
+        check.accept("旧名称");
+        jdbc.update("UPDATE fr_fin_receipt SET name='新名称%_' WHERE id=?", base);
+        check.accept("旧名称");
+        check.accept("新名称%_");
+        jdbc.update("UPDATE fr_fin_payment SET transaction_no='MIX-2' WHERE id=?", base);
+        check.accept("mix-2");
+        check.accept("退回");
+        assertThat(searches).containsExactly("全量", "增量", "增量");
+
+        // 跳过一代时，即使当前只剩最后一条更正，也不能把中间的改名漏掉。
+        jdbc.update("UPDATE fr_fin_receipt SET name='中间更正' WHERE id=?", base);
+        jdbc.update("UPDATE fr_fin_receipt SET counterparty='末次更正' WHERE id=?", base);
+        check.accept("中间更正");
+        check.accept("末次更正");
+        jdbc.update("UPDATE fr_fin_payment SET pay_date=? WHERE id=?", day.minusMonths(1), base);
+        check.accept("mix-2");
+        check.accept("退回");
+        assertThat(searches).endsWith("全量", "全量");
     }
 
     @Test
