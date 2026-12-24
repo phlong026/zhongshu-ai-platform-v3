@@ -254,12 +254,154 @@ class ReleaseTierTest(unittest.TestCase):
                            path=src.PAIR, event="push", id=333, status="completed", conclusion="success",
                            head_repository={"id":src.REPO_ID}, repository={"id":src.REPO_ID}, run_attempt=1)
 
+    def test_either_completion_order_uses_newest_pair_and_checks_both_sides(self):
+        # GitHub starts workflow_run in completion order. The higher queue ID
+        # can belong to the older pairing, even when both heads are unchanged.
+        for first in ("main", "backend-main"):
+            for late in (True, False):
+                with self.subTest(first=first, late=late):
+                    sha = FRONT if first == "main" else BACK
+                    other, second = ("backend-main", BACK) if first == "main" else ("main", FRONT)
+                    newest = dict(self.pending, id=76 if late else 78, display_title=f"V3 queue 334 {first} {sha}")
+                    earlier = dict(self.pending, display_title=f"V3 queue 333 {other} {second}")
+                    source = dict(self.source, id=334, head_branch=first, head_sha=sha)
+                    reviews = [[], []] if first == "main" else [[]]
+                    self.api.get.side_effect = [{"workflow_runs": [earlier, newest]}, *reviews, source]
+                    with patch.object(src, "queue_job", return_value=True):
+                        self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()),
+                                         ("auto_release", 334, "request-" + str(newest["id"])))
+
+    def test_schema_approval_for_this_pair_survives_a_later_frontend_queue(self):
+        front = dict(self.pending, id=78, display_title=f"V3 queue 334 main {FRONT}")
+        reviews = [dict(user={"id":src.OWNER}, state="approved",
+                        environments=[{"id":src.PRODUCTION, "name":"production"}])]
+        self.api.get.side_effect = [{"workflow_runs":[front,self.pending]}, reviews, reviews, self.source]
+        with patch.object(src, "queue_job", return_value=True) as check:
+            self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, {78}), ("schema_release",333,"request-77"))
+            check.assert_called_once_with(self.api, self.pending, "deploy", schema_approved=True)
+
+    def test_late_stale_automatic_result_does_not_mask_current_pair_or_revive_manual(self):
+        stale = dict(self.pending, id=80, conclusion="failure")
+        previous = dict(self.pending, id=75, event="workflow_dispatch")
+        self.api.get.side_effect = [{"workflow_runs":[self.pending, stale]}, [], self.source]
+        with patch.object(src, "queue_job", return_value=True):
+            self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()), ("auto_release",333,"request-77"))
+        for rows in ([stale,previous], [self.pending, dict(previous, id=79, status="waiting")]):
+            self.api.get.side_effect = [{"workflow_runs":rows}]
+            self.assertIsNone(cloud.intent(self.api, PAIR, 1797940810, set()))
+
+    def test_release_scope_follows_independent_success_receipts(self):
+        earlier = "d"*40
+        cloud.save(self.home/"wechat-last-upload.json", dict(status="wechat_uploaded", frontend=earlier))
+        with patch.object(cloud, "classification", side_effect=["auto","auto"]) as risk:
+            decision = cloud.release_plan(self.api, PAIR, self.previous)
+            self.assertEqual(decision, ("combined", "auto", "auto"))
+            self.assertEqual(risk.call_args_list[0].args[2], earlier)
+            self.assertEqual(risk.call_args_list[1].args[2], self.previous["backend"])
+        for mini, backend, expected in (("auto","none","wechat"), ("control","auto","deploy"),
+                                        ("none","control","unchanged"), ("auto","manual","preflight")):
+            with self.subTest(mini=mini, backend=backend), patch.object(cloud, "classification",
+                                                                       side_effect=[mini,backend]):
+                self.assertEqual(cloud.release_plan(self.api, PAIR, self.previous), (expected, mini, backend))
+
+    def test_automatic_tools_only_receipt_does_not_transfer_or_start_actions(self):
+        pkg = dict(PKG, index={"id": 9})
+        with patch.object(src, "heads", return_value=PAIR), patch.object(src, "candidate", return_value=pkg), \
+                patch.object(cloud, "intent", return_value=("auto_release", 333, "request-77")), \
+                patch.object(cloud.trust, "check_control"), patch.object(cloud, "live", return_value=self.previous), \
+                patch.object(cloud, "release_plan", return_value=("unchanged","control","control")), \
+                patch.object(cloud, "delivery") as fetch:
+            result = cloud.reconcile(self.api)
+            self.assertEqual(result["status"], "unchanged")
+            self.assertEqual(result["authorization"], "auto-release")
+            self.assertEqual(json.loads((self.home/"request-77.json").read_bytes()), result)
+            fetch.assert_not_called()
+            self.assertFalse(list(self.home.glob("*.started")))
+
+    def test_frontend_rename_and_deletion_are_counted_against_the_upload_receipt(self):
+        policy = Mock()
+        policy.application_path.side_effect = lambda branch, path: path.startswith("miniprogram/")
+        policy.verified_files.return_value = True
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "merged_prs", return_value=True) as merged:
+            for change, expected in ((dict(filename="README.md"), "control"),
+                                     (dict(filename="docs/file.js", previous_filename="miniprogram/file.js"), "auto"),
+                                     (dict(filename="miniprogram/old.js", status="removed"), "auto")):
+                self.api.get.return_value = dict(status="ahead", files=[change])
+                self.assertEqual(cloud.classification(self.api, "main", BACK, FRONT, automatic=True), expected)
+                merged.assert_called_with(self.api, "main", BACK, FRONT)
+                policy.verified_files.assert_called_with(BACK, FRONT, [change], self.api.get, "main")
+            merged.return_value = False
+            with self.assertRaisesRegex(src.Block, "unverified_cumulative_changes"):
+                cloud.classification(self.api, "main", BACK, FRONT, automatic=True)
+
+    def test_missing_or_invalid_wechat_baseline_cannot_silently_skip_an_upload(self):
+        with patch.object(cloud, "classification", return_value="none"):
+            self.assertEqual(cloud.release_plan(self.api, PAIR, self.previous)[0], "wechat")
+            cloud.save(self.home/"wechat-last-upload.json", dict(status="wechat_pending", frontend=FRONT))
+            with self.assertRaisesRegex(src.Block, "invalid_wechat_receipt"):
+                cloud.release_plan(self.api, PAIR, self.previous)
+
+    def test_auto_combined_never_uploads_after_database_refusal(self):
+        cloud.WX.touch()
+        cloud.UPLOAD.touch()
+        with patch.object(cloud, "restricted_app_role", return_value=False), \
+                patch.object(cloud, "prepare_wechat", return_value=(self.home,{})), \
+                patch.object(cloud, "upload") as upload:
+            result, order = self.simulate(mini="auto", mode="auto_release")
+            self.assertEqual(order, ["preflight"])
+            self.assertEqual(result["reason"], "database_role_requires_review")
+            upload.assert_not_called()
+
+    def test_replaced_request_after_healthy_cutover_leaves_only_wechat_pending(self):
+        cloud.WX.touch()
+        cloud.UPLOAD.touch()
+        with patch.object(cloud, "prepare_wechat", return_value=(self.home,{})), \
+                patch.object(cloud, "upload", side_effect=src.Block("stale_wechat")):
+            with self.assertRaisesRegex(src.Block, "stale_wechat"):
+                self.simulate(mini="auto", mode="auto_release")
+        self.assertTrue((self.home/"request-77.backend.json").exists())
+        self.assertFalse((self.home/"inflight.json").exists())
+        self.assertFalse((self.home/"request-77-wechat.started").exists())
+
+    def test_retry_only_resumes_unstarted_upload_with_a_matching_live_backend(self):
+        key = "request-77"
+        pkg = dict(PKG, index={"id": 9})
+        cloud.WX.touch()
+        cloud.UPLOAD.touch()
+        (self.home/(key+".started")).touch()
+        done = dict(pkg, request=key, backend_status="deployed", release="live")
+        cloud.save(self.home/(key+".backend.json"), done)
+        cloud.save(self.home/("pair-"+"-".join(PAIR)+".json"),
+                   dict(done, status="wechat_pending", authorization="auto-release"))
+        previous = dict(self.previous, backend=BACK, jar_path=self.home/"wrong/platform.jar")
+        stage = self.home/"temporary"
+        stage.mkdir()
+        with patch.object(src, "heads", return_value=PAIR), patch.object(src, "candidate", return_value=pkg), \
+                patch.object(cloud, "intent", return_value=("auto_release", 333, key)), \
+                patch.object(cloud.trust, "check_control"), patch.object(cloud, "live", return_value=previous), \
+                patch.object(cloud, "release_plan", return_value=("wechat","auto","none")), \
+                patch.object(cloud, "delivery"), patch.object(src, "trees", return_value=("tree","web")), \
+                patch.object(cloud, "stage", return_value=stage), patch.object(cloud, "run_executor") as executor, \
+                patch.object(cloud, "activate") as activate, \
+                patch.object(cloud, "upload", return_value=dict(status="wechat_uploaded")) as upload:
+            with self.assertRaisesRegex(src.Block, "manual_reconciliation_required"):
+                cloud.reconcile(self.api)
+            previous["jar_path"] = self.home/"live/platform.jar"
+            result = cloud.reconcile(self.api)
+            self.assertEqual(result["backend_status"], "deployed")
+            self.assertEqual(result["wechat_status"], "wechat_uploaded")
+            self.assertEqual(cloud.reconcile(self.api), result)
+            executor.assert_called_once_with(stage, "preflight")
+            activate.assert_not_called()
+            upload.assert_called_once()
+            self.assertFalse(stage.exists())
+
     def test_auto_tier_needs_explicit_success_marker_no_approval_and_real_push(self):
         def select(reviews, source, marker=True):
             self.api.get.side_effect = [{"workflow_runs": [self.pending]}, reviews, source]
-            with patch.object(src, "auto_job", return_value=marker):
+            with patch.object(src, "queue_job", return_value=marker):
                 return cloud.intent(self.api, PAIR, 1797940810, set())
-        self.assertEqual(select([], self.source), ("auto_deploy", 333, "request-77"))
+        self.assertEqual(select([], self.source), ("auto_release", 333, "request-77"))
         self.assertIsNone(select([], self.source, False))
         for change in (dict(id=123), dict(event="pull_request"), dict(path=src.CONTROL), dict(run_attempt=2),
                        dict(head_sha=FRONT), dict(head_repository={"id": 34}),
@@ -270,8 +412,17 @@ class ReleaseTierTest(unittest.TestCase):
                         environments=[{"id":src.PRODUCTION, "name":"production"}])
         with self.assertRaisesRegex(src.Block, "owner_approval_missing"):
             select([reviewed], self.source)
+        with self.assertRaisesRegex(src.Block, "invalid_schema_approval"):
+            select([dict(reviewed, state="approved")], self.source, False)
         self.assertEqual(select([dict(reviewed, state="approved")], self.source),
-                         ("deploy", 333, "request-77"))
+                         ("schema_release", 333, "request-77"))
+
+    def test_database_confirmation_covers_only_the_pending_sides(self):
+        cloud.save(self.home/"wechat-last-upload.json", dict(status="wechat_uploaded", frontend="d"*40))
+        for mini, expected in (("auto", "combined"), ("control", "deploy")):
+            with patch.object(cloud, "classification", side_effect=[mini, "manual"]):
+                self.assertEqual(cloud.release_plan(self.api, PAIR, self.previous, schema_approved=True),
+                                 (expected, mini, "manual"))
 
     def test_display_classification_needs_complete_evidence_even_for_known_path(self):
         files = [dict(status="modified", filename="view.css", sha=FRONT)]
@@ -301,24 +452,28 @@ class ReleaseTierTest(unittest.TestCase):
         files = [dict(status="modified", filename="平台程序/domains/orders/src/main/java/Order.java", sha=FRONT)]
         self.api.get.return_value = dict(status="ahead", files=files)
         policy = Mock()
-        with patch.dict("sys.modules", policy=policy), patch.object(src, "merged_backend") as merged:
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "merged_prs") as merged:
             def risk():
-                return cloud.classification(self.api, "backend-main", BACK, FRONT, auto_deploy=True)
+                return cloud.classification(self.api, "backend-main", BACK, FRONT, automatic=True)
             merged.return_value = True
             policy.backend_release.return_value = "auto"
             policy.verified_files.return_value = True
             self.assertEqual(risk(), "auto")
-            policy.verified_files.assert_called_once_with(BACK, FRONT, files, self.api.get)
+            policy.verified_files.assert_called_once_with(BACK, FRONT, files, self.api.get, "backend-main")
             policy.verified_files.return_value = False
-            self.assertEqual(risk(), "manual")
+            with self.assertRaisesRegex(src.Block, "unverified_cumulative_changes"):
+                risk()
             policy.verified_files.return_value = True
             files.append(dict(status="added", filename="db/migration/V1.sql"))
             policy.backend_release.return_value = "manual"
             self.assertEqual(risk(), "manual")
             policy.backend_release.assert_called_with(files)
-            policy.backend_release.return_value = "auto"
+            policy.backend_release.return_value = "blocked"
+            with self.assertRaisesRegex(src.Block, "unverified_database_changes"):
+                risk()
             merged.return_value = False
-            self.assertEqual(risk(), "manual")
+            with self.assertRaisesRegex(src.Block, "unverified_cumulative_changes"):
+                risk()
 
     def test_only_pinned_restore_permissions_can_accompany_the_next_business_release(self):
         path = "平台程序/deploy/platform/postgres-policy.sql"
@@ -327,17 +482,19 @@ class ReleaseTierTest(unittest.TestCase):
         policy = Mock()
         policy.backend_release.side_effect = lambda files: "auto" if files == [business] else "manual"
         policy.verified_files.return_value = True
-        with patch.dict("sys.modules", policy=policy), patch.object(src, "merged_backend", return_value=True):
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "merged_prs", return_value=True):
             for detail, expected in (({}, "auto"), (dict(sha=BACK), "manual"), (dict(status="removed"), "manual"),
                                      (dict(filename="db/migration/V2.sql"), "manual"),
                                      (dict(previous_filename="db/migration/V2.sql"), "manual")):
                 files = [dict(restore, **detail), business]
                 self.api.get.return_value = dict(status="ahead", files=files)
                 self.assertEqual(cloud.classification(self.api, "backend-main", BACK, FRONT,
-                                                      auto_deploy=True), expected)
-            policy.verified_files.assert_called_once_with(BACK, FRONT, [restore, business], self.api.get)
+                                                      automatic=True), expected)
+                policy.verified_files.assert_called_with(BACK, FRONT, files, self.api.get, "backend-main")
 
-    def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_deploy", migration=False, indexed=True):
+    def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_release", migration=False, indexed=True):
+        if mode == "auto_release":
+            cloud.save(self.home/"wechat-last-upload.json", dict(status="wechat_uploaded", frontend="d"*40))
         target = self.home/"stage"
         target.mkdir()
         cloud.save(target/"manifest.json", dict(jar_sha256=jar))
@@ -387,7 +544,7 @@ class ReleaseTierTest(unittest.TestCase):
             with self.subTest(output=output), patch.object(cloud, "command", return_value=output) as query, \
                     patch.object(cloud, "run_executor", return_value={"jar_sha256": self.previous["old_jar"]}), \
                     patch.object(cloud, "backup") as backup:
-                result = cloud.activate(self.api, PKG, self.home, "request-77", "auto_deploy", self.previous)
+                result = cloud.activate(self.api, PKG, self.home, "request-77", "auto_release", self.previous)
                 self.assertEqual(result, cloud.manual("database_role_requires_review"))
                 sql = query.call_args.args[0][-1]
                 self.assertIn("BEGIN READ ONLY", sql)
@@ -397,12 +554,12 @@ class ReleaseTierTest(unittest.TestCase):
                 self.assertFalse((self.home/"request-77.started").exists())
 
     def test_auto_deploy_rechecks_predecessor_and_preserves_backup_and_once(self):
-        result, order = self.simulate(jar="8"*64, mini="manual")
+        result, order = self.simulate(jar="8"*64)
         self.assertEqual(order, ["preflight", "backup", "deploy"])
         self.assertTrue((self.home/"request-77.started").is_file())
         self.assertEqual(result["status"], "deployed")
         self.assertEqual(result["mode"], "deploy")
-        self.assertEqual(result["authorization"], "auto-deploy")
+        self.assertEqual(result["authorization"], "auto-release")
         self.assertEqual(result["transfer"]["transport"], "modules")
 
     def test_combined_validates_wechat_source_before_starting_backend_cutover(self):
@@ -418,6 +575,18 @@ class ReleaseTierTest(unittest.TestCase):
             self.assertFalse((self.home/name).exists(), name)
 
     def test_combined_assembles_once_then_waits_for_healthy_backend_before_upload(self):
+        self.assert_combined_release("combined")
+
+    def test_database_confirmation_still_checks_migrations_before_cutover(self):
+        result, order = self.simulate(backend="manual", migration=True, mode="schema_release")
+        self.assertEqual(order, ["preflight"])
+        self.assertEqual(result["reason"], "migration_change_requires_manual_release")
+        self.assertEqual(result["authorization"], "schema-approved")
+
+    def test_automatic_combined_prepares_once_and_waits_for_healthy_backend(self):
+        self.assert_combined_release("auto_release")
+
+    def assert_combined_release(self, mode):
         cloud.WX.touch()
         cloud.UPLOAD.touch()
         def assemble(api, source, lite, sha, cache, project):
@@ -434,7 +603,7 @@ class ReleaseTierTest(unittest.TestCase):
                 patch.object(cloud.mini_source, "assemble", side_effect=assemble) as prepare, \
                 patch.object(cloud, "available_kib", return_value=10*1024**2), \
                 patch.object(cloud, "run_upload", side_effect=worker) as upload:
-            result, order = self.simulate(mode="combined")
+            result, order = self.simulate(mode=mode, mini="auto")
         self.assertEqual(order, ["preflight", "backup", "deploy"])
         self.assertEqual(result["wechat_status"], "wechat_uploaded")
         self.assertEqual(result["source_reused"], 99)
@@ -471,7 +640,7 @@ class ReleaseTierTest(unittest.TestCase):
                 patch.object(cloud, "run_executor", side_effect=[before, before, after]) as run:
             current.return_value = dict(self.previous, backend="3"*40)
             with self.assertRaisesRegex(src.Block, "predecessor_changed"):
-                cloud.activate(self.api, PKG, self.home, "request-77", "auto_deploy", self.previous)
+                cloud.activate(self.api, PKG, self.home, "request-77", "auto_release", self.previous)
             self.assertFalse((self.home/"request-77.started").exists())
             run.assert_called_once_with(self.home, "preflight")
             current.side_effect = [self.previous, dict(frontend="4"*40, backend=BACK)]
@@ -480,7 +649,7 @@ class ReleaseTierTest(unittest.TestCase):
             self.assertTrue((self.home/"inflight.json").exists())
 
     def test_cumulative_or_packaged_migration_risk_blocks_before_backup_and_cutover(self):
-        for change in (dict(backend="control"), dict(backend="manual"), dict(migration=True)):
+        for change in (dict(backend="manual"), dict(backend="manual", mini="auto"), dict(migration=True)):
             with self.subTest(change=change):
                 self.api.reset_mock()
                 result, order = self.simulate(**change)
@@ -498,21 +667,21 @@ class ReleaseTierTest(unittest.TestCase):
         self.assertFalse((self.home/"inflight.json").exists())
         self.assertFalse((self.home/"request-77-wechat.started").exists())
 
-    def test_auto_upload_is_bound_to_main_and_can_never_approve_backend(self):
+    def test_main_queue_also_selects_the_unified_automatic_request(self):
         row = dict(self.pending, display_title=f"V3 queue 333 main {FRONT}")
         push = dict(self.source, head_sha=FRONT, head_branch="main")
         self.api.get.side_effect = [{"workflow_runs":[row]}, [], push]
-        with patch.object(src, "auto_job", return_value=True) as check:
-            self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()), ("auto_wechat",333,"request-77"))
+        with patch.object(src, "queue_job", return_value=True) as check:
+            self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()), ("auto_release",333,"request-77"))
             check.assert_called_once_with(self.api, row, "wechat")
 
     def test_auto_wechat_non_display_stays_pending_without_credentials_and_never_deploys(self):
         for expected in ("wechat_credentials_missing", "isolated_sdk_review_required"):
             self.api.reset_mock()
-            result, order = self.simulate(mini="manual", backend="control", mode="auto_wechat")
+            result, order = self.simulate(mini="auto", backend="control")
             self.assertEqual(result["reason"], expected)
             self.assertEqual(result["status"], "wechat_pending")
-            self.assertEqual(result["authorization"], "auto-wechat")
+            self.assertEqual(result["authorization"], "auto-release")
             self.assertEqual(order, ["preflight"])
             self.api.copy.assert_not_called()
             for path in self.home.glob("*.json"):
@@ -522,8 +691,8 @@ class ReleaseTierTest(unittest.TestCase):
     def test_auto_wechat_requires_a_compatible_live_backend(self):
         cloud.WX.touch()
         cloud.UPLOAD.touch()
-        result, order = self.simulate("manual", "manual", mode="auto_wechat")
-        self.assertEqual(result["reason"], "wechat_backend_mismatch")
+        result, order = self.simulate("auto", "manual")
+        self.assertEqual(result["reason"], "cumulative_changes_require_approval")
         self.assertEqual(order, ["preflight"])
         self.api.copy.assert_not_called()
 
@@ -552,8 +721,8 @@ class ReleaseTierTest(unittest.TestCase):
                 patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "confirm") as confirm, \
                 patch.object(cloud, "available_kib", return_value=available), \
                 patch.object(cloud, "command", side_effect=worker):
-            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_wechat", "control")
-            confirm.assert_called_once_with(self.api, PKG, "request-77", "auto_wechat")
+            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_release")
+            confirm.assert_called_once_with(self.api, PKG, "request-77", "auto_release")
             return result
 
     def test_manual_archive_still_needs_current_manifest_and_approval(self):
@@ -586,10 +755,10 @@ class ReleaseTierTest(unittest.TestCase):
         cloud.WX.touch()
         self.api.get.return_value = {"workflow_runs":[]}
         self.api.listing.return_value = []
-        for mode in ("wechat", "combined", "auto_wechat"):
+        for mode in ("wechat", "combined", "auto_release"):
             with self.subTest(mode=mode), patch.object(cloud, "run_upload") as worker:
                 with self.assertRaisesRegex(src.Block, "missing_wechat_source"):
-                    cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode, "none")
+                    cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode)
                 self.api.listing.assert_called_with("actions/runs/78/artifacts", "artifacts")
                 self.api.copy.assert_not_called()
                 self.api.download.assert_not_called()
@@ -607,7 +776,7 @@ class ReleaseTierTest(unittest.TestCase):
         self.assertEqual(baseline["source_transport"], "archive")
         self.assertEqual(baseline["source_id"], 8)
         self.api.copy.assert_not_called()
-        repeated = cloud.upload(self.api, PKG, self.home/"lite", "request-78", "auto_wechat", "none")
+        repeated = cloud.upload(self.api, PKG, self.home/"lite", "request-78", "auto_release")
         self.assertEqual(repeated["status"], "wechat_already_uploaded")
         self.api.listing.assert_not_called()
 
@@ -659,8 +828,8 @@ class ReleaseTierTest(unittest.TestCase):
         old = dict(status="wechat_uploaded", frontend=FRONT, request="request-10", version="1.0.20261222.215847")
         cloud.save(self.home/"wechat-last-upload.json", old)
         with patch.object(cloud, "command") as worker:
-            for mode in ("auto_wechat", "wechat", "combined"):
-                receipt = cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode, "none")
+            for mode in ("auto_release", "wechat", "combined"):
+                receipt = cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode)
                 self.assertEqual(receipt, dict(status="wechat_already_uploaded", version=old["version"]))
             worker.assert_not_called()
         self.api.copy.assert_not_called()
