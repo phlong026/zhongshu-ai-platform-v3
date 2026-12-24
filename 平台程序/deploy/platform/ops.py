@@ -369,6 +369,8 @@ def restore(base, directory):
                OR EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = n.oid)
                OR EXISTS (SELECT 1 FROM pg_type t WHERE t.typnamespace = n.oid));""").decode().strip()
     demand(count == "0", "Restore refused: B target database contains objects")
+    # An empty replacement database may not have run postgres-init.sh.
+    psql(base, "ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;")
     with (directory / "postgres.dump").open("rb") as stream:
         pg(base, ["pg_restore", "-h", "127.0.0.1", "-U", "platform_owner", "-d", DATABASE,
                   "--single-transaction", "--exit-on-error", "--no-owner", "--no-privileges"], stdin=stream)

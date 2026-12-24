@@ -1,9 +1,12 @@
 -- Run as platform_owner after migration or restore, before API startup.
 \set ON_ERROR_STOP on
 BEGIN;
+SET LOCAL search_path = pg_catalog, public, pg_temp;
 DO $$
 DECLARE
     item record;
+    allowed regprocedure[] := '{}';
+    routine regprocedure;
 BEGIN
     IF current_database() <> 'zhongshu_platform_b' OR current_user <> 'platform_owner' THEN
         RAISE EXCEPTION 'B database / migration-owner identity mismatch';
@@ -63,5 +66,37 @@ BEGIN
             END IF;
         END IF;
     END LOOP;
+
+    -- pg_restore --no-privileges skips grants. Replay only the migrations in this backup.
+    IF to_regclass('public.flyway_schema_history') IS NOT NULL THEN
+        IF EXISTS (SELECT FROM public.flyway_schema_history WHERE version = '20261118.992' AND success) THEN
+            allowed := allowed || ARRAY[
+                'public.fr_fin_refresh_payable(bigint,bigint)'::regprocedure,
+                'public.fr_fin_refresh_payment_bills(bigint,bigint,bigint)'::regprocedure,
+                'public.fr_fin_payable_fact_changed()'::regprocedure
+            ];
+        END IF;
+        IF EXISTS (SELECT FROM public.flyway_schema_history WHERE version = '20261129.1301' AND success) THEN
+            allowed := allowed || ARRAY[
+                'public.pf_franchise_directory_project(public.pf_franchise_account,boolean)'::regprocedure,
+                'public.pf_store_project(public.pf_franchise_account)'::regprocedure,
+                'public.pf_map_matches_city(public.pf_map_region,text,text)'::regprocedure,
+                'public.pf_map_name(text)'::regprocedure
+            ];
+        END IF;
+    END IF;
+    FOREACH routine IN ARRAY allowed LOOP
+        IF NOT EXISTS (SELECT FROM pg_proc WHERE oid = routine AND proowner = 'platform_owner'::regrole
+                       AND NOT prosecdef AND prokind = 'f') THEN
+            RAISE EXCEPTION 'Unexpected runtime function owner or security mode: %', routine;
+        END IF;
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO platform_app', routine);
+    END LOOP;
+    IF EXISTS (SELECT FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+               AND has_function_privilege('platform_app', p.oid, 'EXECUTE')
+               AND (p.oid <> ALL(allowed) OR has_function_privilege('public', p.oid, 'EXECUTE')
+                    OR has_function_privilege('platform_app', p.oid, 'EXECUTE WITH GRANT OPTION'))) THEN
+        RAISE EXCEPTION 'Application function privileges exceed the runtime allowlist';
+    END IF;
 END $$;
 COMMIT;
