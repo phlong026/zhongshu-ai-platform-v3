@@ -95,7 +95,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** Actual PostgreSQL business services with a supplied content-provider result, storage and external identity fixtures. */
 @Import({cn.iocoder.yudao.module.franchise.engineering.content.EngineeringDocumentAccess.class, ExternalCommissionService.class, ExternalCommissionDocumentReferences.class, DirectCustomerHandoverService.class,
         ExternalHandoverService.class, ExternalHandoverAccess.class, CommissionDeliverableAccessAdapter.class,
-        CommissionSimulatedPayments.class, CommissionService.class, CommissionAccess.class,
+        CommissionSimulatedPayments.class, CommissionService.class, CommissionAccess.class, FranchiseTodoProvider.class,
         DesignPricingService.class, CommissionManifestService.class, CommissionQueryAdapter.class,
         CommissionOrgScope.class, HandoverService.class, CustomerWorkflowAssetPolicy.class,
         CustomerService.class, CrmOrgScope.class, CustomerSchemeAdapter.class, LeadService.class,
@@ -1127,6 +1127,60 @@ class ExternalHandoverPgIntegrationTest extends FranchisePgIntegrationTest {
         var base = request(view, "按已核对的测量资料办理");
         return new RequestCommand(base.revision(),base.entrustedOn(),base.providerName(),base.providerReference(),base.text(),base.scope(),
                 base.area(),base.floors(),files,base.paymentPlanRef(),base.reason(),source,remove);
+    }
+
+    @Test void crossRoleDirectHandoverRequiresEngineeringPostAndRecordsBothPosts() throws Exception {
+        long customer=customer(sales);
+        completeManualSix(customer,upload(sales,"BUSINESS_DOCUMENT"),upload(sales,"BUSINESS_DOCUMENT"));
+        signed(customer);
+        String self=Long.toString(lead.userId());
+        var preview=as(lead,()->direct.get(lead,customer));
+        var submit=new DirectCustomerHandoverModel.Submit(preview.revision(),preview.businessMaterials().versionToken(),self,"兼岗移交");
+        assertThatThrownBy(()->as(lead,()->direct.submit(lead,customer,submit,key()))).isInstanceOf(ServiceException.class);
+        var manager=fixture.postFor(lead.userId(),lead.orgId(),"project-manager",engineer.teamId());
+        assertThat(as(lead,()->direct.receivers(lead,customer))).extracting(DirectCustomerHandoverModel.Receiver::userId)
+                .containsOnlyOnce(self).contains(Long.toString(engineer.userId())).doesNotContain(Long.toString(other.userId()));
+        var pending=as(lead,()->direct.submit(lead,customer,submit,key()));
+        assertThat(pending.status()).isEqualTo("PENDING");
+        assertThat(pending.canDecide()).isFalse();
+        String todo="franchise:customer-handover:"+customer+":1";
+        for (var wrong:List.of(lead,sales,engineer,other)) {
+            var todos=as(wrong,()->todoApi.list(null)).getData();
+            assertThat(todos.failedDomains()).isEmpty();
+            assertThat(todos.items()).noneMatch(item->item.key().equals(todo));
+        }
+        var decision=new DirectCustomerHandoverModel.Decision(pending.revision(),1,true,"已核对");
+        for (var wrong:List.of(lead,engineer,other)) {
+            assertThatThrownBy(()->as(wrong,()->direct.decide(wrong,customer,decision,key(),true)))
+                    .isInstanceOf(ServiceException.class);
+        }
+        assertThat(count("fr_eng_project","customer_id",customer)).isZero();
+        assertThat(as(manager,()->todoApi.list(null)).getData().items())
+                .anyMatch(item->item.key().equals(todo) && item.actionable());
+        assertThat(as(manager,()->direct.get(manager,customer)).canDecide()).isTrue();
+        String receiveKey=key();
+        var received=as(manager,()->direct.decide(manager,customer,decision,receiveKey,true));
+        assertThat(received.status()).isEqualTo("ACCEPTED");
+        assertThatThrownBy(()->as(lead,()->direct.decide(lead,customer,decision,receiveKey,true)))
+                .isInstanceOf(ServiceException.class);
+        assertThat(as(manager,()->direct.decide(manager,customer,decision,receiveKey,true)).projectId()).isEqualTo(received.projectId());
+        assertThat(count("fr_eng_project","customer_id",customer)).isOne();
+        assertThat(as(manager,()->todoApi.list(null)).getData().items()).noneMatch(item->item.key().equals(todo));
+        assertThat(jdbc.queryForList("""
+                SELECT actor_post_id FROM pf_command_event WHERE aggregate_id=? AND actor_user_id=?
+                  AND command IN ('direct-handover-submit','direct-handover-receive') ORDER BY revision
+                """,Long.class,customer,lead.userId())).containsExactly(lead.postId(),manager.postId());
+    }
+
+    @Test void crossRoleExternalHandoverRejectsSalesDecisionEvenOnReplay() throws Exception {
+        var manager=fixture.postFor(sales.userId(),sales.orgId(),"engineer",engineer.teamId());
+        var ready=ready(signedCustomer());
+        var pending=submit(ready,upload(sales,"BUSINESS_DOCUMENT"),manager);
+        assertThat(pending.canDecide()).isFalse();
+        String receiveKey=key();
+        assertThatThrownBy(()->receive(pending,sales,receiveKey)).isInstanceOf(ServiceException.class);
+        assertThat(receive(pending,manager,receiveKey).projectId()).isNotBlank();
+        assertThatThrownBy(()->receive(pending,sales,receiveKey)).isInstanceOf(ServiceException.class);
     }
 
     @Test void directCustomerHandoverUsesSeparateVerifiedFilesWithoutAnyCommissionAndKeepsReturnedVersions() throws Exception {

@@ -18,7 +18,9 @@
 | POST `/receive` | Decision | View；接收并在同一事务建档或复用工程 |
 | POST `/versions/{version}/assets/{slot}/download-tickets` | 无；slot 为 RESULT / DRAWING / REVIEW / CONFIRMATION | DownloadUrlView；绑定该版本和文件槽位 |
 
-接收人列表复用 `GET /franchise/commissions/{id}/handover-receivers`，只显示同公司在岗工程师/项目经理，不能选择自己。新确认附件使用已验收 `BUSINESS_DOCUMENT`，PDF/JPEG/PNG，最多30MiB；上传及完成协议与 R07/R09 相同。
+接收人列表复用 `GET /franchise/commissions/{id}/handover-receivers`，只显示同公司在岗工程师/项目经理。客户直交、外部委托和历史委托均允许兼任工程岗的业务提交人选择自己。提交后仍为待接收，指定接收人必须以该公司的工程师或项目经理身份核对后接收或退回。业务身份不能代办或重放工程操作。
+
+新确认附件使用已验收 `BUSINESS_DOCUMENT`，PDF/JPEG/PNG，最多30MiB；上传及完成协议与 R07/R09 相同。
 
 ```text
 Submit {
