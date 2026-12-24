@@ -22,6 +22,8 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.BANK_RECEIPT_NOT_PENDING;
@@ -135,6 +137,9 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
         // 异常不进毛额/净额（不凑平）
         assertThat(withAbnormal.grossReceiptsCents()).isEqualTo(1_000_000L);
         assertThat(withAbnormal.netReceivedCents()).isEqualTo(600_000L);
+        var other = fixture.post(fixture.store().orgId(), FINANCE, null);
+        assertThat(as(other, () -> reconciliationService.monthReconciliation(companyId, "2026-11")))
+                .isEqualTo(new FinReconciliationService.MonthReconciliation("2026-11", 0, 0, 0, 0, 0, 0, 0));
     }
 
     @Test
@@ -161,6 +166,57 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(reconciliationService.monthReconciliation(company, "2026-11")).isEqualTo(empty);
         var other = fixture.post(fixture.store().orgId(), FINANCE, null);
         assertThat(as(other, () -> reconciliationService.monthReconciliation(company, "2026-11"))).isEqualTo(empty);
+    }
+
+    @Test
+    void concurrentCommitBetweenGrossAndRefundDoesNotMixSnapshots() throws Exception {
+        LocalDate date = LocalDate.of(2026, 11, 2);
+        long receipt = newReceipt(1000, FinReceiptService.STATUS_REGISTERED, date);
+        long refund = newRefund(300, "client", date);
+        long company = store.orgId();
+        var reader = Executors.newSingleThreadExecutor();
+        try (var writer = jdbc.getDataSource().getConnection(); var sql = writer.createStatement()) {
+            writer.setAutoCommit(false);
+            sql.setQueryTimeout(5);
+            // 仅锁住本测试库的退款表。等对账已读取毛额并在退款处排队时再提交两项更正。
+            sql.execute("LOCK TABLE fr_fin_refund IN ACCESS EXCLUSIVE MODE");
+            try (var gross = writer.prepareStatement("UPDATE fr_fin_receipt SET amount_cents=1500 WHERE id=?");
+                 var returned = writer.prepareStatement("UPDATE fr_fin_refund SET amount_cents=400 WHERE id=?")) {
+                gross.setQueryTimeout(5);
+                returned.setQueryTimeout(5);
+                gross.setLong(1, receipt);
+                returned.setLong(1, refund);
+                assertThat(gross.executeUpdate()).isOne();
+                assertThat(returned.executeUpdate()).isOne();
+            }
+            var first = reader.submit(() -> {
+                cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(1L);
+                try {
+                    return as(financeA, () -> reconciliationService.monthReconciliation(company, "2026-11"));
+                } finally {
+                    clearTenant();
+                }
+            });
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (true) {
+                try (var locks = sql.executeQuery("""
+                        SELECT EXISTS (SELECT FROM pg_locks WHERE relation='fr_fin_refund'::regclass
+                          AND NOT granted AND mode='AccessShareLock' AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))
+                        """)) {
+                    locks.next();
+                    if (locks.getBoolean(1)) break;
+                }
+                if (first.isDone()) throw new AssertionError("退款查询未等待写事务 " + first.get());
+                if (System.nanoTime() > deadline) throw new AssertionError("等待退款查询超时");
+                Thread.sleep(10);
+            }
+            writer.commit();
+            assertThat(first.get(5, TimeUnit.SECONDS).netReceivedCents()).isEqualTo(700);
+            assertThat(as(financeA, () -> reconciliationService.monthReconciliation(company, "2026-11"))
+                    .netReceivedCents()).isEqualTo(1100);
+        } finally {
+            reader.shutdownNow();
+        }
     }
 
     @Test
