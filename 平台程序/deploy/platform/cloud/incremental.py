@@ -1,0 +1,167 @@
+"""Reconstruct the approved delivery-lite ZIP without ever patching the live release."""
+import hashlib
+import io
+import json
+import os
+import stat
+import zipfile
+from argparse import Namespace
+from pathlib import PurePosixPath
+
+import pack_modules
+import prepare
+import trust
+from github_source import need
+
+
+def inventory(index, pkg):
+    limits = {name: prepare.LIMITS[name] for name in pack_modules.EVIDENCE}
+    limits["modules.json"] = 4 * prepare.MIB
+    with zipfile.ZipFile(index) as bundle:
+        need(len(bundle.infolist()) == len(limits) and set(bundle.namelist()) == limits.keys(),
+             "invalid_index_members")
+        for item in bundle.infolist():
+            need(item.orig_filename == item.filename and 0 < item.file_size <= limits[item.filename]
+                 and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG)
+                 and not item.flag_bits & 1 and not item.external_attr & 0x10, "invalid_index_entry")
+        files = prepare.evidence(bundle, Namespace(**pkg))
+        info = json.loads(bundle.read("modules.json"), object_pairs_hook=prepare.unique_fields)
+        docs = {name: bundle.read(name) for name in pack_modules.EVIDENCE}
+    need(set(info) == {"schema", "artifact_id", "artifact_digest", "jar_size", "web"}
+         and type(info["schema"]) is int and info["schema"] == 1
+         and type(info["artifact_id"]) is int and info["artifact_id"] == pkg["id"]
+         and info["artifact_digest"] == pkg["digest"]
+         and type(info["jar_size"]) is int and 0 < info["jar_size"] <= prepare.LIMITS["platform.jar"],
+         "index_source_mismatch")
+    check_web(info["web"], files)
+    return info, files, docs
+
+
+def check_web(rows, files):
+    expected = sorted(k[len(prepare.WEB):] for k in files if k.startswith(prepare.WEB))
+    need(isinstance(rows, list) and len(rows) == len(expected) <= prepare.MAX_MEMBERS
+         and {"index.html", "clone-upload.html"} <= set(expected), "incomplete_web_index")
+    total = compressed = 0
+    for name, row in zip(expected, rows):
+        need(isinstance(row, list) and len(row) == 4 and row[0] == name
+             and type(row[1]) is int and 0 <= row[1] <= prepare.MAX_WEB_FILE
+             and type(row[2]) is int and row[2] > 0 and prepare.hex_value(row[3]), "invalid_web_member")
+        parts = name.split("/")
+        need(len(name) <= 1024 and len(parts) <= 32 and name.isprintable() and "\\" not in name
+             and ":" not in name and all(p not in ("", ".", "..", ".DS_Store") and not p.startswith("._")
+                                         for p in parts), "invalid_web_path")
+        total += row[1]
+        compressed += row[2]
+    need(total <= prepare.MAX_TAR and compressed < prepare.LIMITS["admin-web.tgz"], "oversized_web_index")
+
+
+def offsets(tail, start):
+    # The fixed uploader stores seven ASCII files, without local extra fields. Parse only
+    # the tiny suffix in memory. The directory is a hint, never authority for a path or digest.
+    with zipfile.ZipFile(io.BytesIO(tail)) as archive:
+        entries = sorted(archive.infolist(), key=lambda item: item.header_offset)
+        need(len(entries) == len(prepare.LIMITS) and set(archive.namelist()) == prepare.LIMITS.keys(),
+             "invalid_module_directory")
+        result = {}
+        end = 0
+        for item in entries:
+            name = item.filename
+            header = start + item.header_offset
+            need(item.orig_filename == name and item.compress_type == zipfile.ZIP_STORED
+                 and not item.extra and item.flag_bits in (0, 8, 2048, 2056)
+                 and item.compress_size == item.file_size and 0 < item.file_size <= prepare.LIMITS[name]
+                 and header >= end, "invalid_module_layout")
+            pos = header + 30 + len(name)
+            result[name] = (pos, item.file_size)
+            end = pos + item.file_size
+        need(end <= start + archive.start_dir, "overlapping_module_entries")
+        return result
+
+
+def regular(path, size):
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size == size
+
+
+def local_web(root, row, digest):
+    name, length, size, compressed_digest = row
+    path = root / name
+    if root.is_symlink() or any((root / parent).is_symlink() for parent in PurePosixPath(name).parents):
+        return None
+    if not regular(path, length):
+        return None
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        data = stream.read(length + 1)
+    if len(data) != length or hashlib.sha256(data).hexdigest() != digest:
+        return None
+    member = pack_modules.web_member(name, data)
+    if len(member) == size and hashlib.sha256(member).hexdigest() == compressed_digest:
+        return member
+    # A different zlib version can produce different bytes for identical source.
+    return None
+
+
+def reuse(stream, layout, previous, info, files, docs):
+    kept = []
+    for name, data in docs.items():
+        pos, length = layout[name]
+        need(len(data) == length, "index_document_size_mismatch")
+        stream.seek(pos)
+        stream.write(data)
+        kept.append((pos, pos + length))
+    pos, length = layout["platform.jar"]
+    need(info["jar_size"] == length, "index_jar_size_mismatch")
+    jar = previous["jar_path"]
+    jar_reused = False
+    if previous.get("old_jar", files["platform.jar"]) == files["platform.jar"] and regular(jar, length):
+        stream.seek(pos)
+        with os.fdopen(os.open(jar, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+            jar_reused = prepare.copy_digest(source, length, stream) == files["platform.jar"]
+        if jar_reused:
+            kept.append((pos, pos + length))
+
+    pos, length = layout["admin-web.tgz"]
+    need(0 < length - sum(row[2] for row in info["web"]) <= 1024, "index_web_size_mismatch")
+    count = 0
+    for row in info["web"]:
+        member = local_web(previous["web_root"], row, files[prepare.WEB + row[0]])
+        if member is not None:
+            stream.seek(pos)
+            stream.write(member)
+            kept.append((pos, pos + len(member)))
+            count += 1
+        pos += row[2]
+    return kept, jar_reused, count
+
+
+def gaps(kept, end):
+    cursor = 0
+    for start, stop in sorted(kept):
+        if cursor < min(start, end):
+            yield cursor, min(start, end)
+        cursor = stop
+    if cursor < end:
+        yield cursor, end
+
+
+def assemble(api, pkg, archive, previous):
+    index = archive.with_name("index.zip")
+    api.download(pkg["index"], index)
+    trust.verify(api, {**pkg, **pkg["index"]}, index)
+    info, files, docs = inventory(index, pkg)
+    size = pkg["size"]
+    start = max(0, size - 1024)
+    with archive.open("x+b") as stream:
+        stream.truncate(size)
+        received = api.fetch_ranges(pkg, stream, [(start, size)])
+        stream.seek(start)
+        layout = offsets(stream.read(), start)
+        kept, jar_reused, count = reuse(stream, layout, previous, info, files, docs)
+        received += api.fetch_ranges(pkg, stream, list(gaps(kept, start)))
+    # cloud.delivery always authenticates the complete reconstructed ZIP before caching.
+    return {"transport": "modules", "download_bytes": pkg["index"]["size"] + received,
+            "index_bytes": pkg["index"]["size"], "range_bytes": received,
+            "web_files": len(info["web"]), "web_reused": count, "jar_reused": jar_reused}

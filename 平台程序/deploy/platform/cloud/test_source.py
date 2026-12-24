@@ -18,9 +18,10 @@ class Origin(unittest.TestCase):
         self.pair = run("backend-main", B, "paired-release", 7)
         self.results = [self.ci, run("backend-main", B, "backend-ci", 8), self.pair]
         self.artifact = dict(name="delivery-lite", expired=False, size_in_bytes=60, id=20,
-                             digest="sha256:" + "a" * 64)
+                             digest="sha256:" + "a" * 64, workflow_run={"id": 7, "head_sha": B})
+        self.artifacts = [self.artifact]
         self.api = Mock()
-        self.api.listing.side_effect = lambda path, field: ([self.artifact] if field=="artifacts"
+        self.api.listing.side_effect = lambda path, field: (self.artifacts if field=="artifacts"
                                                            else [w for w in self.results if w["head_sha"] in path])
 
     def test_pair_and_both_cis_required(self):
@@ -40,6 +41,33 @@ class Origin(unittest.TestCase):
         with self.assertRaises(src.Block):
             src.candidate(self.api, F, B, 5)
         self.artifact["expired"] = True
+        with self.assertRaises(src.Block):
+            src.candidate(self.api, F, B)
+
+    def test_index_is_optional_but_is_bound_to_the_exact_push_when_present(self):
+        expected = {"run": 7, "attempt": 1, "id": 20, "size": 60, "digest": "a"*64, "frontend": F, "backend": B}
+        self.assertEqual(src.candidate(self.api, F, B), expected)
+        index = dict(self.artifact, name="delivery-index", id=21, size_in_bytes=16*1024**2, digest="sha256:"+"9"*64)
+        self.artifacts.append(index)
+        expected["index"] = {"id": 21, "size": 16*1024**2, "digest": "9"*64}
+        self.assertEqual(src.candidate(self.api, F, B), expected)
+        self.artifacts.append(index)
+        with self.assertRaises(src.Block):
+            src.candidate(self.api, F, B)
+
+    def test_invalid_index_or_lite_cannot_fall_back_to_unbound_delivery(self):
+        index = dict(self.artifact, name="delivery-index", id=21)
+        for base, limit in ((self.artifact, 512), (index, 16)):
+            for change in ({"expired": True}, {"expired": None}, {"id": 0}, {"id": True},
+                           {"id": 41.5}, {"size_in_bytes": True}, {"size_in_bytes": 0},
+                           {"size_in_bytes": limit*1024**2+1}, {"digest": "a"*64}, {"digest": None},
+                           {"workflow_run": {"id": 8, "head_sha": B}},
+                           {"workflow_run": {"id": 7, "head_sha": F}}, {"workflow_run": None}):
+                with self.subTest(name=base["name"], change=change):
+                    self.artifacts = [dict(item, **change) if item is base else item for item in (self.artifact, index)]
+                    with self.assertRaises(src.Block):
+                        src.candidate(self.api, F, B)
+        self.artifacts = [self.artifact, dict(index, id=20)]
         with self.assertRaises(src.Block):
             src.candidate(self.api, F, B)
 
@@ -276,6 +304,39 @@ class ArtifactTransfer(unittest.TestCase):
         self.assertEqual(self.out.read_bytes(),self.data)
         self.assertEqual(self.github.opener.open.call_count,4)
         self.assertEqual(self.github.location.call_count,1)
+
+    def test_only_missing_spans_are_fetched_and_retries_do_not_inflate_totals(self):
+        from unittest.mock import patch
+        self.truncate = True
+        with self.out.open("w+b") as stream, patch("time.sleep"):
+            stream.write(b"_" * len(self.data))
+            stream.seek(3)
+            self.assertEqual(self.github.fetch_ranges(self.pkg, stream, [(0, 2), (4, 9)]), 7)
+            self.assertEqual(stream.tell(), 3)
+            stream.seek(0)
+            self.assertEqual(stream.read(), b"ab__efghi_")
+            self.assertEqual(self.github.fetch_ranges(self.pkg, stream, []), 0)
+        self.assertCountEqual([call.args[0].get_header("Range") for call in self.github.opener.open.call_args_list],
+                              ["bytes=0-1", "bytes=0-1", "bytes=4-7", "bytes=8-8"])
+
+    def test_bad_ranges_fail_before_writing_or_requesting_any_part(self):
+        with self.out.open("w+b") as stream:
+            with self.assertRaises(src.Block):
+                self.github.fetch_ranges(self.pkg, stream, [(0, 1)])
+            stream.truncate(len(self.data))
+            for spans in ([(-1, 1)], [(8, 11)], [(1, 1)], [(2, 1)], [(0, 2), (1, 4)],
+                          [(4, 5), (0, 2)], [(True, 2)], [(0, 2.0)], [(0,)], [None]):
+                with self.subTest(spans=spans), self.assertRaises(src.Block):
+                    self.github.fetch_ranges(self.pkg, stream, spans)
+            self.github.location.assert_not_called()
+            self.assertEqual(stream.read(), bytes(len(self.data)))
+
+    def test_short_range_write_blocks_reconstruction(self):
+        from unittest.mock import patch
+        with self.out.open("w+b") as stream, patch("os.pwrite", return_value=1):
+            stream.truncate(len(self.data))
+            with self.assertRaisesRegex(src.Block, "short_artifact_write"):
+                self.github.fetch_ranges(self.pkg, stream, [(4, 6)])
 
     def test_remote_cannot_substitute_range_or_digest(self):
         self.bad_range = True

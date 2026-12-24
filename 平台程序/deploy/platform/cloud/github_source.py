@@ -93,21 +93,34 @@ class GitHub:
         validate_url(url)
         return url
 
-    def download(self, package, path):
-        # Short-lived read URLs are never persisted or sent with a GitHub header.
-        # Limit each retry to one checked range, then verify the entire file in order.
+    def fetch_ranges(self, package, stream, spans):
+        """Fill disjoint half-open ranges. The caller must verify the assembled artifact."""
         size = package["size"]
+        stream.flush()
+        need(type(size) is int and 0 < size == os.fstat(stream.fileno()).st_size, "invalid_artifact_target")
+        parts = []
+        previous = 0
+        for span in spans:
+            need(isinstance(span, (tuple, list)) and len(span) == 2, "invalid_artifact_span")
+            start, stop = span
+            need(type(start) is int and type(stop) is int and previous <= start < stop <= size,
+                 "invalid_artifact_span")
+            parts.extend((pos, min(pos + CHUNK, stop)) for pos in range(start, stop, CHUNK))
+            previous = stop
+
+        # Short-lived read URLs are never persisted or sent with a GitHub header.
         lock = threading.Lock()
         url, expires = None, 0
         deadline = time.monotonic() + 60 * 60
         stopped = threading.Event()
 
-        def read_part(start):
+        def read_part(part):
             nonlocal url, expires
             if stopped.is_set():
-                return
-            end = min(start + CHUNK, size) - 1
-            length = end - start + 1
+                return 0
+            start, stop = part
+            end = stop - 1  # HTTP byte ranges include the final offset.
+            length = stop - start
             for attempt in range(3):
                 need(time.monotonic() < deadline, "transfer_deadline")
                 with lock:
@@ -137,13 +150,19 @@ class GitHub:
                         raise
                 time.sleep(2 ** attempt)
             need(os.pwrite(stream.fileno(), data, start) == length, "short_artifact_write")
+            return length
 
-        with path.open("xb") as stream, ThreadPoolExecutor(max_workers=8) as workers:
+        with ThreadPoolExecutor(max_workers=8) as workers:
             try:
-                for _ in workers.map(read_part, range(0, size, CHUNK)):
-                    pass
+                return sum(workers.map(read_part, parts))
             finally:
                 stopped.set()
+
+    def download(self, package, path):
+        size = package["size"]
+        with path.open("xb") as stream:
+            stream.truncate(size)
+            self.fetch_ranges(package, stream, [(0, size)])
         sha = hashlib.sha256()
         with path.open("rb") as stream:
             while chunk := stream.read(1024 * 1024):
@@ -176,6 +195,20 @@ def trees(api, backend):
     return tree, sub
 
 
+def delivery_artifact(items, run, name, limit):
+    found = [item for item in items if item["name"] == name]
+    need(len(found) == 1 and found[0].get("expired") is False, "expired_or_ambiguous_artifact")
+    item = found[0]
+    source = item.get("workflow_run")
+    digest = item.get("digest")
+    need(isinstance(source, dict) and type(source.get("id")) is int and source["id"] == run["id"]
+         and source.get("head_sha") == run["head_sha"]
+         and type(item.get("id")) is int and item["id"] > 0
+         and type(item.get("size_in_bytes")) is int and 0 < item["size_in_bytes"] <= limit
+         and isinstance(digest, str) and re.fullmatch("sha256:[0-9a-f]{64}", digest), "invalid_artifact")
+    return {"id": item["id"], "size": item["size_in_bytes"], "digest": digest[7:]}
+
+
 def candidate(api, frontend, backend, number=None):
     runs = []
     for branch, sha, workflow in (("main", frontend, "frontend-ci"), ("backend-main", backend, "backend-ci")):
@@ -190,13 +223,11 @@ def candidate(api, frontend, backend, number=None):
     selected = max(runs, key=lambda w: w["id"])
     need(selected["status"] == "completed" and selected["conclusion"] == "success", "pair_not_green")
     items = api.listing("actions/runs/%d/artifacts" % selected["id"], "artifacts")
-    found = [item for item in items if item["name"] == "delivery-lite"]
-    need(len(found) == 1 and not found[0]["expired"], "expired_or_ambiguous_artifact")
-    item = found[0]
-    need(re.fullmatch("sha256:[0-9a-f]{64}", item["digest"] or "") and 0 < item["size_in_bytes"] <= 512*1024**2,
-         "invalid_artifact")
-    return dict(run=selected["id"], attempt=selected["run_attempt"], id=item["id"], size=item["size_in_bytes"],
-                digest=item["digest"].split(":")[1], frontend=frontend, backend=backend)
+    package = delivery_artifact(items, selected, "delivery-lite", 512 * 1024**2)
+    if any(item["name"] == "delivery-index" for item in items):
+        package["index"] = delivery_artifact(items, selected, "delivery-index", 16 * 1024**2)
+        need(package["index"]["id"] != package["id"], "invalid_artifact")
+    return dict(run=selected["id"], attempt=selected["run_attempt"], frontend=frontend, backend=backend, **package)
 
 
 def approved(history):

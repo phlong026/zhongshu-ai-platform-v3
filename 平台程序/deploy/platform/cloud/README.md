@@ -22,7 +22,15 @@
 
 `manual_release_required` 表示没有切换。先核对原因及未决状态，再在上述工作流选 **Run workflow**，以 `main` 新建申请，填写最新配对编号、两个完整 SHA 和相应模式。不要重跑旧申请。微信还须核对后台版本，缺密钥或未启用隔离 SDK 时只记录待上传。任何流程都不会自动提审或正式发布微信版本。
 
-## 传输和复核
+## 分模块传输和复核
+
+配对演练保留完整离线包和原有七项 `delivery-lite`。同一运行额外生成 `delivery-index`，内含五份原始验收资料和 `modules.json`。索引绑定 GitHub 返回的完整制品编号和 SHA-256，描述 JAR 大小、每份管理台文件的原始与压缩长度及压缩摘要。两条主线都使用固定的[打包程序](pack_modules.py)。GitHub 申请端仍独立验证完整包，增量仅用于 GitHub 向生产主机传输。
+
+1. 自动预检、人工预检和发布共用[增量传输](incremental.py)。云端先核实运行、摘要、工具指纹、配对版本、交接及迁移回退证据。不存在索引的旧包仍走完整下载及原有信任检查。索引重复、失效、与原包不符或校验失败时停止。
+2. 在私有临时文件重建原 ZIP。仅复用线上摘要匹配的完整 JAR，变化时取整个 JAR。管理台按清单逐文件核实，重建确定性的 gzip 成员。原文件缺失、内容改变或压缩器字节不同就从同一制品获取相应区间。管理台旧散列资源按现有执行器规则保留，不在原目录覆盖或清理文件。
+3. 重建后仍核验 GitHub 完整 ZIP 摘要，随后从独立快照验证七个条目、JAR、管理台全部文件和小程序清单。备份、审批复核、数据库迁移检查、切流与回滚流程保持不变。仅微信上传及预检均不切换线上服务。
+4. 回执 `transfer.transport` 取值 `modules`、`cache` 或 `full`。用 `full_bytes` 与 `download_bytes` 对比完整包和成功下载的制品正文。模块模式另记 `index_bytes`、`range_bytes`、`jar_reused`、`web_reused` 和 `web_files`。`elapsed_ms` 包括取包、重组及来源校验，不含后面的执行器预检。微信独立源码制品大小另记 `source_bytes`。计数不含元数据请求、协议头或失败重试流量。
+
 
 GitHub 元数据优先使用 gzip，对解压后的响应设上限。服务器最多并行读取 8 个 512 KiB 的分段，逐段检查 HTTP 206、字节区间和长度。下载地址只在内存短暂使用，过期时由服务器凭只读令牌重新申请。临时中断只重试受影响的请求，单段最多 3 次。超时、来源变化、范围异常或整包 SHA-256 不符都停止。实际时长取决于线路、制品大小和配对验收时长，计时器间隔不等于部署完成时间。
 
@@ -31,7 +39,7 @@ GitHub 元数据优先使用 gzip，对解压后的响应设上限。服务器�
 ## 主机维护
 
 - 前置环境沿用 [B 发布执行器](../RELEASE_EXECUTOR.md)，要求 systemd、Docker、Python 3.12 以上和独立的 B 发布目录。服务器环境、仓库 ID、所有者、审批环境 ID 和 Git 对象固定在已审核的程序中。主线 workflow、配对工具或环境重建时，先对照 [trust.py](trust.py) 和 [github_source.py](github_source.py) 复审更新。程序不会从构建包更新自己。
-- 从已审核的提交取本目录中的 `bridge.py`、`cloud.py`、`enroll.py`、`github_source.py`、`mini_source.py`、`prepare.py`、`rehearse.py`、`trust.py`、`wx_worker.py`、`wechat.cjs`，另取上级的 `release_executor.py` 和小程序主线的 `scripts/team/policy.py`。核对文件清单与独立计算的 SHA-256 后，放到 `/opt/zhongshu-v3-cloud`。目录及父目录由 root 管理，权限 0755，文件 root 所有、单链接普通文件、0644，禁止符号链接或其他用户写入。每次升级停计时器、等待服务退出、保留原版本、重新校验再切换。
+- 从已审核的提交取本目录中的 `bridge.py`、`cloud.py`、`enroll.py`、`github_source.py`、`incremental.py`、`pack_modules.py`、`mini_source.py`、`prepare.py`、`rehearse.py`、`trust.py`、`wx_worker.py`、`wechat.cjs`，另取上级的 `release_executor.py` 和小程序主线的 `scripts/team/policy.py`。核对文件清单与独立计算的 SHA-256 后，放到 `/opt/zhongshu-v3-cloud`。目录及父目录由 root 管理，权限 0755，文件 root 所有、单链接普通文件、0644，禁止符号链接或其他用户写入。每次升级停计时器、等待服务退出、保留原版本、重新校验再切换。
 - 在主机创建仅 root 可访问的空目录，使用已审核的 `python3 -I -B install_bridge.py <目录>` 从当前服务和站点生成临时单元及路由。主单元和生成内容均可能含敏感参数，禁止输出或带离主机。保存原配置，确认端口 48082 未用、无未决路由、补充组和上传目录权限一致。临时服务不设开机启动，安装到 `/etc/systemd/system/zhongshu-v3-standby.service`。站点仍默认指向 48081，临时覆盖仅存在于 `/run/zhongshu-v3-route/`。执行 `systemd-analyze verify` 和 `nginx -t` 后平滑重载，检查本机 HTTPS 上游标记和公网无此标记。失败则恢复备份并复核旧服务。
 - 将本目录的 service 和 timer 安装到 `/etc/systemd/system/`。预先核对可写路径、状态目录权限和真实服务名。状态保存在 `/var/lib/zhongshu-v3-cloud`，仅 root 可读写。按[凭据说明](ENROLL.md)单独录入单仓只读凭据。服务端不接收 GitHub 管理员凭据、SSH 私钥或来自请求的 shell 命令。
 - 微信上传以独立动态用户运行。先完成[微信工具审查](WECHAT.md)、固定出口与白名单验证，才允许在安装目录部署锁定 SDK 并由 root 创建 `allow-wechat`。不得在生产服务中在线安装依赖。未配置时不影响后端申请。上传开发版不包含选体验版、提交审核或正式发布。
