@@ -150,6 +150,8 @@ public class FinFlowReadService {
         ), payment_source AS (
           SELECT m.*,o.visible,o.internal_transfer FROM fr_fin_payment m JOIN originals o ON NOT o.is_receipt AND o.id=m.id
           WHERE m.company_id=(SELECT org FROM cfg) AND NOT m.deleted
+        ), refund_source AS (
+          SELECT f.* FROM refunds f JOIN wanted w ON w.source_kind='refund' AND w.id=f.id
         )
         """;
     private static final String ROWS = """
@@ -164,20 +166,6 @@ public class FinFlowReadService {
         """ + ENGINEERING_NAMES + """
           ) n JOIN cfg d ON d.org=n.company_id
           GROUP BY n.company_id,n.payable_id,n.stage HAVING count(*)=1
-        ), receipt_refunds AS (
-          SELECT receipt_id,sum(amount_cents) amount
-          FROM fr_fin_refund
-          WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
-            AND replaced_by_id IS NULL AND refund_direction='client'
-            AND receipt_id IN (SELECT id FROM wanted WHERE source_kind='receipt')
-          GROUP BY receipt_id
-        ), payment_refunds AS (
-          SELECT payment_id,sum(amount_cents) amount
-          FROM fr_fin_refund
-          WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
-            AND replaced_by_id IS NULL AND refund_direction='expense'
-            AND payment_id IN (SELECT id FROM wanted WHERE source_kind='payment')
-          GROUP BY payment_id
         ), receipt_context AS NOT MATERIALIZED (
           SELECT r.id,r.company_id,r.received_date,r.name,r.counterparty,r.category,r.account_name,r.transaction_no,
             r.voucher_file_id,r.status,r.revision_version,r.source_type,r.source_ref,r.amount_cents,
@@ -223,11 +211,9 @@ public class FinFlowReadService {
             NULL::text funding_type,NULL::text refund_direction,
             COALESCE(r.source_ref LIKE 'employee-recovery:%',false) employee_recovery,false employee_recovery_refund,
             COALESCE(r.source_ref LIKE 'fund-movement:%',false) fund_movement,
-            r.internal_transfer,
-            GREATEST(0,r.amount_cents-COALESCE(rr.amount,0)) refundable_cents
+            r.internal_transfer
           FROM receipt_context r
           LEFT JOIN fr_eng_project p ON p.company_id=r.company_id AND p.id=r.routed_project
-          LEFT JOIN receipt_refunds rr ON rr.receipt_id=r.id
           WHERE r.visible
           UNION ALL
           SELECT m.id,m.pay_date,'PAYMENT','payment',COALESCE(m.engineering_name,m.stage_label,m.recipient,'付款'),
@@ -238,15 +224,10 @@ public class FinFlowReadService {
             CASE WHEN m.routed_project IS NOT NULL THEN 'project:'||m.routed_project
                  WHEN m.routed_book IS NOT NULL THEN 'book:'||m.routed_book
                  WHEN m.contract_ref IS NOT NULL THEN 'contract:'||m.contract_ref ELSE 'company' END,
-            m.funding_type,NULL,false,false,
-            EXISTS (SELECT 1 FROM fr_fin_fund_movement x
-              WHERE x.company_id=m.company_id AND x.payment_id=m.id),
-            m.internal_transfer,
-            GREATEST(0,m.amount_cents-COALESCE(pr.amount,0))
+            m.funding_type,NULL,false,false,false,m.internal_transfer
           FROM payment_context m
           LEFT JOIN fr_eng_project p ON p.company_id=m.company_id AND p.id=m.routed_project
           LEFT JOIN fr_fin_purchase_allocation batch ON batch.company_id=m.company_id AND batch.payment_id=m.id
-          LEFT JOIN payment_refunds pr ON pr.payment_id=m.id
           WHERE m.visible
           UNION ALL
           SELECT f.id,f.date,CASE WHEN f.refund_direction='expense' THEN 'EXPENSE_REFUND' ELSE 'REFUND' END,
@@ -266,16 +247,31 @@ public class FinFlowReadService {
                  ELSE 'company' END,
             f.funding_type,f.refund_direction,false,
             COALESCE((f.refund_direction='client' AND r.source_ref LIKE 'employee-recovery:%'),false),
-            false,false,0
-          FROM fr_fin_refund f JOIN cfg d ON d.org=f.company_id
-          JOIN wanted w ON w.source_kind='refund' AND w.id=f.id
+            false,false
+          FROM refund_source f
           LEFT JOIN receipt_context r ON r.company_id=f.company_id AND r.id=f.receipt_id AND f.refund_direction='client'
           LEFT JOIN payment_context m ON m.company_id=f.company_id AND m.id=f.payment_id AND f.refund_direction='expense'
           LEFT JOIN fr_eng_project p ON p.company_id=f.company_id AND p.id=COALESCE(r.routed_project,m.routed_project)
         )
         """;
     private static final String DETAILS = SELECTED + ROWS;
+    // 可退金额与资金操作标志只属于返回的这一页，不让首次搜索为所有公司流水计算。
     private static final String OUTPUT = """
+        , receipt_refunds AS (
+          SELECT receipt_id,sum(amount_cents) amount
+          FROM fr_fin_refund
+          WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
+            AND replaced_by_id IS NULL AND refund_direction='client'
+            AND receipt_id IN (SELECT id FROM page_rows WHERE source_kind='receipt')
+          GROUP BY receipt_id
+        ), payment_refunds AS (
+          SELECT payment_id,sum(amount_cents) amount
+          FROM fr_fin_refund
+          WHERE company_id=(SELECT org FROM cfg) AND status='已核实' AND NOT deleted
+            AND replaced_by_id IS NULL AND refund_direction='expense'
+            AND payment_id IN (SELECT id FROM page_rows WHERE source_kind='payment')
+          GROUP BY payment_id
+        )
         SELECT s.total,v.revision,p.id,p.business_date AS "businessDate",p.type,p.source_kind AS "sourceKind",
           p.name,p.project_name AS "projectName",p.counterparty,p.source_label AS "sourceLabel",
           p.account_name AS "accountName",p.transaction_no AS "transactionNo",p.voucher_file_id AS "voucherFileId",
@@ -283,9 +279,14 @@ public class FinFlowReadService {
           p.receipt_id AS "receiptId",p.payment_id AS "paymentId",p.amount_cents AS "amountCents",p.sign,p.scope,
           p.funding_type AS "fundingType",p.refund_direction AS "refundDirection",
           p.employee_recovery AS "employeeRecovery",p.employee_recovery_refund AS "employeeRecoveryRefund",
-          p.fund_movement AS "fundMovement",p.internal_transfer AS "internalTransfer",
-          p.refundable_cents AS "refundableCents"
+          CASE WHEN p.source_kind='payment' THEN EXISTS (SELECT FROM fr_fin_fund_movement x
+            WHERE x.company_id=(SELECT org FROM cfg) AND x.payment_id=p.id)
+            ELSE p.fund_movement END AS "fundMovement",p.internal_transfer AS "internalTransfer",
+          CASE WHEN p.source_kind='refund' THEN 0
+            ELSE GREATEST(0,p.amount_cents-COALESCE(rr.amount,pr.amount,0)) END AS "refundableCents"
         FROM page_state s CROSS JOIN revision_state v LEFT JOIN page_rows p ON true
+        LEFT JOIN receipt_refunds rr ON p.source_kind='receipt' AND rr.receipt_id=p.id
+        LEFT JOIN payment_refunds pr ON p.source_kind='payment' AND pr.payment_id=p.id
         ORDER BY p.business_date DESC NULLS LAST,p.id DESC,
           CASE p.type WHEN 'RECEIPT' THEN 1 WHEN 'PAYMENT' THEN 2 ELSE 3 END
         """;
@@ -336,8 +337,7 @@ public class FinFlowReadService {
     private static final String ALL_DETAILS = ", wanted AS MATERIALIZED (SELECT * FROM scoped)" + DETAILS;
     private static final String SEARCH_TEXT = "lower(concat_ws(' ',name,project_name,counterparty,transaction_no))";
     private static final String SEARCH_KEYS = SOURCES + """
-        , scoped AS (SELECT id,'refund' source_kind FROM refunds),
-          wanted AS MATERIALIZED (SELECT * FROM scoped),
+        , refund_source AS (SELECT * FROM refunds),
           receipt_source AS (SELECT * FROM receipts),
           payment_source AS (SELECT *,false internal_transfer FROM payments)
         """ + ROWS

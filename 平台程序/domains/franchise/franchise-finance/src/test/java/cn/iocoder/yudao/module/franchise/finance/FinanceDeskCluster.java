@@ -110,7 +110,7 @@ class FinanceDeskCluster {
                       round((sum(total_exec_time) FILTER (WHERE query LIKE '%to_char(coalesce(r.received_date,p.pay_date)%'))::numeric) AS dep_ms,
                       sum(calls) FILTER (WHERE query LIKE '%flow_delta%') AS deltas,
                       round((sum(total_exec_time) FILTER (WHERE query LIKE '%flow_delta%'))::numeric) AS delta_ms,
-                      sum(calls) FILTER (WHERE query LIKE '%wanted AS MATERIALIZED (SELECT * FROM scoped)%') AS searches,
+                      sum(calls) FILTER (WHERE query LIKE '%lower(concat_ws(%' AND query NOT LIKE '%flow_patch%') AS searches,
                       sum(calls) FILTER (WHERE query LIKE '%flow_patch%') AS patches,
                       sum(temp_blks_written) AS spills, round(sum(total_exec_time)::numeric) AS db_ms
                     FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
