@@ -182,15 +182,19 @@ test('front-end selector is wired to the domain filter and the form exposes load
   assert.deepEqual(allocation.map(node=>node.attrs['data-id']),[stages[0].id]);
 });
 
-test('opening the real workbench form loads only current-contract candidates and keeps the exact receipt ID', async () => {
+function allocationWorkbench() {
   const source = fs.readFileSync('miniprogram/pages/admin/finance-desk/workbench.js', 'utf8');
   const BookView = require('../miniprogram/utils/finance-workbench-view');
   const FinanceDate = require('../miniprogram/utils/finance-date');
   const Money = require('../miniprogram/utils/platform-finance');
   const Accounting = require('../miniprogram/pages/admin/accounting/model');
+  const posts = [];
   const http = {
     sessionGuard: () => () => true,
     requestGuard: () => () => true,
+    post: async (path, body, headers) => {
+      posts.push({ path, body: { ...body }, key: headers['Idempotency-Key'] });
+    },
     get: async path => {
       assert.equal(path, '/franchise/sales/stages/stage-1/allocation-receipts');
       return { items: [{
@@ -239,6 +243,12 @@ test('opening the real workbench form loads only current-contract candidates and
     }
   };
   mod.exports(page, api);
+  page.loadWorkbench = page.loadPlatformFinance = () => {};
+  return { page, http, posts };
+}
+
+test('opening the real workbench form loads only current-contract candidates and keeps the exact receipt ID', async () => {
+  const { page, posts } = allocationWorkbench();
   await page.openReceiptAllocation({ currentTarget: { dataset: { id: 'stage-1' } } });
   assert.equal(page.data.wbForm.stageId, 'stage-1');
   assert.equal(page.data.allocationReceipts.length, 1);
@@ -246,6 +256,31 @@ test('opening the real workbench form loads only current-contract candidates and
   assert.equal(page.data.allocationReceipts[0].availableAmountCents, 40000);
   page.wbPick({ currentTarget: { dataset: { field: 'receiptId' } }, detail: { value: '0' } });
   assert.equal(page.data.wbForm.receiptId, 'receipt-1');
+  await Promise.all([page.submitWorkbench(), page.submitWorkbench()]);
+  assert.deepEqual(posts, [{
+    path: '/franchise/sales/stages/stage-1/allocate-receipt/receipt-1', body: {}, key: 'test-allocate'
+  }], page.data.wbError);
+  assert.equal(page.data.wbForm, null);
+  assert.equal(page.data.wbError, '');
+});
+
+test('a selected receipt cannot be submitted after the form changes stage', async () => {
+  const { page, posts } = allocationWorkbench();
+  await page.openReceiptAllocation({ currentTarget: { dataset: { id: 'stage-1' } } });
+  page.wbPick({ currentTarget: { dataset: { field: 'receiptId' } }, detail: { value: '0' } });
+  page.setData({ 'wbForm.stageId': 'stage-2' });
+  await page.submitWorkbench();
+  assert.equal(posts.length, 0);
+  assert.match(page.data.wbError, /不符合当前合同归属/);
+});
+
+test('the candidate endpoint cannot supply receipts for a different stage', async () => {
+  const { page, http } = allocationWorkbench();
+  http.get = async () => ({ items: [{ id: 'receipt-1', stageId: 'stage-2', availableAmountCents: 40000 }] });
+  await page.openReceiptAllocation({ currentTarget: { dataset: { id: 'stage-1' } } });
+  assert.equal(page.data.allocationReceipts.length, 0);
+  assert.equal(page.data.allocationReceiptsLoading, false);
+  assert.match(page.data.allocationReceiptsError, /刷新后重试/);
 });
 
 const { render } = require('./role-page-runtime.cjs');
