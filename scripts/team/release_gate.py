@@ -157,7 +157,7 @@ def push_tier(run, get):
         if branch == "backend-main":
             tier = policy.backend_release(files)
             if tier == "manual":
-                return tier
+                return "schema"
             if tier not in ("auto", "none"):
                 raise ValueError("数据库风险判定证据不足")
     except (KeyError, IndexError, TypeError, AttributeError) as exc:
@@ -171,13 +171,16 @@ def automatic(number, branch, sha, trusted_main, get=api):
     if branch not in heads or heads[branch] != sha or heads["main"] != trusted_main:
         raise ValueError("触发版本或控制工作流已过期")
     artifact, tier = artifact_for(number, heads, get, source=branch)
-    mode = "combined" if tier == "auto" else "deploy"
-    return mode, heads["main"], heads["backend-main"], artifact, tier
+    return "combined", heads["main"], heads["backend-main"], artifact, tier
 
 
 def report(summary, number, mode, frontend, backend, artifact, tier):
     print("## 发布候选\n", file=summary)
-    scope = "按累计差异发布，微信开发版不提审、不发布正式版" if tier == "auto" else SCOPES[mode]
+    scope = SCOPES[mode]
+    if tier == "auto":
+        scope = "按累计差异发布，微信开发版不提审、不发布正式版"
+    elif tier == "schema":
+        scope = "数据库变更需人工确认。核实迁移条件后按需部署后端，微信有变更时再上传开发版，不自动迁移或提审"
     print(f"- MODE {mode} · {scope}", file=summary)
     print(f"- PAIR_RUN [{number}](https://github.com/{REPO}/actions/runs/{number})", file=summary)
     print(f"- FRONTEND {frontend}\n- BACKEND {backend}", file=summary)

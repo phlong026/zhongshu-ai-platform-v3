@@ -107,8 +107,10 @@ class GateTest(unittest.TestCase):
 
     def assert_database_approval(self):
         output, summary = self.release()
-        self.assertEqual(output, {"approve": "true"})
-        self.assertIn("MODE deploy", summary)
+        self.assertEqual(output, {"approve": "true", "wechat_source": "true"})
+        self.assertIn("MODE combined", summary)
+        self.assertIn("数据库", summary)
+        self.assertIn("有变更时", summary)
 
     def test_manual_source_only_for_verified_wechat_and_combined_requests(self):
         for mode in ("wechat", "combined", "deploy", "preflight"):
