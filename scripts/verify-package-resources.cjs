@@ -1,38 +1,73 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert/strict');
+const packageFiles = require('./package-files.cjs');
 const PACKAGE_BUDGET = 2 * 1024 * 1024;
 const MINIMUM_HEADROOM = 128 * 1024;
 
 function verifyPackageResources(projectRoot = path.resolve(__dirname, '..')) {
-  const config = JSON.parse(fs.readFileSync(path.join(projectRoot, 'project.config.json'), 'utf8'));
-  const root = path.resolve(projectRoot, config.miniprogramRoot);
+  const { root, excludedBy } = packageFiles(projectRoot);
   const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
   const packages = app.subPackages || [];
   const owner = file => packages.find(pkg => file.startsWith(pkg.root + '/'))?.root || 'main';
-  const ignored = file => (config.packOptions?.ignore || []).some(rule =>
-    rule.type === 'file' ? file === rule.value : rule.type === 'folder' && file.startsWith(rule.value.replace(/\/$/, '') + '/'));
-  const files = [];
+  const files = new Set();
   function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(file);
-      else files.push(path.relative(root, file).replace(/\\/g, '/'));
+      else if (entry.isFile()) files.add(path.relative(root, file).replace(/\\/g, '/'));
     }
   }
   walk(root);
   const failures = [], sizes = { main: 0 }, references = new Set();
+  function resolvePath(from, target) {
+    return target.startsWith('/') ? path.posix.normalize(target).slice(1) : path.posix.join(path.posix.dirname(from), target);
+  }
+  function checkReference(from, resolved, dependency) {
+    references.add(resolved);
+    if (dependency && owner(resolved) !== 'main' && owner(from) !== owner(resolved)) failures.push(`${from}: resource belongs to another package: ${resolved}`);
+  }
   function resource(from, target, dependency = false) {
-    const name = target.startsWith('/') ? target.slice(1) : path.posix.normalize(path.posix.join(path.posix.dirname(from), target));
-    const resolved = [name, name + '.js', name + '/index.js'].find(file => fs.existsSync(path.join(root, file)) && fs.statSync(path.join(root, file)).isFile());
-    if (!resolved || ignored(resolved)) failures.push(`${from}: missing or excluded resource ${target}`);
-    else {
-      references.add(resolved);
-      if (dependency && owner(resolved) !== 'main' && owner(from) !== owner(resolved)) failures.push(`${from}: resource belongs to another package: ${resolved}`);
+    const name = resolvePath(from, target);
+    const resolved = [name, name + '.js', name + '/index.js'].find(file => files.has(file));
+    if (!resolved || excludedBy(resolved)) failures.push(`${from}: missing or excluded resource ${target}`);
+    else checkReference(from, resolved, dependency);
+  }
+
+  // Start at registrations, even when the entry's own JSON is missing or excluded.
+  const nativeFiles = new Set();
+  function register(base, source) {
+    if (nativeFiles.has(base + '.json')) return;
+    for (const ext of ['js', 'json', 'wxml', 'wxss']) {
+      const file = base + '.' + ext;
+      nativeFiles.add(file);
+      const rule = excludedBy(file);
+      if (!files.has(file)) failures.push(`${source}: missing native file ${file}`);
+      else if (rule) failures.push(`${source}: ${file} excluded by ${rule}`);
+    }
+  }
+  for (const page of app.pages || []) register(page, 'app.json pages');
+  for (const pkg of packages) for (const page of pkg.pages || []) {
+    register(path.posix.join(pkg.root, page), `app.json subPackages[${pkg.root}].pages`);
+  }
+  if (app.tabBar?.custom) register('custom-tab-bar/index', 'app.json tabBar.custom');
+  function components(from, config) {
+    for (const [tag, target] of Object.entries(config.usingComponents || {})) {
+      let base = resolvePath(from, target).replace(/\.js$/, '').replace(/\/$/, '');
+      if (!files.has(base + '.js') && (files.has(base + '/index.js') || files.has(base + '/index.json'))) base += '/index';
+      checkReference(from, base + '.js', true);
+      register(base, `${from} usingComponents.${tag}`);
+    }
+  }
+  components('app.json', app);
+  // Set iteration also visits newly registered children and terminates on cycles.
+  for (const file of nativeFiles) {
+    if (file.endsWith('.json') && files.has(file) && !excludedBy(file)) {
+      components(file, JSON.parse(fs.readFileSync(path.join(root, file), 'utf8')));
     }
   }
   for (const file of files) {
-    if (ignored(file)) continue;
+    if (excludedBy(file)) continue;
     sizes[owner(file)] = (sizes[owner(file)] || 0) + fs.statSync(path.join(root, file)).size;
     if (!/\.(js|wxml|wxss|json)$/.test(file) || /\/assets\//.test('/' + file)) continue;
     const source = fs.readFileSync(path.join(root, file), 'utf8');
@@ -48,7 +83,9 @@ function verifyPackageResources(projectRoot = path.resolve(__dirname, '..')) {
       }
     }
     if (file.endsWith('.wxss')) for (const match of source.matchAll(/@import\s*['"]([^'"]+)['"]/g)) resource(file, match[1], true);
-    if (file.endsWith('.json')) for (const component of Object.values(JSON.parse(source).usingComponents || {})) resource(file, component, true);
+    if (file.endsWith('.json') && file !== 'app.json' && !nativeFiles.has(file)) {
+      for (const component of Object.values(JSON.parse(source).usingComponents || {})) resource(file, component, true);
+    }
   }
   const total = Object.values(sizes).reduce((a, b) => a + b, 0);
   const headroom = {};
@@ -58,7 +95,7 @@ function verifyPackageResources(projectRoot = path.resolve(__dirname, '..')) {
     else if (headroom[name] < MINIMUM_HEADROOM) failures.push(`${name}: only ${headroom[name]} bytes of headroom; the project requires at least ${MINIMUM_HEADROOM} bytes (128 KiB) for growth`);
   }
   assert.equal(failures.length, 0, failures.join('\n'));
-  return { result: 'passed', resourceReferences: references.size, totalBytes: total, packages: sizes,
+  return { result: 'passed', nativeFilesChecked: nativeFiles.size, resourceReferences: references.size, totalBytes: total, packages: sizes,
     packageBudgetBytes: PACKAGE_BUDGET, minimumHeadroomBytes: MINIMUM_HEADROOM, headroomBytes: headroom };
 }
 module.exports = verifyPackageResources;

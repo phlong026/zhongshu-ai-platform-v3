@@ -3,15 +3,14 @@ const fs = require('fs');
 const path = require('path');
 (async () => {
   const report = require('./verify-package-resources.cjs')();
-  const app = require('../miniprogram/app.json');
+  const { root, excludedBy } = require('./package-files.cjs')();
+  const app = require(path.join(root, 'app.json'));
   assert(!app.pages.includes('pages/design/index'));
   assert(app.subPackages.some(pkg => pkg.root === 'pages/design' && pkg.pages.includes('index')));
   const { connect, render } = require('./role-page-runtime.cjs');
   const runtime = await connect();
   const appContext = getApp();
   global.getApp = () => appContext;
-  const config = require('../project.config.json');
-  const excluded = new Set(config.packOptions.ignore.filter(rule => rule.type === 'file').map(rule => rule.value));
   const owner = file => app.subPackages.find(pkg => file.startsWith(pkg.root + '/'))?.root || 'main';
   const imageChecks = [];
   function checkImages(label) {
@@ -27,8 +26,8 @@ const path = require('path');
     for (const src of images) {
       assert(src?.startsWith('/'), label + ': valid local image path: ' + src);
       const file = src.slice(1);
-      assert(fs.existsSync(path.resolve('miniprogram', file)), label + ': missing ' + file);
-      assert(!excluded.has(file), label + ': excluded ' + file);
+      assert(fs.existsSync(path.join(root, file)), label + ': missing ' + file);
+      assert(!excludedBy(file), label + ': excluded ' + file);
       assert(owner(file) === 'main' || owner(file) === owner(current.route), label + ': cross-package image ' + file);
     }
     imageChecks.push({ label, count: images.length });

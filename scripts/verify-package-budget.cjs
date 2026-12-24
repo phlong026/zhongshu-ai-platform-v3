@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const verify = require('./verify-package-resources.cjs');
 const ROOT = path.resolve(__dirname, '..');
-const MINI = path.join(ROOT, 'miniprogram');
+const { root: MINI, excludedBy } = require('./package-files.cjs')(ROOT);
 const LIMIT = 2 * 1024 * 1024, RESERVE = 128 * 1024;
 
 function fixture(t) {
@@ -24,6 +24,77 @@ function fixture(t) {
   write('miniprogram/pages/b/index.wxml', '');
   return { root, write, config, saveConfig };
 }
+
+function nativeFixture(t) {
+  const f = fixture(t);
+  f.config.miniprogramRoot = 'src/';
+  f.saveConfig();
+  f.write('src/app.json', JSON.stringify({
+    pages: ['pages/home/index'],
+    subPackages: [{ root: 'pages/build', pages: ['home/index'] }],
+    tabBar: { custom: true },
+    usingComponents: { shared: '/components/shared/index' }
+  }));
+  function entry(base, usingComponents = {}) {
+    f.write('src/' + base + '.json', JSON.stringify({ usingComponents }));
+    for (const ext of ['js', 'wxml', 'wxss']) f.write('src/' + base + '.' + ext, '');
+  }
+  entry('pages/home/index', { header: '/components/brand-header/index' });
+  entry('pages/build/home/index', { header: '../../../components/brand-header/index' });
+  entry('custom-tab-bar/index');
+  entry('components/shared/index');
+  entry('components/brand-header/index', { icon: '../icon' });
+  entry('components/icon/index', { parent: '../brand-header/index' });
+  return f;
+}
+
+test('native files follow the configured source root, deduplicate cycles and respect folder boundaries', t => {
+  const f = nativeFixture(t);
+  f.write('src/components/brand/index.json', '{"component":true}');
+  f.config.packOptions.ignore.push({ type: 'folder', value: 'components/brand' });
+  f.saveConfig();
+  assert.equal(verify(f.root).nativeFilesChecked, 6 * 4);
+});
+
+for (const [entry, source] of [
+  ['pages/home/index', 'app.json pages'],
+  ['pages/build/home/index', 'app.json subPackages'],
+  ['components/brand-header/index', 'pages/home/index.json usingComponents.header'],
+  ['components/icon/index', 'components/brand-header/index.json usingComponents.icon'],
+  ['components/shared/index', 'app.json usingComponents.shared'],
+  ['custom-tab-bar/index', 'app.json tabBar.custom']
+]) {
+  for (const ext of ['js', 'wxml', 'json', 'wxss']) {
+    const file = entry + '.' + ext;
+    test('native registration rejects excluded and missing ' + file, t => {
+      const f = nativeFixture(t);
+      f.config.packOptions.ignore.push({ type: 'file', value: file });
+      f.saveConfig();
+      assert.throws(() => verify(f.root), error => error.message.includes(source)
+        && error.message.includes(file) && error.message.includes('packOptions.ignore[0]'));
+      f.config.packOptions.ignore.length = 0;
+      f.saveConfig();
+      fs.unlinkSync(path.join(f.root, 'src', file));
+      assert.throws(() => verify(f.root), error => error.message.includes(source)
+        && error.message.includes(file) && error.message.includes('missing'));
+    });
+  }
+}
+
+test('a normalized folder exclusion reports the registration, every required file and the original rule', t => {
+  const f = nativeFixture(t);
+  const value = '/components\\brand-header/';
+  f.config.packOptions.ignore.push({ type: 'folder', value });
+  f.saveConfig();
+  assert.throws(() => verify(f.root), error => {
+    assert.match(error.message, /pages\/home\/index\.json usingComponents\.header/);
+    assert.ok(error.message.includes('packOptions.ignore[0]') && error.message.includes(value));
+    for (const ext of ['js', 'wxml', 'json', 'wxss']) {
+      assert.ok(error.message.includes('components/brand-header/index.' + ext));
+    }
+    return true;
+  });
+});
 
 test('relative image paths in either quote style resolve to their package or the main package', t => {
   const f = fixture(t);
@@ -72,10 +143,9 @@ for (const owner of ['main', 'pages/a']) {
   });
 }
 
-const app = require('../miniprogram/app.json');
-const config = require('../project.config.json');
+const app = require(path.join(MINI, 'app.json'));
 const ownerOf = file => app.subPackages.find(pkg => file.startsWith(pkg.root + '/'))?.root || 'main';
-const included = file => !config.packOptions.ignore.some(rule => rule.type === 'file' ? rule.value === file : rule.type === 'folder' && file.startsWith(rule.value.replace(/\/$/, '') + '/'));
+const included = file => !excludedBy(file);
 function images(nodes) { return nodes.flatMap(node => (node.tag === 'image' ? [node.attrs.src] : []).concat(images(node.children || []))); }
 function checkImages(file, sources, expectedOwner) {
   assert.ok(sources.length, file + ': the tested branch must render images');
@@ -183,6 +253,12 @@ test('all real pages and components register with only the files included in the
     const components = fs.readdirSync('.', { recursive: true })
       .filter(f => f.endsWith('.json') && require('./' + f).component)
       .map(f => f.slice(0, -5));
+    for (const entry of [...pages, ...components]) {
+      for (const ext of ['js', 'json', 'wxml', 'wxss']) {
+        const file = entry + '.' + ext;
+        assert.ok(fs.statSync(file).isFile(), 'missing in upload: ' + file);
+      }
+    }
     global.wx = { getStorageSync: () => '' };
     let registered = 0;
     global.App = global.Component = global.Page = () => registered++;
