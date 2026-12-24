@@ -51,6 +51,25 @@ class FinanceDeskCluster {
         for (int i = 1; i < companies; i++) {
             FinanceDeskBenchmark.seedLedger(jdbc, actor(post.orgId() + i), size, base + i * STRIDE);
         }
+        if (Boolean.getBoolean("finance.desk.cross")) {
+            if (!"month".equals(System.getProperty("finance.desk.writes"))) {
+                throw new IllegalArgumentException("跨月样本需使用指定月份");
+            }
+            // 保留第一笔与同月更正关联。其余退款改挂历史原单，月内金额和排序完全相同。
+            for (int i = 0; i < companies; i++) {
+                long org = post.orgId() + i;
+                long first = base + i * STRIDE + 1;
+                int added = jdbc.update("""
+                        INSERT INTO fr_fin_receipt(id,company_id,source_type,name,amount_cents,registrar_user_id,received_date)
+                        SELECT id+?,company_id,'manual','跨月原单',10000,?,DATE '2025-04-30'-(id%300)::int
+                        FROM fr_fin_refund WHERE company_id=? AND id<>?
+                        """, size, post.userId(), org, first);
+                int linked = jdbc.update("UPDATE fr_fin_refund SET receipt_id=id+? WHERE company_id=? AND id<>?",
+                        size, org, first);
+                if (added != size / 10 - 1 || linked != added) throw new IllegalStateException("跨月样本数错误");
+            }
+            jdbc.execute("ANALYZE fr_fin_receipt,fr_fin_refund");
+        }
         jdbc.update("UPDATE fr_fin_receipt SET name='更正%_0/' WHERE id=?", base + 1);
         long writer = base + size + 1;
         jdbc.update("""
@@ -86,6 +105,11 @@ class FinanceDeskCluster {
             LoggerFactory.getLogger(FinanceDeskCluster.class).info("PROBE {}", jdbc.queryForMap("""
                     SELECT sum(calls) FILTER (WHERE query LIKE '%pg_current_xact_id_if_assigned%') AS probes,
                       sum(calls) FILTER (WHERE query LIKE '%bit_xor(hash_record_extended%') AS totals,
+                      round((sum(total_exec_time) FILTER (WHERE query LIKE '%bit_xor(hash_record_extended%'))::numeric) AS total_ms,
+                      sum(calls) FILTER (WHERE query LIKE '%to_char(coalesce(r.received_date,p.pay_date)%') AS deps,
+                      round((sum(total_exec_time) FILTER (WHERE query LIKE '%to_char(coalesce(r.received_date,p.pay_date)%'))::numeric) AS dep_ms,
+                      sum(calls) FILTER (WHERE query LIKE '%flow_delta%') AS deltas,
+                      round((sum(total_exec_time) FILTER (WHERE query LIKE '%flow_delta%'))::numeric) AS delta_ms,
                       sum(calls) FILTER (WHERE query LIKE '%wanted AS MATERIALIZED (SELECT * FROM scoped)%') AS searches,
                       sum(calls) FILTER (WHERE query LIKE '%flow_patch%') AS patches,
                       sum(temp_blks_written) AS spills, round(sum(total_exec_time)::numeric) AS db_ms
