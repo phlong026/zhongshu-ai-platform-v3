@@ -398,6 +398,35 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void monthlyRevisionCountsEachOriginOnceIncludingOutsideAndHiddenRows() {
+        String month = day.toString().substring(0, 7);
+        seedReceipt(company, base, null, "当月", 5000, day, "manual", "r", "客户", "R1");
+        seedReceipt(company, base + 1, null, "上月", 6000, day.minusMonths(1), "manual", "s", "客户", "R2");
+        long payable = seedPayable(company, base, null, "运费", "供应商", "manual", "p");
+        seedPayment(company, base, payable, 3000, day, "COMPANY", "P1");
+        seedPayment(company, base + 1, payable, 4000, null, "COMPANY", "P2");
+        seedRefund(company, base, base, null, 100, day, "client", "COMPANY", "本期退款");
+        seedRefund(company, base + 1, base + 1, null, 100, day, "client", "COMPANY", "跨月一次");
+        seedRefund(company, base + 2, base + 1, null, 100, day, "client", "COMPANY", "跨月二次");
+        seedRefund(company, base + 3, null, base + 1, 100, day, "expense", "COMPANY", "无日期原单");
+        seedRefund(company, base + 4, null, base, 100, day.minusMonths(1), "expense", "COMPANY", "历史退回");
+        jdbc.update("UPDATE fr_fin_receipt SET deleted=true WHERE id=?", base + 1);
+
+        // 该公司的全部行都属于这次依赖，独立枚举，不复用服务的筛选和去重逻辑。
+        String expected = jdbc.queryForObject("""
+                SELECT md5(count(*)::text||':'||bit_xor(hash_record_extended(v,0))::text) FROM (
+                  SELECT tableoid,id,xmin FROM fr_fin_receipt WHERE company_id=?
+                  UNION ALL SELECT tableoid,id,xmin FROM fr_fin_payment WHERE company_id=?
+                  UNION ALL SELECT tableoid,id,xmin FROM fr_fin_refund WHERE company_id=?
+                  UNION ALL SELECT tableoid,id,xmin FROM fr_fin_payable WHERE company_id=?
+                ) v
+                """, String.class, company, company, company, company);
+        assertThat(flows.summary(lead, month)).isEqualTo(new FinFlowReadService.FlowSummary(5100, 3300, 1800, expected));
+        assertThat(new FinFlowReadService(jdbc).page(lead, month, null, "all", null, null, 1, 10, expected).total())
+                .isEqualTo(6);
+    }
+
+    @Test
     void revisionOnlyTracksThisStoreAndTheSelectedMonthRelations() {
         day = day.minusMonths(1).withDayOfMonth(15);
         String month = day.toString().substring(0, 7);

@@ -38,22 +38,27 @@ public class FinFlowReadService {
 
     // 退款可跨月，改名、作废或补录会改变搜索和可退额。版本覆盖本组织的关联行，
     // 不依赖时间戳精度，也不把事务号或其他组织的信息返回客户端。
+    // 月内原单已带行版本，只补查退款涉及且未出现在当前流水内的原单。收付同号不能互相去重。
     private static final String VERSION = """
-        , receipt_ids AS (
-          SELECT origin_id FROM scoped WHERE origin_kind='receipt'
+        , extra AS (
+          SELECT origin_kind,origin_id FROM scoped WHERE source_kind='refund'
+          EXCEPT SELECT source_kind,id FROM scoped WHERE source_kind<>'refund'
         ), paid AS (
-          SELECT m.tableoid rel,m.id,m.xmin stamp,m.payable_id FROM fr_fin_payment m
+          SELECT rel,id,stamp,payable_id FROM scoped WHERE source_kind='payment'
+          UNION ALL SELECT m.tableoid,m.id,m.xmin,m.payable_id FROM fr_fin_payment m
           WHERE m.company_id=(SELECT org FROM cfg)
-            AND m.id IN (SELECT origin_id FROM scoped WHERE origin_kind='payment')
+            AND m.id IN (SELECT origin_id FROM extra WHERE origin_kind='payment')
         ), supplies AS (
           SELECT tableoid rel,id,xmin stamp,material_id FROM fr_eng_supply
           WHERE company_id=(SELECT org FROM cfg) AND payable_id IN (SELECT payable_id FROM paid)
         ), versions AS (
-          SELECT tableoid,id,xmin stamp FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)
-            AND id IN (SELECT origin_id FROM receipt_ids)
+          SELECT rel,id,stamp FROM scoped WHERE source_kind='receipt'
+          UNION ALL SELECT tableoid,id,xmin FROM fr_fin_receipt WHERE company_id=(SELECT org FROM cfg)
+            AND id IN (SELECT origin_id FROM extra WHERE origin_kind='receipt')
           UNION ALL SELECT rel,id,stamp FROM paid
           UNION ALL SELECT tableoid,id,xmin FROM fr_fin_refund WHERE company_id=(SELECT org FROM cfg)
-            AND (receipt_id IN (SELECT origin_id FROM receipt_ids) OR payment_id IN (SELECT id FROM paid)
+            AND (receipt_id IN (SELECT origin_id FROM scoped WHERE origin_kind='receipt')
+              OR payment_id IN (SELECT id FROM paid)
               OR id IN (SELECT id FROM scoped WHERE source_kind='refund'))
           UNION ALL SELECT tableoid,id,xmin FROM fr_fin_payable WHERE company_id=(SELECT org FROM cfg)
             AND id IN (SELECT payable_id FROM paid)
@@ -79,20 +84,21 @@ public class FinFlowReadService {
         WITH cfg AS (SELECT ?::bigint org), facts AS (
           SELECT r.id,r.received_date business_date,'receipt' source_kind,'+' sign,r.amount_cents,
             COALESCE(r.category='账户互转' AND r.source_ref LIKE 'fund-movement:%',false) internal_transfer,
-            r.id origin_id,'receipt' origin_kind
+            r.id origin_id,'receipt' origin_kind,r.tableoid rel,r.xmin stamp,NULL::bigint payable_id
           FROM fr_fin_receipt r JOIN cfg c ON c.org=r.company_id
           WHERE r.status='已登记' AND NOT r.deleted
           UNION ALL
           SELECT m.id,m.pay_date,'payment','−',m.amount_cents,
             CASE WHEN q.category='账户互转' THEN EXISTS (SELECT FROM fr_fin_fund_movement x
-              WHERE x.company_id=m.company_id AND x.payment_id=m.id) ELSE false END,m.id,'payment'
+              WHERE x.company_id=m.company_id AND x.payment_id=m.id) ELSE false END,m.id,'payment',
+            m.tableoid,m.xmin,m.payable_id
           FROM fr_fin_payment m JOIN cfg c ON c.org=m.company_id
           LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id AND NOT q.deleted
           WHERE m.status='已核实' AND NOT m.deleted AND m.funding_type IS DISTINCT FROM 'EMPLOYEE'
           UNION ALL
           SELECT f.id,f.date,'refund',CASE WHEN f.refund_direction='expense' THEN '+' ELSE '−' END,
             f.amount_cents,false,COALESCE(f.receipt_id,f.payment_id),
-            CASE WHEN f.refund_direction='client' THEN 'receipt' ELSE 'payment' END
+            CASE WHEN f.refund_direction='client' THEN 'receipt' ELSE 'payment' END,NULL::oid,NULL::xid,NULL::bigint
           FROM fr_fin_refund f JOIN cfg c ON c.org=f.company_id
           WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
             AND (f.refund_direction='client' OR f.funding_type IS DISTINCT FROM 'EMPLOYEE')
