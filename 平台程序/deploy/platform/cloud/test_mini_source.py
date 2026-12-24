@@ -1,4 +1,4 @@
-"""Offline codeload-to-delivery-lite cross-checks."""
+"""Offline source, incremental cache and delivery-lite cross-checks."""
 import hashlib
 import importlib.util
 import io
@@ -7,9 +7,10 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import warnings
 import zipfile
+import prepare
 
 
 spec = importlib.util.spec_from_file_location("mini_source", Path(__file__).with_name("mini_source.py"))
@@ -68,6 +69,138 @@ class MiniSourceTest(unittest.TestCase):
 
     def extract(self, sha=SHA):
         return mini_source.extract(self.archive, self.lite, sha, self.output)
+
+    def seed(self):
+        self.cache = self.folder / "cache.zip"
+        self.api = Mock()
+        self.source = dict(id=12, size=self.archive.stat().st_size, digest="b" * 64)
+        def download(source, target):
+            self.assertEqual(source, self.source)
+            with zipfile.ZipFile(target, "w") as bundle:
+                bundle.write(self.archive, "wechat-source.tar.gz")
+        self.download = download
+        self.api.download.side_effect = download
+        with tempfile.TemporaryDirectory(dir=self.folder) as tmp:
+            stats = mini_source.assemble(self.api, self.source, self.lite, SHA, self.cache, Path(tmp) / "project")
+        self.assertEqual(stats, dict(files=4, source_transport="archive", source_reused=0,
+                                     source_bytes=self.source["size"]))
+        self.api.download.assert_called_once()
+        self.api.blob.assert_not_called()
+        self.api.reset_mock()
+        self.api.download.side_effect = AssertionError("unexpected archive download")
+
+    def next_commit(self, files):
+        self.next_sha = "d" * 40
+        self.manifest = dict(frontendCommit=self.next_sha, files={
+            "wechat-project/" + name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
+        self.write_lite()
+        tree = [dict(path=name, type="blob", mode="100644", size=len(data), sha=f"{idx:040x}")
+                for idx, (name, data) in enumerate(files.items(), 1)]
+        self.api.get.return_value = {"truncated": False, "tree": tree}
+        self.api.blob.side_effect = lambda sha, size: list(files.values())[int(sha, 16)-1]
+        return tree
+
+    def assemble(self):
+        return mini_source.assemble(self.api, self.source, self.lite, self.next_sha, self.cache, self.output)
+
+    def test_tools_only_change_reuses_source_across_commits_without_project_download(self):
+        self.seed()
+        self.next_commit(self.files)
+        self.assertEqual(self.assemble(), dict(files=4, source_transport="cache", source_reused=4, source_bytes=0))
+        self.api.download.assert_not_called()
+        self.api.blob.assert_not_called()
+        self.assertEqual((self.output / "miniprogram/app.json").read_bytes(), self.files["miniprogram/app.json"])
+
+    def test_fetches_only_unique_changed_bytes_drops_deletions_and_reuses_renames(self):
+        self.seed()
+        files = dict(self.files)
+        files["miniprogram/icon.png"] = files.pop("miniprogram/images/小程序.png")
+        files["miniprogram/app.json"] = files["miniprogram/twin.json"] = b"changed"
+        self.next_commit(files)
+        stats = self.assemble()
+        self.assertEqual(stats, dict(files=5, source_transport="incremental", source_reused=3, source_bytes=7))
+        self.api.get.assert_called_once_with("git/trees/" + self.next_sha + "?recursive=1")
+        self.api.blob.assert_called_once_with("2".zfill(40), 7)
+        self.assertEqual({p.relative_to(self.output).as_posix(): p.read_bytes()
+                          for p in self.output.rglob("*") if p.is_file()}, files)
+        with zipfile.ZipFile(self.cache) as cache:
+            self.assertEqual(set(cache.namelist()), set(self.manifest["files"].values()))
+
+    def test_deletion_alone_needs_no_payload_and_drops_obsolete_cache_entry(self):
+        self.seed()
+        files = dict(self.files)
+        removed = "miniprogram/images/小程序.png"
+        digest = hashlib.sha256(files.pop(removed)).hexdigest()
+        self.next_commit(files)
+        self.assertEqual(self.assemble(), dict(files=3, source_transport="cache", source_reused=3, source_bytes=0))
+        self.assertFalse((self.output / removed).exists())
+        with zipfile.ZipFile(self.cache) as cache:
+            self.assertNotIn(digest, cache.namelist())
+        self.api.blob.assert_not_called()
+        self.api.download.assert_not_called()
+
+    def test_broken_cache_directory_is_reported_and_rebuilt_from_project_only(self):
+        self.seed()
+        self.cache.write_bytes(b"broken")
+        self.api.download.side_effect = self.download
+        self.next_sha = SHA
+        with self.assertLogs("mini_source", level="WARNING") as events:
+            self.assertEqual(self.assemble()["source_transport"], "archive")
+        self.assertIn("wechat_cache_unreadable", events.output[0])
+        self.api.download.assert_called_once()
+        self.api.blob.assert_not_called()
+
+    def test_incomplete_tree_and_invalid_cache_have_distinct_safe_reasons(self):
+        self.seed()
+        self.next_commit(self.files)
+        self.api.get.return_value["truncated"] = True
+        with self.assertRaisesRegex(prepare.Rejected, "Incomplete WeChat tree"):
+            self.assemble()
+        self.cache.unlink()
+        self.cache.symlink_to(self.lite)
+        with self.assertRaisesRegex(prepare.Rejected, "Invalid WeChat cache"):
+            self.assemble()
+        self.api.download.assert_not_called()
+
+    def test_corrupt_cached_file_is_repaired_without_redownloading_the_archive(self):
+        self.seed()
+        self.next_commit(self.files)
+        bad = hashlib.sha256(self.files["miniprogram/app.json"]).hexdigest()
+        with zipfile.ZipFile(self.cache, "w") as cache:
+            for data in self.files.values():
+                digest = hashlib.sha256(data).hexdigest()
+                cache.writestr(digest, b"wrong" if digest == bad else data)
+        with self.assertLogs("mini_source", level="WARNING") as events:
+            self.assertEqual(self.assemble()["source_reused"], 3)
+        self.assertIn("wechat_cache_member_invalid", events.output[0])
+        self.api.blob.assert_called_once()
+        self.assertEqual((self.output / "miniprogram/app.json").read_bytes(), self.files["miniprogram/app.json"])
+
+    def test_bad_tree_or_blob_does_not_replace_cache_or_expose_partial_output(self):
+        self.seed()
+        before = self.cache.read_bytes()
+        files = dict(self.files, **{"miniprogram/app.json": b"new"})
+        for change in ("truncated", "missing", "duplicate", "link", "size", "tampered", "timeout"):
+            tree = self.next_commit(files)
+            if change == "truncated":
+                self.api.get.return_value["truncated"] = True
+            elif change == "missing":
+                tree.pop()
+            elif change == "duplicate":
+                tree.append(tree[0])
+            elif change == "link":
+                tree[1]["mode"] = "120000"
+            elif change == "size":
+                tree[1]["size"] = mini_source.MAX_FILE + 1
+            elif change == "tampered":
+                self.api.blob.side_effect = lambda sha, size: b"bad"
+            else:
+                self.api.blob.side_effect = TimeoutError
+            with self.subTest(change=change), self.assertRaises((ValueError, TimeoutError)):
+                self.assemble()
+            self.assertFalse(self.output.exists())
+            self.assertEqual(self.cache.read_bytes(), before)
+        self.assertEqual(self.api.blob.call_count, 2)
 
     def reject(self, sha=SHA):
         with self.assertRaises((ValueError, OSError, EOFError, tarfile.TarError, zipfile.BadZipFile)):

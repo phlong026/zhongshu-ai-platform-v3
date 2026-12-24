@@ -48,12 +48,13 @@ class GitHub:
         self.token = token
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
-    def open(self, path):
+    def open(self, path, *, raw=False):
         req = urllib.request.Request("https://api.github.com/repos/" + REPO + "/" + path,
                                      headers={"Authorization": "Bearer " + self.token,
                                               "User-Agent": "zhongshu-release-service",
-                                              "Accept-Encoding": "gzip",
-                                              "Accept": "application/vnd.github+json"})
+                                              "Accept-Encoding": "identity" if raw else "gzip",
+                                              "Accept": "application/vnd.github.raw+json" if raw
+                                                        else "application/vnd.github+json"})
         return self.opener.open(req, timeout=25)
 
     def get(self, path):
@@ -169,13 +170,26 @@ class GitHub:
                 sha.update(chunk)
         need(path.stat().st_size == size and sha.hexdigest() == package["digest"], "bad_download_digest")
 
-    def copy(self, url, path, limit):
-        length = 0
-        with self.opener.open(url, timeout=60) as source, path.open("xb") as out:
-            while chunk := source.read(1024 * 1024):
-                length += len(chunk)
-                need(length <= limit, "oversize_download")
-                out.write(chunk)
+    def blob(self, sha, size):
+        """Read a single regular file from the frozen tree, with no redirects."""
+        need(isinstance(sha, str) and re.fullmatch("[0-9a-f]{40}", sha)
+             and type(size) is int and 0 <= size <= 16 * 1024**2, "invalid_wechat_blob")
+        for attempt in range(3):
+            try:
+                with self.open("git/blobs/" + sha, raw=True) as response:
+                    need(response.status == 200 and response.headers.get("Content-Encoding", "identity") == "identity",
+                         "unexpected_wechat_blob")
+                    data = response.read(size + 1)
+                    need(len(data) == size, "invalid_wechat_blob_size")
+                    return data
+            except urllib.error.HTTPError as exc:
+                exc.close()
+                if exc.code not in (408, 500, 502, 503, 504) or attempt == 2:
+                    raise
+            except (IncompleteRead, ConnectionError, TimeoutError, urllib.error.URLError):
+                if attempt == 2:
+                    raise
+            time.sleep(2 ** attempt)
 
 
 def heads(api):
@@ -254,25 +268,11 @@ def auto_job(api, row, mode):
             and {job["name"]: job["conclusion"] for job in jobs} == expected)
 
 
-def prior_wechat_source(api, frontend, backend):
-    """Find source bytes only. An old run never authorizes a new upload."""
-    rows = api.get("actions/runs?branch=main&event=workflow_run&head_sha=" + frontend + "&per_page=50")
-    for row in sorted(rows["workflow_runs"], key=lambda r: r["id"], reverse=True):
-        if row["event"] != "workflow_run" or row["path"] != CONTROL:
-            continue
-        selection = request(row, frontend, backend)
-        if selection and selection[0] == "wechat" and auto_job(api, row, "wechat"):
-            return wechat_source(api, "request-" + str(row["id"]), frontend, optional=True)
-    return None
-
-
-def wechat_source(api, key, frontend, *, optional=False):
+def wechat_source(api, key, frontend):
     need(re.fullmatch(r"request-[1-9][0-9]{0,17}", key), "invalid_wechat_request")
     run = int(key.removeprefix("request-"))
     artifacts = api.listing(f"actions/runs/{run}/artifacts", "artifacts")
     items = [item for item in artifacts if item["name"] == "wechat-source"]
-    if optional and (not items or (len(items) == 1 and items[0]["expired"] is True)):
-        return None
     need(len(items) == 1, "missing_wechat_source")
     item = items[0]
     source = item["workflow_run"]
