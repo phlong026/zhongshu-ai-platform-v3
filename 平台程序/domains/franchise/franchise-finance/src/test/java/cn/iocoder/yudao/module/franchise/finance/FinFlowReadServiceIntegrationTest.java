@@ -626,6 +626,58 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void reusesDependenciesOnlyForProvenStableChangesAndKeepsExactTotals() {
+        String month = day.toString().substring(0, 7);
+        seedReceipt(company, base, null, "本月", 5000, day, "manual", "r", "客户", "R1");
+        seedReceipt(company, base + 1, null, "上月", 6000, day.minusMonths(1), "manual", "s", "客户", "R2");
+        long payable = seedPayable(company, base, null, "费用", "供应商", "manual", "p");
+        seedPayment(company, base, payable, 3000, day, "COMPANY", "P1");
+        seedRefund(company, base, base, null, 200, day, "client", "COMPANY", "本月退款");
+        seedRefund(company, base + 1, base + 1, null, 100, day, "client", "COMPANY", "跨月退款");
+
+        var scans = new ArrayList<String>();
+        var tracked = new FinFlowReadService(new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
+                if (sql.contains("FROM fr_fin_refund")) scans.add("依赖");
+                return super.queryForList(sql, type, args);
+            }
+
+            @Override
+            public Map<String, Object> queryForMap(String sql, Object... args) {
+                scans.add(sql.contains("flow_delta") ? "局部" : "完整");
+                return super.queryForMap(sql, args);
+            }
+        });
+        var direct = new FinFlowReadService(jdbc);
+        var tx = readTransaction();
+        Runnable check = () -> {
+            var expected = direct.summary(lead, month);
+            var actual = tx.execute(t -> tracked.summary(lead, month));
+            assertThat(actual).isEqualTo(expected);
+        };
+        check.run();
+        jdbc.update("UPDATE fr_fin_receipt SET amount_cents=5300 WHERE id=?", base);
+        check.run();
+        jdbc.update("UPDATE fr_fin_receipt SET category='账户互转',source_ref='fund-movement:1' WHERE id=?", base);
+        check.run();
+        jdbc.update("UPDATE fr_fin_receipt SET source_ref='r' WHERE id=?", base);
+        check.run();
+        jdbc.update("UPDATE fr_fin_receipt SET name='历史更正' WHERE id=?", base + 1);
+        check.run();
+        long other = seedPayable(company, base + 1, null, "运费", "供应商", "manual", "other");
+        check.run();
+        jdbc.update("UPDATE fr_fin_payment SET payable_id=?,amount_cents=4500 WHERE id=?", other, base);
+        check.run();
+        jdbc.update("UPDATE fr_fin_receipt SET received_date=? WHERE id=?", day.minusMonths(2), base + 1);
+        check.run();
+        jdbc.update("UPDATE fr_fin_receipt SET name='移动后' WHERE id=?", base + 1);
+        check.run();
+        assertThat(scans).containsExactly("依赖", "完整", "完整", "完整", "完整", "完整",
+                "依赖", "完整", "完整", "依赖", "完整", "完整");
+    }
+
+    @Test
     void aProvenSingleEditPatchesOnlyItsOriginalAndRefunds() {
         String month = day.toString().substring(0, 7);
         seedReceipt(company, base, null, "旧名称", 5000, day.minusMonths(1), "manual", "r", "客户", "R1");

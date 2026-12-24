@@ -402,7 +402,8 @@ public class FinFlowReadService {
         private final Map<String, Version> versions;
         private final Origin correction;
         private volatile Set<String> requiredBuckets;
-        private Totals totals;
+        private final boolean reuseDependencies;
+        private volatile Totals totals;
         private final Object keyLock = new Object();
         private volatile List<FlowKey> keys;
         private volatile boolean searchable;
@@ -411,8 +412,12 @@ public class FinFlowReadService {
         ReadState(Scope scope, Map<String, Version> versions, ReadState prior) {
             this.scope = scope;
             this.versions = versions;
-            correction = prior != null && prior.searchable ? singleCorrection(prior.versions, versions) : null;
-            // 单行更正不改变可见性、方向和排序。只借用不可变列表，不保留历代状态。
+            // 触发器只为组织、编号、日期、可见性均未变的单次更正提供前驱。
+            // 先确认前一份汇总已完成，避免借用尚未发布的依赖或保留历代状态。
+            Origin change = prior != null && prior.totals != null ? singleCorrection(prior.versions, versions) : null;
+            reuseDependencies = change != null;
+            if (reuseDependencies) requiredBuckets = prior.requiredBuckets;
+            correction = change != null && prior.searchable ? change : null;
             if (correction != null) keys = prior.keys;
         }
 
@@ -427,7 +432,7 @@ public class FinFlowReadService {
 
         synchronized Totals totals() {
             if (totals == null) {
-                requiredBuckets = dependencies(scope);
+                if (!reuseDependencies) requiredBuckets = dependencies(scope);
                 totals = readSummary(scope.company(), scope.range());
             }
             return totals;
