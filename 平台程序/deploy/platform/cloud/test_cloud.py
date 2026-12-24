@@ -410,7 +410,7 @@ class DisplayTierTest(unittest.TestCase):
                                          total_bytes=203, main_bytes=100, package_count=18), **response))
         with patch.object(cloud, "classification", return_value=second_risk), \
                 patch.object(cloud, "live", return_value={"backend":BACK}), \
-                patch.object(src, "wechat_source", return_value={"id":8, "digest":"f"*64}), \
+                patch.object(src, "wechat_source", return_value={"id":8, "digest":"f"*64, "size":160}), \
                 patch.object(cloud.mini_source, "unwrap"), patch.object(cloud.mini_source, "extract", side_effect=project), \
                 patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "confirm") as confirm, \
                 patch.object(cloud, "available_kib", return_value=available), \
@@ -458,6 +458,7 @@ class DisplayTierTest(unittest.TestCase):
         self.assertEqual(baseline["frontend"], FRONT)
         self.assertEqual(baseline["request"], "request-77")
         self.assertEqual(result["total_bytes"], 203)
+        self.assertEqual(baseline["source_bytes"], 160)
         self.api.copy.assert_not_called()
         repeated = cloud.upload(self.api, PKG, self.home/"lite", "request-78", "auto_wechat", "none")
         self.assertEqual(repeated["status"], "wechat_already_uploaded")
