@@ -72,9 +72,14 @@ module.exports=function(page,api){
    this.setData({flowTab:'payables',keyword:payable?.name||'',workbenchError:payable?'该应付单当前无需付款，可在列表核对最新状态':'原单已变更或当前岗位不可查看'});return;
   }
   const kind={fin_receipt:'receipt',fin_payment:'payment',fin_refund:'refund'}[type];
-  if(kind&&this.__financeFlowTabs&&this.data.flowTab!=='ledger')return;
-  if(kind&&!this.loadFinanceFlowTarget&&!this.__financeFacts)return;
-  if(kind){this.__messageSourceOpened=true;const cash=(this.__journeyCash||[]).find(r=>r.id===id&&r.sourceKind===kind);if(cash)return this.openJourneyCash({currentTarget:{dataset:{key:cash.key}}});if(this.loadFinanceFlowTarget)return this.loadFinanceFlowTarget(kind,id);this.setData({workbenchError:'未找到可查看的原始流水，请核对当前工作身份'});}
+  if(!kind||this.__financeFlowTarget||(this.__financeFlowTabs&&this.data.flowTab!=='ledger'))return;
+  if(!this.loadFinanceFlowTarget&&!this.__financeFacts)return;
+  const cash=(this.__journeyCash||[]).find(r=>r.id===id&&r.sourceKind===kind);
+  // 在途查询由原单请求标记去重。只有真正打开后才消费消息，切签中断可继续。
+  if(!cash&&this.loadFinanceFlowTarget)return this.loadFinanceFlowTarget(kind,id);
+  this.__messageSourceOpened=true;
+  if(cash)return this.openJourneyCash({currentTarget:{dataset:{key:cash.key}}});
+  this.setData({workbenchError:'未找到可查看的原始流水，请核对当前工作身份'});
  };
  page.financeTaskTarget=function(key){
   const match=String(key||'').match(/^(fr-design-fin:|fr-fin-workbench:payable:|payable:|fr-fin-workbench:reimburse:|employee:|fr-sale-finance:|declaration:)(\d+)$/);if(!match)return null;

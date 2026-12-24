@@ -190,6 +190,7 @@ function attach(page, api, options = {}) {
       const target = present(result.list[0]);
       token.row = target;
       token.alive = alive;
+      this.__messageSourceOpened = true;
       this.openJourneyCash?.({ currentTarget: { dataset: { key: target.key } } });
       return target;
     } catch (error) {

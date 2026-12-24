@@ -609,6 +609,7 @@ Page({
     this.__financeFlowTabs.resumeSearch=false;
     return this.loadFinanceFlows({reset:true,withSummary:false});
    }
+   if(tabs&&change.tab==='ledger'&&['fin_receipt','fin_payment','fin_refund'].includes(this.options?.messageType))this.openMessageSource?.();
    this.loadFinanceTab(change.tab);
    const closing=this.data.monthClosing;
    if(change.tab==='reconcile'&&(!closing||closing.status==='loading'))return this.loadMonthClosing();
