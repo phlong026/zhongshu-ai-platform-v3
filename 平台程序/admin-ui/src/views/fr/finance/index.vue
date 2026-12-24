@@ -1359,14 +1359,18 @@ function exportParams(table: FinanceExportQuery['table']): FinanceExportQuery {
 
 async function exportCsv(table: FinanceExportQuery['table']) {
   if (!canQuery.value || exporting.value) return
+  const generation = postGeneration()
   exporting.value = table
   try {
-    const blob = await exportFinanceCsv(exportParams(table))
-    downloadBlob(
-      blob,
-      `finance-${table}-${table === 'reconciliation' ? month.value : 'result'}.csv`
-    )
+    // 文件名与请求共用本次筛选快照，避免等待期间切月导致错标。
+    const params = exportParams(table)
+    const suffix = params.table === 'reconciliation' ? params.month : 'result'
+    const filename = `finance-${params.table}-${suffix}.csv`
+    const blob = await exportFinanceCsv(params)
+    if (!isCurrentGeneration(generation)) return
+    downloadBlob(blob, filename)
   } catch (error: any) {
+    if (!isCurrentGeneration(generation)) return
     // 失败形态为 HTTP 200 + CommonResult code=400（5 万上限收窄提示等）；拦截器已解析并抛错
     const message = typeof error === 'string' ? error : error?.message
     ElMessage.error(message || '导出失败，请收窄筛选条件后重试')
