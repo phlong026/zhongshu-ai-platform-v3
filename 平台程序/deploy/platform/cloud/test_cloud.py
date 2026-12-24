@@ -445,6 +445,23 @@ class DisplayTierTest(unittest.TestCase):
         self.assertNotIn("untrusted", str(data))
         self.assertFalse((self.home/"wechat-last-upload.json").exists())
 
+    def test_controller_timeout_preserves_lock_and_discards_partial_output(self):
+        import subprocess
+        cloud.once("request-89-wechat", frontend=FRONT, version="1.0.20261224.090000", robot=1)
+        error = subprocess.TimeoutExpired(["untrusted"], 690,
+                                          output=b'{"status":"uploaded","stage":"receipt"}', stderr=b"private")
+        with patch.object(cloud, "command", side_effect=error) as worker:
+            with self.assertRaisesRegex(src.Block, "wechat_upload_timeout"):
+                cloud.run_upload(self.home, FRONT, "1.0.20261224.090000", "request-89")
+            with self.assertRaisesRegex(src.Block, "manual_reconciliation_required"):
+                cloud.reconcile(self.api)
+            worker.assert_called_once()
+        data = json.loads((self.home/"request-89-wechat-diagnostic.json").read_bytes())
+        self.assertEqual(set(data), {"at", "reason"})
+        self.assertEqual(data["reason"], "wechat_upload_timeout")
+        self.assertTrue((self.home/"request-89-wechat.started").exists())
+        self.assertFalse((self.home/"wechat-last-upload.json").exists())
+
     def test_malformed_worker_failure_does_not_persist_arbitrary_errors(self):
         import subprocess
         for raw in (b"untrusted", b'{"status":"uploaded","stage":"secret","reason":"upload_timeout"}',

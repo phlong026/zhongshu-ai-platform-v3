@@ -34,7 +34,7 @@ node wechat.cjs "$WECHAT_PROJECT" "$FRONTEND_SHA" "$WECHAT_VERSION"
 
 标准输出只有一行 JSON。子进程不继承无关环境变量，其标准输出、错误输出和 SDK 原始响应均不写入发布日志。使用官方 `useCOS: false` 将编译内容通过一次 HTTPS 请求直接上传，避免压缩包超过 5 MiB 时自动换用异步传输。SDK 子进程的编译与上传总时间限制为 600 秒。
 
-开始传输后只保留阶段与毫秒耗时。若上传工具异常退出，查看对应 `request-*-wechat-diagnostic.json` 的 `reason`。收到 SDK 上传阶段事件时另有 `stage`、`compile_ms` 与 `elapsed_ms`。阶段 `transfer` 表示开始上传，`receipt` 表示 SDK 报告传输完成，二者都不能单独证明开发版已上传。超时和不确定结果保留原有未决锁，不自动换通道或重传。
+开始传输后只保留阶段与毫秒耗时。若上传工具异常退出，查看对应 `request-*-wechat-diagnostic.json` 的 `reason`。收到 SDK 上传阶段事件时另有 `stage`、`compile_ms` 与 `elapsed_ms`。阶段 `transfer` 表示开始上传，`receipt` 表示 SDK 报告传输完成，二者都不能单独证明开发版已上传。若控制器等待满 690 秒，只记录时间和 `wechat_upload_timeout`，不采信中途输出。超时和不确定结果保留原有未决锁，不自动换通道或重传。
 
 | 退出码 | 状态 | 处理方式 |
 | --- | --- | --- |

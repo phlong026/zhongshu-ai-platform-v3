@@ -195,8 +195,13 @@ def timings(result):
 
 
 def run_upload(project, frontend, version, key):
+    diagnostic = STATE / (key + "-wechat-diagnostic.json")
     try:
         output = command(worker_command(project, frontend, version), timeout=690)
+    except subprocess.TimeoutExpired:
+        # The worker may still be shutting down. Never trust a partial receipt or replay it.
+        save(diagnostic, dict(at=timestamp(), reason="wechat_upload_timeout"))
+        raise src.Block("wechat_upload_timeout") from None
     except subprocess.CalledProcessError as exc:
         # A worker exit is not proof that WeChat rejected the version. Keep the in-flight lock.
         failure = {}
@@ -208,7 +213,7 @@ def run_upload(project, frontend, version, key):
             if isinstance(value, dict) and value.get("status") == "failed":
                 failure = value
         reason = "wechat_upload_timeout" if failure.get("reason") == "upload_timeout" else "wechat_unconfirmed"
-        save(STATE / (key + "-wechat-diagnostic.json"), dict(at=timestamp(), reason=reason, **timings(failure)))
+        save(diagnostic, dict(at=timestamp(), reason=reason, **timings(failure)))
         raise src.Block(reason) from None
     return json.loads(output)
 
