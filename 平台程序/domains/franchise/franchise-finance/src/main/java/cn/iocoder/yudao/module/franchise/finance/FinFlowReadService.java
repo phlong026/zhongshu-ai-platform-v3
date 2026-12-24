@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.nio.ByteBuffer;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeParseException;
@@ -40,16 +41,12 @@ public class FinFlowReadService {
     // 不依赖时间戳精度，也不把事务号或其他组织的信息返回客户端。
     // 月内原单已带行版本，只补查退款涉及且未出现在当前流水内的原单。收付同号不能互相去重。
     // 收款更正不改变付款、退款或其关联行集合。把可见收款单独聚合，合并后仍是原行集的计数和异或值。
-    private static final String RECEIPT_TOTALS = """
-        count(*) items,COALESCE(bit_xor(fingerprint),0) signature,COALESCE(sum(received),0) received
-        FROM (
-          SELECT id,hash_record_extended(ROW(rel,id,stamp),0) fingerprint,
-            CASE WHEN NOT internal_transfer THEN amount_cents END received
-          FROM scoped WHERE source_kind='receipt'
-        ) receipts
+    private static final int MAX_KEYS = 120_000;
+    private static final String RECEIPT_VALUE = """
+        SELECT id,hash_record_extended(ROW(rel,id,stamp),0) fingerprint,
+               CASE WHEN internal_transfer THEN 0 ELSE COALESCE(amount_cents,0) END received
+        FROM scoped WHERE source_kind='receipt'
         """;
-    private static final String MERGED_REVISION =
-            "md5((b.items+r.items)::text||':'||(b.signature # r.signature)::text) revision";
     private static final String VERSION = """
         , extra AS (
           SELECT origin_kind,origin_id FROM scoped WHERE source_kind='refund'
@@ -85,13 +82,22 @@ public class FinFlowReadService {
           UNION ALL SELECT rel,id,stamp FROM supplies
         ), version_base AS (
           SELECT count(*) items,COALESCE(bit_xor(hash_record_extended(v,0)),0) signature FROM versions v
-        ), receipt_totals AS (SELECT
-        """ + RECEIPT_TOTALS + """
+        ), receipt_totals AS (
+          SELECT count(*) items,COALESCE(bit_xor(fingerprint),0) signature,COALESCE(sum(received),0) received,
+            string_agg(int8send(id)||int8send(received)||int8send(fingerprint),''::bytea)
+              FILTER (WHERE (SELECT count(*) FROM scoped)<=
+        """ + MAX_KEYS + """
+              ) contributions
+          FROM (
+        """ + RECEIPT_VALUE + """
+          ) contributions
         ), revision_state AS (
-          SELECT b.items,b.signature,r.received,
-        """ + MERGED_REVISION + " FROM version_base b CROSS JOIN receipt_totals r) ";
+          SELECT b.items+r.items items,b.signature # r.signature signature,r.received,r.contributions,
+            md5((b.items+r.items)::text||':'||(b.signature # r.signature)::text) revision
+          FROM version_base b CROSS JOIN receipt_totals r
+        )
+        """;
 
-    // 一次只排序原单键。汇总无须工程名称、凭证、可退额等展示数据。
     // 退款展示可以引用期外或尚未入账的原单。只过滤已删除原单，visible 决定原单本身是否出现在本期。
     private static final String SOURCES = """
         WITH cfg AS (SELECT ?::bigint org,?::date IS NULL all_dates,?::date since,?::date until_date),
@@ -285,9 +291,8 @@ public class FinFlowReadService {
         """;
 
     // 按原来的日期、编号、来源顺序保存窄键。跳页只取指定区间，行内容始终回库读取。
-    // 交替访问多个公司或月份时仍有复用空间。每个实例最多保留 48 万个键和 32 Mi 个字符。
+    // 每个实例最多缓存四个范围，每个范围至多 12 万个键、同样数量的收款贡献和 8 Mi 个字符。
     private static final int MAX_SCOPES = 4;
-    private static final int MAX_KEYS = 120_000;
     private static final int MAX_SEARCH_CHARS = 8 * 1024 * 1024;
     private static final String KEY_ORDER = """
         ORDER BY business_date DESC NULLS LAST,id DESC,
@@ -309,7 +314,9 @@ public class FinFlowReadService {
         """ + OUTPUT;
 
     private record FlowKey(long id, String kind, boolean incoming, String text) {}
-    private record Totals(FlowSummary summary, long count, long items, long signature, long otherIncome) {}
+    private record Contribution(long received, long fingerprint) {}
+    private record Totals(FlowSummary summary, long count, long items, long signature,
+                          Map<Long, Contribution> contributions) {}
 
     private static final String PAGE = """
         , filtered AS MATERIALIZED (
@@ -363,11 +370,13 @@ public class FinFlowReadService {
         ) totals
         """;
 
-    private static final String RECEIPT_DELTA = SCOPED + """
-        , version_base AS (SELECT ?::bigint items,?::bigint signature),
-        flow_delta AS (SELECT bool_or(id=?) present,
-        """ + RECEIPT_TOTALS + ") SELECT r.present,r.received," + MERGED_REVISION
-            + " FROM version_base b CROSS JOIN flow_delta r";
+    private static final String RECEIPT_DELTA = SCOPED + ", flow_delta AS ("
+            + RECEIPT_VALUE + """
+              AND id=?
+            ) SELECT received,fingerprint,?::bigint # fingerprint signature,
+              md5(?::bigint::text||':'||(?::bigint # fingerprint)::text) revision
+            FROM (VALUES (1)) guard(n) LEFT JOIN flow_delta ON true
+            """;
 
     // 只有主库只读可重复读事务才能在读取标记后安全复用结果。触发器缺失或禁用时走单条 SQL。
     // 把触发器自身的版本也纳入标识，避免停用后重新启用时复用旧值。
@@ -686,24 +695,37 @@ public class FinFlowReadService {
 
     private Totals readSummary(long company, DateRange range) {
         Map<String, Object> row = jdbc.queryForMap(SUMMARY, baseArgs(company, range).toArray());
-        long otherIncome = ((Number) row.get("other_income")).longValue();
+        long incoming = ((Number) row.get("other_income")).longValue() + ((Number) row.get("received")).longValue();
         long outgoing = ((Number) row.get("outgoing")).longValue();
-        return new Totals(summary(row, otherIncome, outgoing), (long) row.get("n"),
-                (long) row.get("items"), (long) row.get("signature"), otherIncome);
+        var summary = new FlowSummary(incoming, outgoing, incoming - outgoing, (String) row.get("revision"));
+        // 每个可见收款只传三个定长 bigint，超过键数上限不保留明细。
+        byte[] bytes = (byte[]) row.get("contributions");
+        Map<Long, Contribution> contributions = new HashMap<>();
+        if (bytes != null) {
+            ByteBuffer data = ByteBuffer.wrap(bytes);
+            while (data.hasRemaining()) {
+                contributions.put(data.getLong(), new Contribution(data.getLong(), data.getLong()));
+            }
+        }
+        return new Totals(summary, (long) row.get("n"), (long) row.get("items"),
+                (long) row.get("signature"), contributions);
     }
 
     private Totals correctedReceipts(Scope scope, long id, Totals previous) {
+        Contribution old = previous.contributions().get(id);
+        if (old == null) return null;
+        long rest = previous.signature() ^ old.fingerprint();
         List<Object> args = baseArgs(scope.company(), scope.range());
-        args.addAll(List.of(previous.items(), previous.signature(), id));
+        args.addAll(List.of(id, rest, previous.items(), rest));
         var row = jdbc.queryForMap(RECEIPT_DELTA, args.toArray());
-        if (!Boolean.TRUE.equals(row.get("present"))) return null;
-        var summary = summary(row, previous.otherIncome(), previous.summary().outgoingCents());
-        return new Totals(summary, previous.count(), previous.items(), previous.signature(), previous.otherIncome());
-    }
-
-    private static FlowSummary summary(Map<String, Object> row, long otherIncome, long outgoing) {
-        long incoming = otherIncome + ((Number) row.get("received")).longValue();
-        return new FlowSummary(incoming, outgoing, incoming - outgoing, (String) row.get("revision"));
+        if (row.get("fingerprint") == null) return null;
+        var next = new Contribution(((Number) row.get("received")).longValue(), (long) row.get("fingerprint"));
+        long incoming = previous.summary().incomingCents() - old.received() + next.received();
+        long outgoing = previous.summary().outgoingCents();
+        var summary = new FlowSummary(incoming, outgoing, incoming - outgoing, (String) row.get("revision"));
+        // recent 只替换当前状态，已发布的每代最多有一个后继。后继独占贡献表，旧请求只读不可变汇总。
+        previous.contributions().put(id, next);
+        return new Totals(summary, previous.count(), previous.items(), (long) row.get("signature"), previous.contributions());
     }
 
     private static Map<String, Object> present(Map<String, Object> raw, String role) {

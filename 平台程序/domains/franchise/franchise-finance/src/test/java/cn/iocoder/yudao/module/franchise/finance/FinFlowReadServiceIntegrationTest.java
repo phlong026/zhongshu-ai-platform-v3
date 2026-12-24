@@ -20,6 +20,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -689,6 +690,9 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
         var tracked = new FinFlowReadService(new JdbcTemplate(jdbc.getDataSource()) {
             @Override
             public Map<String, Object> queryForMap(String sql, Object... args) {
+                if (sql.contains("flow_delta")) {
+                    assertThat(sql).contains("id=?").doesNotContain("bit_xor(", "sum(received)");
+                }
                 scans.add(sql.contains("flow_delta") ? "更正" : "完整");
                 return super.queryForMap(sql, args);
             }
@@ -711,6 +715,29 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(actual).isEqualTo(expected);
         assertThat(actual.total()).isEqualTo(3);
         assertThat(scans).containsExactly("完整", "更正", "更正", "更正");
+    }
+
+    @Test
+    void revisitingAnOlderSnapshotCannotReuseNewerReceiptContributions() {
+        String month = day.toString().substring(0, 7);
+        seedReceipt(company, base, null, "甲", 1000, day, "manual", "a", "甲", "A");
+        seedReceipt(company, base + 1, null, "乙", 2000, day, "manual", "b", "乙", "B");
+        var service = new FinFlowReadService(jdbc);
+        var direct = new FinFlowReadService(jdbc);
+        var tx = readTransaction();
+        Runnable correct = () -> {
+            for (long id : new long[]{base, base + 1}) {
+                jdbc.update("UPDATE fr_fin_receipt SET amount_cents=amount_cents+70 WHERE id=?", id);
+                var current = tx.execute(t -> service.summary(lead, month));
+                assertThat(current).isEqualTo(direct.summary(lead, month));
+            }
+        };
+        tx.executeWithoutResult(t -> {
+            var old = service.summary(lead, month);
+            CompletableFuture.runAsync(correct).orTimeout(15, TimeUnit.SECONDS).join();
+            assertThat(service.summary(lead, month)).isEqualTo(old);
+        });
+        correct.run();
     }
 
     @Test
