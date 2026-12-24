@@ -36,9 +36,9 @@ BEGIN
                     FOR UPDATE SKIP LOCKED
                 ) RETURNING writer
             )
-            INSERT INTO public.fr_fin_flow_version(company_id,bucket,delta)
+            INSERT INTO public.fr_fin_flow_version AS existing(company_id,bucket,delta)
             SELECT org,scope_key,CASE WHEN count(*)=1 THEN min(writer::text) || change_key END FROM removed
-            ON CONFLICT (company_id,bucket,writer) DO UPDATE SET delta=NULL;
+            ON CONFLICT (company_id,bucket,writer) DO UPDATE SET delta=NULL WHERE existing.delta IS NOT NULL;
             RETURN NULL;
         END IF;
     END IF;

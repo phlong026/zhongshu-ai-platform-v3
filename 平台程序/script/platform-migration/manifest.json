@@ -2430,7 +2430,7 @@
       "path": "domains/franchise/franchise-finance/src/main/resources/db/migration/franchise/V20261224.1902__finance_flow_deltas.sql",
       "location": "franchise",
       "version": "20261224.1902",
-      "source_sha256": "889bad4c7449bfb8a7109f4c159f66278140681138a37c8112442b78fe8b7e1d",
+      "source_sha256": "f4b702b2eb567fefec297df97fb7e4d91515ca6ceca71b8743e1cd673656e9c3",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
     }
