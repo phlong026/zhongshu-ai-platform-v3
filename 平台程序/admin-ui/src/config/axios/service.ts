@@ -13,7 +13,7 @@ import {
 } from '@/utils/auth'
 import errorCode from './errorCode'
 
-import { resetRouter } from '@/router'
+import { loginRecovery, resetRouter } from '@/router'
 import { deleteUserCache } from '@/hooks/web/useCache'
 import { ApiEncrypt } from '@/utils/encrypt'
 import {
@@ -35,10 +35,10 @@ const ignoreMsgs = [
   '刷新令牌已过期' // 使用刷新令牌，刷新获取新的访问令牌时，结果因为过期失败，此时需要忽略。否则，会导致继续 401，无法跳转到登出界面
 ]
 // 是否显示重新登录
-export const isRelogin = { show: false }
+let reloginPending = false
 // Axios 无感知刷新令牌，参考 https://www.dashingdog.cn/article/11 与 https://segmentfault.com/a/1190000020210980 实现
 // 请求队列
-let requestList: any[] = []
+let requestList: Array<(refreshed: boolean) => void> = []
 // 是否正在刷新中
 let isRefreshToken = false
 // 请求白名单，无须 token 的接口
@@ -179,35 +179,29 @@ service.interceptors.response.use(
     } else if (code === 401) {
       // 如果未认证，并且未进行刷新令牌，说明可能是访问令牌过期了
       if (!isRefreshToken) {
-        isRefreshToken = true
         // 1. 如果获取不到刷新令牌，则只能执行登出操作
         if (!getRefreshToken()) {
           return handleAuthorized()
         }
         // 2. 进行刷新访问令牌
+        isRefreshToken = true
         try {
           const refreshTokenRes = await refreshToken()
           // 2.1 刷新成功，则回放队列的请求 + 当前请求
           const previousMode = portalMode(getAccessToken())
-          const refreshedToken = (await refreshTokenRes).data.data
+          const refreshedToken = refreshTokenRes.data.data
+          if (!refreshedToken?.accessToken) throw new Error('Invalid refresh response')
           setToken(refreshedToken)
           if (previousMode === 'staff') setPortalMode('staff', refreshedToken.accessToken)
           config.headers!.Authorization = 'Bearer ' + getAccessToken()
-          requestList.forEach((cb: any) => {
-            cb()
-          })
-          requestList = []
+          requestList.forEach((cb) => cb(true))
           if ((config!.headers || {}).isEncrypt) {
             ;(config!.headers || {}).isEncrypted = true
           }
           return service(config)
-        } catch (e) {
-          // 为什么需要 catch 异常呢？刷新失败时，请求因为 Promise.reject 触发异常。
-          // 2.2 刷新失败，只回放队列的请求
-          requestList.forEach((cb: any) => {
-            cb()
-          })
-          // 提示是否要登出。即不回放当前请求！不然会形成递归
+        } catch {
+          // 刷新失败时同步拒绝等待中的请求，不能用旧令牌重放。
+          requestList.forEach((cb) => cb(false))
           return handleAuthorized()
         } finally {
           requestList = []
@@ -215,8 +209,9 @@ service.interceptors.response.use(
         }
       } else {
         // 添加到队列，等待刷新获取到新的令牌
-        return new Promise((resolve) => {
-          requestList.push(() => {
+        return new Promise((resolve, reject) => {
+          requestList.push((refreshed) => {
+            if (!refreshed) return reject(t('sys.api.timeoutMessage'))
             config.headers!.Authorization = 'Bearer ' + getAccessToken() // 让每个请求携带自定义token 请根据实际情况自行修改
             resolve(service(config))
           })
@@ -281,22 +276,24 @@ const refreshToken = async () => {
 const handleAuthorized = () => {
   const { t } = useI18n()
   // 清会话会移除门户标记，先记住员工应返回的登录入口。
-  const staffPortal =
-    portalMode(getAccessToken()) === 'staff' || window.location.href.includes('/platform-login')
+  const token = getAccessToken()
+  const { onLogin, initialAdmin, href } = loginRecovery(portalMode(token) === 'staff')
   const clearAuthSession = () => {
-    resetRouter()
+    if (token) resetRouter()
     deleteUserCache()
     clearPlatformIdentity()
     removeToken()
   }
-  if (!isRelogin.show) {
-    // 登录页不弹二次确认，但 401 仍必须清理旧会话并向调用方抛错。
-    if (/\/(platform-)?login(?:[/?#]|$)/.test(window.location.href)) {
+  if (!reloginPending) {
+    // 总部首屏还未挂载，直接恢复登录；保持跳转锁，防止并行 401 重复处理。
+    if (onLogin || initialAdmin) {
+      reloginPending = !onLogin || !!token
       clearAuthSession()
-      window.location.replace(staffPortal ? '/platform-login' : '/login')
+      if (!onLogin) window.location.replace(href)
+      else if (token) window.location.reload()
       return Promise.reject(t('sys.api.timeoutMessage'))
     }
-    isRelogin.show = true
+    reloginPending = true
     ElMessageBox.confirm(t('sys.api.timeoutMessage'), t('common.confirmTitle'), {
       showCancelButton: false,
       closeOnClickModal: false,
@@ -306,9 +303,7 @@ const handleAuthorized = () => {
       type: 'warning'
     }).then(() => {
       clearAuthSession()
-      isRelogin.show = false
-      if (staffPortal) window.location.replace('/platform-login')
-      else window.location.href = window.location.href
+      window.location.replace(href)
     })
   }
   return Promise.reject(t('sys.api.timeoutMessage'))

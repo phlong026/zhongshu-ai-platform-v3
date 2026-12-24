@@ -1,6 +1,5 @@
 import router from './router'
 import type { RouteRecordRaw } from 'vue-router'
-import { isRelogin } from '@/config/axios/service'
 import { getAccessToken } from '@/utils/auth'
 import { useTitle } from '@/hooks/web/useTitle'
 import { useNProgress } from '@/hooks/web/useNProgress'
@@ -71,12 +70,12 @@ router.beforeEach(async (to, from) => {
     // 异步加载字典
     // 另外，间接 issue：https://gitee.com/yudaocode/yudao-ui-admin-vue3/issues/ID9FLI
     if (!dictStore.getIsSetDict) {
-      dictStore.setDictMap().then()
+      // 字典不阻塞首屏，接口异常及会话失效已由响应拦截器处理。
+      dictStore.setDictMap().catch(() => {})
     }
     if (!userStore.getIsSetUser) {
-      isRelogin.show = true
       await userStore.setUserInfoAction()
-      isRelogin.show = false
+      if (!getAccessToken()) return false
       // 后端过滤菜单
       await permissionStore.generateRoutes()
       permissionStore.getAddRouters.forEach((route) => {
