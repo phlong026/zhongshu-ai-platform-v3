@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.franchise.sales;
 
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
 import cn.iocoder.yudao.module.franchise.sales.dal.SaleContractDO;
+import cn.iocoder.yudao.module.franchise.sales.controller.admin.SalesController;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.franchise.test.FranchiseFixture.Store;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -55,6 +56,117 @@ class FlexiblePaymentPlanIntegrationTest extends FranchisePgIntegrationTest {
             assertThat(inherited.version()).isEqualTo(1);
             assertThat(inherited.stages()).hasSize(count);
             assertThat(inherited.stages()).extracting(s->s.id()).containsExactlyElementsOf(rows.stream().map(r->((Number)r.get("stageId")).longValue()).toList());
+        }
+    }
+
+    @Test void stageSummaryBenchmarkKeepsCashRefundAndReadScopeEquivalent() throws Exception {
+        var controller = new SalesController(null, null, service, null, null, null, currentPost, null);
+        java.util.List<Map<String,Object>> largest = null;
+        long largestContractId = 0;
+        for (int count : List.of(3, 12, 20)) {
+            var plan = java.util.stream.IntStream.range(0, count)
+                    .mapToObj(i -> input(null, "基准期次" + (i + 1), 10000))
+                    .toList();
+            var contract = create(customer(), 10000L * count, plan);
+            signed(contract);
+            var initial = as(finance, () -> service.stageSummary(finance, contract.getId()));
+
+            long first = ((Number) initial.get(0).get("stageId")).longValue();
+            long middle = ((Number) initial.get(count / 2).get("stageId")).longValue();
+            long last = ((Number) initial.get(count - 1).get("stageId")).longValue();
+            long refundedReceipt = collect(first, 9000);
+            collect(middle, 10000);
+            collect(last, 4000);
+            jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,reason,operator_user_id,date) "
+                            + "VALUES(?,?,?,2000,'已核实','期次基准退款',?,CURRENT_DATE)",
+                    IdWorker.getId(), store.orgId(), refundedReceipt, finance.userId());
+
+            var expected = as(finance, () -> service.stageSummary(finance, contract.getId()));
+            assertThat(expected).hasSize(count);
+            assertThat(expected.get(0)).containsEntry("grossCents", 9000L)
+                    .containsEntry("refundedCents", 2000L).containsEntry("collectedCents", 7000L)
+                    .containsEntry("balanceCents", 3000L).containsEntry("verifiedGrossCents", 9000L)
+                    .containsEntry("verifiedRefundedCents", 2000L).containsEntry("verifiedCollectedCents", 7000L);
+            assertThat(expected.get(count / 2)).containsEntry("grossCents", 10000L)
+                    .containsEntry("refundedCents", 0L).containsEntry("collectedCents", 10000L)
+                    .containsEntry("balanceCents", 0L);
+            assertThat(expected.get(count - 1)).containsEntry("grossCents", 4000L)
+                    .containsEntry("refundedCents", 0L).containsEntry("collectedCents", 4000L)
+                    .containsEntry("balanceCents", 6000L);
+
+            checkRead(jdbc, "sales-stage-summary-" + count, expected,
+                    () -> as(finance, () -> service.stageSummary(finance, contract.getId())));
+            String expectedJson = stageSummaryJson(controller, finance, contract.getId());
+            checkRead(jdbc, "sales-stage-summary-http-json-" + count, expectedJson,
+                    () -> stageSummaryJson(controller, finance, contract.getId()));
+            assertThat(as(sales, () -> service.stageSummary(sales, contract.getId()))).isEqualTo(expected);
+            assertThat(as(boss, () -> service.stageSummary(boss, contract.getId()))).isEqualTo(expected);
+            String client = System.getProperty("sales.read.client");
+            if (client != null) {
+                currentPost.use(sales);
+                try {
+                    var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
+                    cn.iocoder.yudao.module.franchise.test.PageReadBenchmark.run(client, mvc, "stage:" + contract.getId() + ":" + count);
+                } finally {
+                    currentPost.clear();
+                }
+            }
+            if (count == 20) {
+                largest = expected;
+                largestContractId = contract.getId();
+            }
+        }
+
+        var outsiderStore = fixture.store();
+        var outsider = fixture.post(outsiderStore.orgId(), "boss", null);
+        long protectedContractId = largestContractId;
+        assertThatThrownBy(() -> as(outsider, () -> service.stageSummary(outsider, protectedContractId)))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+        var dirtyContract = create(customer(), 10000, List.of(input(null, "污染期次", 10000)));
+        long dirtyStageId = ((Number) as(boss, () -> service.stageSummary(boss, dirtyContract.getId()))
+                .get(0).get("stageId")).longValue();
+        jdbc.update("UPDATE fr_sale_payment_stage SET company_id=? WHERE id=?", outsiderStore.orgId(), dirtyStageId);
+        assertThatThrownBy(() -> as(boss, () -> service.stageSummary(boss, dirtyContract.getId())))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
+
+        var targetContract = create(customer(), 10000, List.of(input(null, "目标期次", 10000)));
+        var sourceContract = create(customer(), 10000, List.of(input(null, "来源期次", 10000)));
+        signed(targetContract);
+        signed(sourceContract);
+        long targetStage = ((Number) as(boss, () -> service.stageSummary(boss, targetContract.getId()))
+                .get(0).get("stageId")).longValue();
+        long sourceStage = ((Number) as(boss, () -> service.stageSummary(boss, sourceContract.getId()))
+                .get(0).get("stageId")).longValue();
+        long mismatchedReceipt = collect(sourceStage, 5000);
+        jdbc.update("INSERT INTO fr_fin_refund(id,company_id,receipt_id,amount_cents,status,reason,operator_user_id,date) "
+                        + "VALUES(?,?,?,1000,'已核实','跨合同关联回归',?,CURRENT_DATE)",
+                IdWorker.getId(), store.orgId(), mismatchedReceipt, finance.userId());
+        jdbc.update("UPDATE fr_sale_stage_receipt SET stage_id=? WHERE receipt_id=?", targetStage, mismatchedReceipt);
+        assertThat(as(finance, () -> service.stageSummary(finance, targetContract.getId())).get(0))
+                .containsEntry("grossCents", 0L).containsEntry("refundedCents", 0L)
+                .containsEntry("collectedCents", 4000L).containsEntry("balanceCents", 6000L)
+                .containsEntry("verifiedGrossCents", 0L).containsEntry("verifiedRefundedCents", 0L)
+                .containsEntry("verifiedCollectedCents", 0L);
+
+        String output = System.getProperty("stage.pair.file", "");
+        if (!output.isBlank()) {
+            var responses = new java.util.LinkedHashMap<String,Object>();
+            for (var actor : List.of(sales, boss, finance)) {
+                currentPost.use(actor);
+                try {
+                    var response = controller.stageSummary(largestContractId);
+                    assertThat(response.getData()).isEqualTo(largest);
+                    responses.put(actor.roleCode(), response);
+                } finally {
+                    currentPost.clear();
+                }
+            }
+            java.nio.file.Files.writeString(java.nio.file.Path.of(output),
+                    cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(Map.of(
+                            "backendSha", System.getProperty("stage.pair.backend", "working-tree"),
+                            "method", "GET",
+                            "path", "/franchise/sales/contracts/" + largestContractId + "/stage-summary",
+                            "roles", responses)));
         }
     }
 
@@ -255,6 +367,16 @@ class FlexiblePaymentPlanIntegrationTest extends FranchisePgIntegrationTest {
     private SaleContractService.ContractCommand command(long customer,long total,List<PaymentPlanRules.Input> plan){return new SaleContractService.ContractCommand(customer,total,0,0,0,null,null,requirement(customer),plan);}
     private PaymentPlanRules.Input input(Long id,String name,long cents){return new PaymentPlanRules.Input(id,name,cents,null,null,"ON_SIGN",null);}
     private PaymentPlanRules.Input ratio(int bps){return new PaymentPlanRules.Input(null,"比例付款",null,bps,null,"MANUAL",null);}
+    private long collect(long stageId,long cents){
+        var result=as(finance,()->service.collect(finance,stageId,
+                new SaleContractService.CollectCommand(cents,"bank",key(),LocalDate.now()),key()));
+        return ((Number)result.get("receiptId")).longValue();
+    }
+    private String stageSummaryJson(SalesController controller,PostSnapshot actor,long contractId){
+        currentPost.use(actor);
+        try{return cn.iocoder.yudao.framework.common.util.json.JsonUtils.toJsonString(controller.stageSummary(contractId));}
+        finally{currentPost.clear();}
+    }
     private void signed(SaleContractDO c){as(sales,()->service.sign(sales,c.getId(),new SaleContractService.SignCommand(LocalDate.now(),9001L),revision(c),key()));}
     private long revision(SaleContractDO c){return jdbc.queryForObject("SELECT revision FROM fr_sale_contract WHERE id=?",Long.class,c.getId());}
     private long customer(){long id=IdWorker.getId();jdbc.update("INSERT INTO fr_customer(id,company_id,owner_user_id,name,phone,source,status,create_time,update_time) VALUES(?,?,?,'计划测试',?,'登记','REGISTERED',now(),now())",id,store.orgId(),sales.userId(),String.valueOf(id%10000000000L+10000000000L));return id;}

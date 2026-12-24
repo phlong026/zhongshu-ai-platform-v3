@@ -61,6 +61,8 @@ final class MaterialReturnResolutionPgFixture {
             CREATE TEMP TABLE fr_eng_supply_receipt(id bigint PRIMARY KEY,company_id bigint,project_id bigint,supply_id bigint,
                 actual_quantity numeric, quality text, quality_resolution jsonb)
             """);
+        // 池化连接上已有的查询可能仍指向同名常规表，建好临时表后重新解析。
+        jdbc.execute("DISCARD PLANS");
         jdbc.update("INSERT INTO fr_eng_project VALUES (?,?,'南山项目')",project,org);
         jdbc.update("INSERT INTO fr_eng_material VALUES (?,?,?,99,'水泥','','袋',100,'SUBMITTED')",material,org,project);
         jdbc.update("""

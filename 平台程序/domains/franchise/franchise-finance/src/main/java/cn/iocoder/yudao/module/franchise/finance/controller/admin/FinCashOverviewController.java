@@ -47,8 +47,10 @@ public class FinCashOverviewController {
             @RequestParam(defaultValue = "ALL") String groupKey,
             @RequestParam(defaultValue = "1") int pageNo, @RequestParam(defaultValue = "30") int pageSize,
             @RequestParam(required=false) String range,@RequestParam(required=false) String asOf,
-            @RequestParam(required=false) String rangeView) {
+            @RequestParam(required=false) String rangeView,
+            @RequestParam(defaultValue="false") boolean countOnly) {
         var post=current.require();
+        if (countOnly) return success(cash.rangedEntryCount(post,period,groupKey,pageNo,pageSize,range,asOf,rangeView));
         if (rangeView!=null) return success(cash.rangedEntries(post,period,groupKey,pageNo,pageSize,range,asOf,rangeView));
         return range==null&&asOf==null?success(cash.entries(post,period,groupKey,pageNo,pageSize)):
                 success(cash.ownerEntries(post,period,groupKey,pageNo,pageSize,range,asOf));

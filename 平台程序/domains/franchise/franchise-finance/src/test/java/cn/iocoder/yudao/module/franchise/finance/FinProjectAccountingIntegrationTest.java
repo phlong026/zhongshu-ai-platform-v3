@@ -369,12 +369,6 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         jdbc.execute("ALTER TABLE fr_sale_contract ADD COLUMN IF NOT EXISTS customer_id bigint");
         jdbc.execute("ALTER TABLE fr_sale_stage_receipt ADD COLUMN IF NOT EXISTS amount_cents bigint");
         FinExpenseSourceFixture.install(jdbc);
-        jdbc.execute("""
-            CREATE TABLE IF NOT EXISTS fr_eng_expense(
-              id bigint PRIMARY KEY,company_id bigint NOT NULL,project_id bigint NOT NULL,name varchar(100) NOT NULL,
-              purpose varchar(32) NOT NULL,amount_cents bigint NOT NULL,payable_id bigint,status varchar(16) NOT NULL DEFAULT 'REGISTERED',
-              note varchar(500),author_user_id bigint NOT NULL,create_time timestamptz NOT NULL DEFAULT now(),update_time timestamptz NOT NULL DEFAULT now())
-            """);
         jdbc.execute("CREATE TABLE IF NOT EXISTS fr_customer(id bigint primary key,company_id bigint,name text,phone text)");
         jdbc.execute("ALTER TABLE fr_eng_project ADD COLUMN IF NOT EXISTS customer_id bigint");
         bookCustomer=IdWorker.getId();
@@ -439,6 +433,14 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
         var exchange=new ArrayList<Map<String,Object>>();
         capture(http,exchange,"finance-overview",base+"/cash-overview"+suffix,"$.data.month.netCashCents","10000");
         capture(http,exchange,"finance-pending",base+"/cash-entries"+suffix+"&groupKey=unassigned&pageSize=1","$.data.list[0].id",Long.toString(original));
+        http.perform(get(base+"/cash-entries"+suffix+"&groupKey=unassigned&pageSize=1&countOnly=true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(1))
+                .andExpect(jsonPath("$.data.countOnly").value(true))
+                .andExpect(jsonPath("$.data.startDate").value("2025-12-29"))
+                .andExpect(jsonPath("$.data.list").doesNotExist())
+                .andExpect(jsonPath("$.data.revision").doesNotExist());
+        assertThatThrownBy(()->cash.rangedEntryCount(finance,period,"ALL",1,1,range,asOf,"finance"))
+                .isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
         capture(http,exchange,"finance-original",base+"/cash-record"+suffix+"&type=RECEIPT&id="+original,"$.data.row.id",Long.toString(original));
         var boss=fixture.post(org,"boss",null);
         directory(boss);actor(boss);
@@ -946,7 +948,9 @@ class FinProjectAccountingIntegrationTest extends FranchisePgIntegrationTest {
             .containsEntry("cashNetCents","30000").containsEntry("companyNetPaidCents","10000")
             .containsEntry("payableOutstandingCents","20000");
         long debt=Long.parseLong((String)workbench.reimbursements(finance.orgId()).get(0).get("payable_id"));
-        payments.register(finance,"reimburse",new FinPaymentService.PaymentCommand(debt,20000,LocalDate.now(),null,null));
+        long reimbursement=payments.register(finance,"reimburse",new FinPaymentService.PaymentCommand(debt,20000,LocalDate.now(),null,null));
+        assertThat(cash.entries(finance,java.time.YearMonth.now().toString(),"project:"+project,1,30).getList())
+            .filteredOn(row->Long.toString(reimbursement).equals(row.get("id"))).hasSize(1);
         assertThat(accounting.get(finance,project)).containsEntry("confirmedCostCents","30000")
             .containsEntry("grossProfitCents","70000").containsEntry("cashNetCents","10000")
             .containsEntry("payableOutstandingCents","0");

@@ -36,6 +36,18 @@ BEGIN
             IF has_table_privilege('platform_app', 'public.flyway_schema_history', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN
                 RAISE EXCEPTION 'Flyway history must be owner-only';
             END IF;
+        ELSIF item.relname = 'fr_fin_flow_version' THEN
+            -- 标记随业务表触发器写入，不能允许应用直接更改缓存的失效依据。
+            REVOKE ALL ON TABLE public.fr_fin_flow_version FROM platform_app, PUBLIC;
+            GRANT SELECT ON TABLE public.fr_fin_flow_version TO platform_app;
+            REVOKE ALL ON FUNCTION public.fr_fin_mark_flow_change(), public.fr_fin_install_flow_versions()
+                FROM platform_app, PUBLIC;
+            -- 逻辑恢复后源库事务号可能领先新库，避免未来同号写入被当作已标记。
+            DELETE FROM public.fr_fin_flow_version WHERE writer >= pg_snapshot_xmax(pg_current_snapshot());
+            IF NOT has_table_privilege('platform_app', 'public.fr_fin_flow_version', 'SELECT')
+               OR has_table_privilege('platform_app', 'public.fr_fin_flow_version', 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') THEN
+                RAISE EXCEPTION 'Flow version table must be read-only for platform_app';
+            END IF;
         ELSIF item.relkind = 'S' THEN
             IF NOT has_sequence_privilege('platform_app', format('public.%I', item.relname), 'USAGE')
                OR has_sequence_privilege('platform_app', format('public.%I', item.relname), 'UPDATE') THEN

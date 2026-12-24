@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.franchise.api.AssetAccessPort;
 import cn.iocoder.yudao.module.franchise.api.CommissionQueryPort;
 import cn.iocoder.yudao.module.franchise.api.StoreServiceAccountPort;
 import cn.iocoder.yudao.module.franchise.finance.FinAbnormalFundService;
+import cn.iocoder.yudao.module.franchise.finance.FinFlowReadService;
 import cn.iocoder.yudao.module.franchise.finance.FinReceiptAccountService;
 import cn.iocoder.yudao.module.franchise.finance.FinAttemptRecorder;
 import cn.iocoder.yudao.module.franchise.finance.FinBankService;
@@ -72,6 +73,44 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 仅验证「端点形态 / 权限 / 参数校验 / 旧端点兼容」，真实 SQL 由 FinancePageMapperIntegrationTest 覆盖。
  */
 class FinancePageHttpContractTest {
+
+    @Test
+    void deskRequiresFinanceQueryEvenWithRegistrationPermission() {
+        String path="/franchise/finance/workbench/desk";
+        String payment="/franchise/finance/workbench/payment-options";
+        context.withBean(FinWorkbenchController.class).run(ctx->{
+            var http=MockMvcBuilders.standaloneSetup(ctx.getBean(FinWorkbenchController.class)).build();
+            when(directory.roleHasPermission("finance","franchise:fin:register")).thenReturn(true);
+            when(directory.roleHasPermission("finance","franchise:fin:query")).thenReturn(false);
+            assertThatThrownBy(()->http.perform(get(path))).hasRootCauseInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->http.perform(get(payment))).hasRootCauseInstanceOf(AccessDeniedException.class);
+            when(directory.roleHasPermission("finance","franchise:fin:query")).thenReturn(true);
+            http.perform(get(path)).andExpect(status().isOk());
+            http.perform(get(payment)).andExpect(status().isOk());
+            verify(ctx.getBean(cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService.class)).desk(FINANCE);
+        });
+    }
+
+    @Test
+    void bothFlowReadsRequireQueryAndUseTheCurrentPost() {
+        String path = "/franchise/finance/workbench/flows";
+        String summary = "/franchise/finance/workbench/flow-summary";
+        context.withBean(FinFlowReadService.class, () -> mock(FinFlowReadService.class))
+                .withBean(FinFlowReadController.class).run(ctx -> {
+            var http = MockMvcBuilders.standaloneSetup(ctx.getBean(FinFlowReadController.class)).build();
+            when(directory.roleHasPermission("finance", "franchise:fin:register")).thenReturn(true);
+            when(directory.roleHasPermission("finance", "franchise:fin:query")).thenReturn(false);
+            assertThatThrownBy(() -> http.perform(get(path))).hasRootCauseInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(() -> http.perform(get(summary))).hasRootCauseInstanceOf(AccessDeniedException.class);
+            var flows = ctx.getBean(FinFlowReadService.class);
+            org.mockito.Mockito.verifyNoInteractions(flows);
+            when(directory.roleHasPermission("finance", "franchise:fin:query")).thenReturn(true);
+            http.perform(get(path).param("orgId", "88")).andExpect(status().isOk());
+            http.perform(get(summary).param("orgId", "88")).andExpect(status().isOk());
+            verify(flows).page(FINANCE, null, null, "all", null, null, 1, 20, null);
+            verify(flows).summary(FINANCE, null);
+        });
+    }
 
     @Test
     void receiptAccountPermissionsDirectoryAndVersionSpecificWriteRoute() {

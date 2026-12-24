@@ -1280,6 +1280,38 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void followSummaryByStoreAndOwnerAtScale() {
+        // 每组分别为新客、逾期、未来预约、暂缓、流失。重复的流失历史不能重复计客。
+        int[] groups = Boolean.getBoolean("franchise.benchmark") ? new int[]{20, 1000, 6000} : new int[]{2};
+        for (int n : groups) {
+            long base = PHONES.getAndAdd(10L * n);
+            jdbc.update("""
+                    INSERT INTO fr_customer(id,company_id,owner_user_id,team_id,name,phone,source,status,last_follow_at,next_visit_date)
+                    SELECT ?+i,?,?,?,'基准客户',(?+i)::text,'到店','REGISTERED',
+                           CASE WHEN i%5<>0 THEN now() END,
+                           ?::date + CASE i%5 WHEN 1 THEN -1 WHEN 2 THEN 1 WHEN 3 THEN 0 WHEN 4 THEN -1 END
+                    FROM generate_series(0,?::int-1) i
+                    """, base, store.orgId(), sales.userId(), store.salesTeamA(), base, today(), 5 * n);
+            jdbc.update("""
+                    INSERT INTO fr_customer_workflow(id,tenant_id,company_id,customer_id,status)
+                    SELECT ?+i,?,?,?+i,CASE i%5 WHEN 3 THEN 'PAUSED' WHEN 4 THEN 'LOST' ELSE 'ACTIVE' END
+                    FROM generate_series(0,?::int-1) i WHERE i%5<>0
+                    UNION ALL SELECT ?+i,?,?,?+i,'LOST' FROM generate_series(4,?::int-1,5) i
+                    """, base, tenant, store.orgId(), base, 5 * n, base + 5L * n, tenant, store.orgId(), base, 5 * n);
+            jdbc.execute("ANALYZE fr_customer");
+            jdbc.execute("ANALYZE fr_customer_workflow");
+            var expected = new CustomerService.FollowSummary(5L * n, 2L * n, 2L * n, n, 2L * n, n, n);
+            checkRead(jdbc, "customer-follow-" + 5 * n, expected, () -> as(sales, () -> customers.followSummary(sales)));
+            assertThat(as(boss, () -> customers.followSummary(boss))).isEqualTo(expected);
+            assertThat(as(colleague, () -> customers.followSummary(colleague)).total()).isZero();
+            assertThat(as(otherSales, () -> customers.followSummary(otherSales)).total()).isZero();
+            jdbc.update("DELETE FROM fr_customer_workflow WHERE company_id=?", store.orgId());
+            jdbc.update("DELETE FROM fr_customer WHERE company_id=?", store.orgId());
+        }
+    }
+
+    @Test
     void followSummaryCountsCustomersWithTheSameRulesAsTheListFilters() {
         long planned = customer(), overdue = customer(), lost = customer(), fresh = customer();
         as(sales, () -> workflow.save(sales, planned, "INVITATION", new SaveCommand(0, today(), "", Map.of(), List.of(), today().plusDays(2)), "planned"));
@@ -1297,6 +1329,10 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(summary.paused()).isZero();
         assertThat(as(colleague, () -> customers.followSummary(colleague)).total()).isZero();
         assertThat(as(boss, () -> customers.followSummary(boss)).total()).isEqualTo(4);
+        assertThat(as(teamLead, () -> customers.followSummary(teamLead))).isEqualTo(summary);
+        var otherBoss = fixture.post(otherSales.orgId(), BOSS, null);
+        assertThat(as(otherBoss, () -> customers.followSummary(otherBoss)))
+                .isEqualTo(new CustomerService.FollowSummary(0, 0, 0, 0, 0, 0, 0));
     }
 
     private void actualVisit(PostSnapshot actor,long id,LocalDate day) {

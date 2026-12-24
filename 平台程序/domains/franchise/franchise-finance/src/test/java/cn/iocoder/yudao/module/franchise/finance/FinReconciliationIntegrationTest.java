@@ -22,6 +22,8 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static cn.iocoder.yudao.module.franchise.finance.enums.FranchiseFinErrorCodes.BANK_RECEIPT_NOT_PENDING;
@@ -135,6 +137,86 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
         // 异常不进毛额/净额（不凑平）
         assertThat(withAbnormal.grossReceiptsCents()).isEqualTo(1_000_000L);
         assertThat(withAbnormal.netReceivedCents()).isEqualTo(600_000L);
+        var other = fixture.post(fixture.store().orgId(), FINANCE, null);
+        assertThat(as(other, () -> reconciliationService.monthReconciliation(companyId, "2026-11")))
+                .isEqualTo(new FinReconciliationService.MonthReconciliation("2026-11", 0, 0, 0, 0, 0, 0, 0));
+    }
+
+    @Test
+    void reconciliationKeepsMonthBoundariesStoreAndTransferExclusions() {
+        long company = store.orgId();
+        LocalDate start = LocalDate.of(2026, 11, 1);
+        long transfer = newReceipt(700, FinReceiptService.STATUS_REGISTERED, start);
+        newReceipt(300, FinReceiptService.STATUS_REGISTERED, start.plusDays(29));
+        newReceipt(200, FinReceiptService.STATUS_REGISTERED, start.plusMonths(1));
+        long payment = newPaymentRow(700);
+        jdbc.update("""
+                INSERT INTO fr_fin_fund_movement(id,company_id,kind,business_date,amount_cents,counterparty,
+                  receipt_id,payment_id,operator_user_id)
+                VALUES(?,?,'TRANSFER',?,700,'公司',?,?,?)
+                """, SEQ.incrementAndGet(), company, start, transfer, payment, financeA.userId());
+        long replaced = newRefund(150, "client", start);
+        long replacement = newRefund(100, "client", start);
+        jdbc.update("UPDATE fr_fin_refund SET replaced_by_id=? WHERE id=?", replacement, replaced);
+        newRefund(90, "client", start.plusMonths(1));
+
+        assertThat(as(financeA, () -> reconciliationService.monthReconciliation(company, "2026-11")))
+                .isEqualTo(new FinReconciliationService.MonthReconciliation("2026-11", 300, 100, 200, 0, 0, 0, 0));
+        var empty = new FinReconciliationService.MonthReconciliation("2026-11", 0, 0, 0, 0, 0, 0, 0);
+        assertThat(reconciliationService.monthReconciliation(company, "2026-11")).isEqualTo(empty);
+        var other = fixture.post(fixture.store().orgId(), FINANCE, null);
+        assertThat(as(other, () -> reconciliationService.monthReconciliation(company, "2026-11"))).isEqualTo(empty);
+    }
+
+    @Test
+    void concurrentCommitBetweenGrossAndRefundDoesNotMixSnapshots() throws Exception {
+        LocalDate date = LocalDate.of(2026, 11, 2);
+        long receipt = newReceipt(1000, FinReceiptService.STATUS_REGISTERED, date);
+        long refund = newRefund(300, "client", date);
+        long company = store.orgId();
+        var reader = Executors.newSingleThreadExecutor();
+        try (var writer = jdbc.getDataSource().getConnection(); var sql = writer.createStatement()) {
+            writer.setAutoCommit(false);
+            sql.setQueryTimeout(5);
+            // 仅锁住本测试库的退款表。等对账已读取毛额并在退款处排队时再提交两项更正。
+            sql.execute("LOCK TABLE fr_fin_refund IN ACCESS EXCLUSIVE MODE");
+            try (var gross = writer.prepareStatement("UPDATE fr_fin_receipt SET amount_cents=1500 WHERE id=?");
+                 var returned = writer.prepareStatement("UPDATE fr_fin_refund SET amount_cents=400 WHERE id=?")) {
+                gross.setQueryTimeout(5);
+                returned.setQueryTimeout(5);
+                gross.setLong(1, receipt);
+                returned.setLong(1, refund);
+                assertThat(gross.executeUpdate()).isOne();
+                assertThat(returned.executeUpdate()).isOne();
+            }
+            var first = reader.submit(() -> {
+                cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder.setTenantId(1L);
+                try {
+                    return as(financeA, () -> reconciliationService.monthReconciliation(company, "2026-11"));
+                } finally {
+                    clearTenant();
+                }
+            });
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+            while (true) {
+                try (var locks = sql.executeQuery("""
+                        SELECT EXISTS (SELECT FROM pg_locks WHERE relation='fr_fin_refund'::regclass
+                          AND NOT granted AND mode='AccessShareLock' AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))
+                        """)) {
+                    locks.next();
+                    if (locks.getBoolean(1)) break;
+                }
+                if (first.isDone()) throw new AssertionError("退款查询未等待写事务 " + first.get());
+                if (System.nanoTime() > deadline) throw new AssertionError("等待退款查询超时");
+                Thread.sleep(10);
+            }
+            writer.commit();
+            assertThat(first.get(5, TimeUnit.SECONDS).netReceivedCents()).isEqualTo(700);
+            assertThat(as(financeA, () -> reconciliationService.monthReconciliation(company, "2026-11"))
+                    .netReceivedCents()).isEqualTo(1100);
+        } finally {
+            reader.shutdownNow();
+        }
     }
 
     @Test
@@ -292,13 +374,16 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
         return id;
     }
 
-    private void newReceipt(long amountCents, String status, LocalDate receivedDate) {
+    private long newReceipt(long amountCents, String status, LocalDate receivedDate) {
+        long id = SEQ.incrementAndGet();
         jdbc.update("INSERT INTO fr_fin_receipt (id, company_id, source_type, name, amount_cents, status, "
                         + "registrar_user_id, received_date) VALUES (?, ?, 'manual', '对账测试收款', ?, ?, ?, ?)",
-                SEQ.incrementAndGet(), store.orgId(), amountCents, status, financeA.userId(), receivedDate);
+                id, store.orgId(), amountCents, status, financeA.userId(), receivedDate);
+        return id;
     }
 
-    private void newRefund(long amountCents, String direction, LocalDate date) {
+    private long newRefund(long amountCents, String direction, LocalDate date) {
+        long id = SEQ.incrementAndGet();
         Long receiptId = null;
         Long paymentId = null;
         if ("client".equals(direction)) {
@@ -312,7 +397,8 @@ class FinReconciliationIntegrationTest extends FranchisePgIntegrationTest {
         }
         jdbc.update("INSERT INTO fr_fin_refund (id, receipt_id, payment_id, company_id, amount_cents, status, reason, "
                         + "operator_user_id, refund_direction, date) VALUES (?, ?, ?, ?, ?, '已核实', '对账测试退款', ?, ?, ?)",
-                SEQ.incrementAndGet(), receiptId, paymentId, store.orgId(), amountCents, financeA.userId(), direction, date);
+                id, receiptId, paymentId, store.orgId(), amountCents, financeA.userId(), direction, date);
+        return id;
     }
 
     private long newPaymentRow(long amountCents) {

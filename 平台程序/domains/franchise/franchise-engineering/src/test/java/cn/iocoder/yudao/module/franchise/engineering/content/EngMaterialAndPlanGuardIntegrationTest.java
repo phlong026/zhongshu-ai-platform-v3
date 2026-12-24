@@ -1280,6 +1280,15 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
         assertThat(jdbc.queryForObject("SELECT payment_plan_snapshot->>'contractId' FROM fr_eng_project WHERE id=?",String.class,projectId)).isEqualTo("900");
         Config.STAGE_COLLECTED_MAP.put("STAGE_101",20000L);
         Config.STAGE_COLLECTED_MAP.put("STAGE_102",29999L);
+        assertThat(as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)))
+                .containsEntry("collectionTotalCents", 49999L)
+                .containsEntry("collectionStages", List.of(
+                        Map.of("stage", "STAGE_101", "expectedCents", 20000L, "confirmedCents", 20000L, "remainingCents", 0L),
+                        Map.of("stage", "STAGE_102", "expectedCents", 30000L, "confirmedCents", 29999L, "remainingCents", 1L),
+                        Map.of("stage", "STAGE_103", "expectedCents", 50000L, "confirmedCents", 0L, "remainingCents", 50000L)));
+        assertThat(as(engineer, () -> closuresService.settleSummary(engineer, projectId)))
+                .isEqualTo(Map.of("projectId", projectId, "collectionStages", List.of(
+                        Map.of("stage", "STAGE_101"), Map.of("stage", "STAGE_102"), Map.of("stage", "STAGE_103"))));
         assertThatThrownBy(()->as(engineer,()->{planService.requireStartGate(engineer,projectId);return true;})).isInstanceOf(ServiceException.class);
         Config.STAGE_COLLECTED_MAP.put("STAGE_102",30000L);
         as(engineer,()->{planService.requireStartGate(engineer,projectId);return true;});
@@ -3324,6 +3333,63 @@ class EngMaterialAndPlanGuardIntegrationTest extends FranchisePgIntegrationTest 
     @Resource private EngProjectService projectService;
 
     @Resource private cn.iocoder.yudao.module.franchise.finance.FinWorkbenchService financeWorkbench;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void settlementByRoleAtScale() {
+        // 同一项目逐批增加已挂应付的材料，初始未挂应付行覆盖小数四舍五入及运费。
+        jdbc.update("UPDATE fr_eng_material SET quantity=1.005 WHERE id=?", materialId);
+        jdbc.update("UPDATE fr_eng_supply SET unit_price_cents=100,freight_cents=7 WHERE id=?", supplyId);
+        var names = List.of("SIGN_AFTER", "BASE_DONE", "CAP_DONE");
+        var stages = names.stream().map(stage -> Map.of("stage", stage, "expectedCents", 0L,
+                "confirmedCents", 0L, "remainingCents", 0L)).toList();
+        var masked = Map.of("projectId", projectId, "collectionStages", names.stream().map(s -> Map.of("stage", s)).toList());
+        int count = 0;
+        int[] sizes = Boolean.getBoolean("franchise.benchmark") ? new int[]{10, 100, 500} : new int[]{4};
+        for (int size : sizes) {
+            int added = size - count - 1;
+            long base = IDS.getAndAdd(3L * added) + 1;
+            jdbc.update("""
+                    INSERT INTO fr_eng_material(id,company_id,project_id,material_plan_id,node_id,name,unit,quantity,status)
+                    SELECT ?+i,company_id,project_id,material_plan_id,node_id,'基准材料','吨',1,'SUBMITTED'
+                    FROM fr_eng_material CROSS JOIN generate_series(0,?::int-1) i WHERE id=?
+                    """, base, added, materialId);
+            jdbc.update("""
+                    INSERT INTO fr_fin_payable(id,company_id,project_id,stage,total_cents,recipient)
+                    SELECT ?+i,?,?,'工程材料',200,'测试供货商' FROM generate_series(0,?::int-1) i
+                    """, base + added, store.orgId(), projectId, added);
+            jdbc.update("""
+                    INSERT INTO fr_eng_supply(id,company_id,project_id,material_id,quantity,payer,payable_id)
+                    SELECT ?+i,?,?,?+i,1,'STORE',?+i FROM generate_series(0,?::int-1) i
+                    """, base + 2L * added, store.orgId(), projectId, base, base + added, added);
+            count += added;
+            long cost = count * 200L + 108;
+            var full = Map.of("projectId", projectId, "collectionStages", stages, "collectionTotalCents", 0L,
+                    "materialsTotalCents", cost, "materialsPaidCents", 0L, "materialsRemainingCents", cost,
+                    "materialsNote", "", "expensesTotalCents", 0L, "expensesPaidCents", 0L, "expensesRemainingCents", 0L);
+            checkRead(jdbc, "settle-finance-" + size, full,
+                    () -> as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)));
+            checkRead(jdbc, "settle-engineer-" + size, masked,
+                    () -> as(engineer, () -> closuresService.settleSummary(engineer, projectId)));
+            if (size == sizes[sizes.length - 1]) {
+                // 同样的大单在统计信息更新后复测，再加入逐笔部分付款以覆盖退款查询路径。
+                jdbc.execute("ANALYZE fr_eng_supply, fr_eng_material, fr_fin_payable");
+                checkRead(jdbc, "settle-analyzed-" + size, full,
+                        () -> as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)));
+                jdbc.update("""
+                        INSERT INTO fr_fin_payment(id,payable_id,company_id,project_id,amount_cents,operator_user_id)
+                        SELECT ? + row_number() OVER (),payable_id,company_id,project_id,100,?
+                        FROM fr_eng_supply WHERE company_id=? AND project_id=? AND payable_id IS NOT NULL
+                        """, IDS.getAndAdd(count), ledgerFinance.userId(), store.orgId(), projectId);
+                jdbc.execute("ANALYZE fr_fin_payment");
+                var paid = new java.util.HashMap<String, Object>(full);
+                paid.put("materialsPaidCents", 100L * count);
+                paid.put("materialsRemainingCents", cost - 100L * count);
+                checkRead(jdbc, "settle-part-paid-" + size, paid,
+                        () -> as(ledgerFinance, () -> closuresService.settleSummary(ledgerFinance, projectId)));
+            }
+        }
+    }
 
     @Test
     void cancelledMaterialKeepsOriginalDebtAndActualCashUntilFinancialReconciliation() {

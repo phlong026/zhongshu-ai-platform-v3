@@ -30,6 +30,13 @@ public final class CashAttributionSql {
           ) cp ON true
           WHERE r.company_id=(SELECT org FROM cfg) AND NOT r.deleted
         ),
+        -- 先按公司归集一次设计垫付，避免统计信息过期时每笔付款都重扫付款和应付表。
+        design_advances AS MATERIALIZED (
+          SELECT a.id::text advance_ref, a.company_id, split_part(o.source_ref,':',1) commission_id
+          FROM fr_fin_payment a
+          JOIN fr_fin_payable o ON o.company_id=a.company_id AND o.id=a.payable_id
+          WHERE a.company_id=(SELECT org FROM cfg) AND o.source_type='design'
+        ),
         payment_context AS (
           SELECT m.*, q.book_id,
                  COALESCE(NULLIF(trim(q.category),''), CASE WHEN q.source_type='manual'
@@ -44,14 +51,13 @@ public final class CashAttributionSql {
           FROM fr_fin_payment m
           LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id
           LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
-          LEFT JOIN fr_fin_payment advance ON q.source_type='reimbursement'
-            AND advance.company_id=q.company_id AND advance.id::text=q.source_ref
-          LEFT JOIN fr_fin_payable original ON original.company_id=advance.company_id AND original.id=advance.payable_id
+          LEFT JOIN design_advances original ON q.source_type='reimbursement'
+            AND original.company_id=q.company_id AND original.advance_ref=q.source_ref
           LEFT JOIN LATERAL (
             SELECT min(p.id) project_id FROM fr_eng_project p
             WHERE p.company_id=m.company_id AND
               ((q.source_type='design' AND p.source_commission_id::text=split_part(q.source_ref,':',1))
-               OR (original.source_type='design' AND p.source_commission_id::text=split_part(original.source_ref,':',1))
+               OR p.source_commission_id::text=original.commission_id
                OR (q.source_type='performance' AND q.source_ref LIKE 'perf-commission:contract:%'
                    AND p.sale_contract_id::text=split_part(q.source_ref,':',3)))
             HAVING count(*)=1
@@ -80,11 +86,11 @@ public final class CashAttributionSql {
             f.voucher_file_id,f.transaction_no,COALESCE(r.source_type,m.source_type),COALESCE(r.source_ref,m.source_ref),
             f.amount_cents,CASE WHEN f.refund_direction='client' THEN -f.amount_cents ELSE 0 END,
             CASE WHEN f.refund_direction='expense' THEN -f.amount_cents ELSE 0 END,-COALESCE(a.contract_cents,0)
-          FROM fr_fin_refund f
+          FROM fr_fin_refund f JOIN cfg d ON d.org=f.company_id
           LEFT JOIN receipt_context r ON r.company_id=f.company_id AND r.id=f.receipt_id AND f.refund_direction='client'
           LEFT JOIN payment_context m ON m.company_id=f.company_id AND m.id=f.payment_id AND f.refund_direction='expense'
           LEFT JOIN contract_refund_claims a ON a.company_id=f.company_id AND a.refund_id=f.id
-          WHERE f.company_id=(SELECT org FROM cfg) AND NOT f.deleted AND f.status='已核实' AND f.replaced_by_id IS NULL
+          WHERE NOT f.deleted AND f.status='已核实' AND f.replaced_by_id IS NULL
             AND (f.refund_direction='client' OR (f.refund_direction='expense' AND f.funding_type='COMPANY'))
         ),
         classified AS (

@@ -20,6 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -938,6 +939,96 @@ public class SaleContractService {
         long lock=FranchiseCommandKeys.lockKey(new FranchiseCommandKeys.PostKeyScope("franchise",post.userId()),normalized);
         jdbcTemplate.queryForObject("SELECT 1 FROM (SELECT pg_advisory_xact_lock(?)) s",Integer.class,lock);
     }
+    /** 只返回已发布小程序会展示的抵扣候选；写入仍由 allocateReceipt 锁内复核。 */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String,Object> allocationReceiptCandidates(PostSnapshot post,long stageId){
+        var stages=jdbcTemplate.queryForList("""
+            SELECT s.amount_cents,c.id contract_id,c.customer_id,customer.name customer_name
+            FROM fr_sale_payment_stage s
+            JOIN fr_sale_contract c ON c.id=s.contract_id AND c.company_id=s.company_id
+              AND c.status='SIGNED' AND NOT c.deleted
+            LEFT JOIN fr_customer customer ON customer.id=c.customer_id AND customer.company_id=c.company_id
+            WHERE s.id=? AND s.company_id=? AND NOT s.deleted
+            """,stageId,post.orgId());
+        if(stages.size()!=1)throw exception(REFERENCE_INVALID);
+        var stage=stages.get(0);
+        long contractId=((Number)stage.get("contract_id")).longValue();
+        long customerId=((Number)stage.get("customer_id")).longValue();
+        var projects=jdbcTemplate.queryForList("""
+            SELECT id,customer_id,source_commission_id,name FROM fr_eng_project
+            WHERE company_id=? AND sale_contract_id=? ORDER BY id
+            """,post.orgId(),contractId);
+        if(projects.size()>1)return allocationCandidates(java.util.List.of(),
+                "该合同关联多个工程，暂不能抵扣，请先核对工程归属",true,null);
+        var project=projects.isEmpty()?null:projects.get(0);
+        if(project!=null && project.get("customer_id")!=null
+                && ((Number)project.get("customer_id")).longValue()!=customerId){
+            return allocationCandidates(java.util.List.of(),"合同与工程的客户归属不一致，暂不能抵扣",true,null);
+        }
+        Long projectId=project==null?null:((Number)project.get("id")).longValue();
+        Long commissionId=project==null||project.get("source_commission_id")==null?null:
+                ((Number)project.get("source_commission_id")).longValue();
+        long amount=((Number)stage.get("amount_cents")).longValue();
+        long collected=stageCollectedInTx(stageId,post.orgId());
+        if(amount<0 || amount>9_007_199_254_740_991L || collected<0 || collected>9_007_199_254_740_991L){
+            return allocationCandidates(java.util.List.of(),"合同期次金额暂不可核对，请刷新后重试",true,null);
+        }
+        long remaining=Math.max(0,amount-collected);
+        if(remaining<=0)return allocationCandidates(java.util.List.of(),"该期款项已收齐，无需抵扣",false,0L);
+        var candidates=jdbcTemplate.queryForList("""
+            WITH refunded AS (
+              SELECT receipt_id,SUM(COALESCE(amount_cents,0)) amount_cents,
+                BOOL_OR(amount_cents<0 OR amount_cents>9007199254740991) invalid_amount
+              FROM fr_fin_refund
+              WHERE company_id=? AND status='已核实' GROUP BY receipt_id
+            )
+            SELECT r.id::text AS id,r.name AS name,r.amount_cents AS "amountCents",
+              COALESCE(f.amount_cents,0)::bigint AS "refundedAmountCents",
+              (r.amount_cents-COALESCE(f.amount_cents,0))::bigint AS "availableAmountCents",
+              r.received_date::text AS "receivedDate",
+              CASE WHEN b.id IS NOT NULL AND b.project_id IS NOT NULL THEN COALESCE(NULLIF(bp.name,''),'原工程')
+                   WHEN b.id IS NOT NULL THEN '前期账本 · '||COALESCE(NULLIF(b.name,''),'未命名账本')
+                   WHEN r.project_id IS NOT NULL THEN COALESCE(NULLIF(?::text,''), '原工程')
+                   WHEN r.customer_id IS NOT NULL THEN COALESCE(NULLIF(?::text,''), '同一客户')||' · 未关联工程'
+                   ELSE '未关联客户/工程（请核对凭证）' END AS "originLabel"
+            FROM fr_fin_receipt r
+            LEFT JOIN refunded f ON f.receipt_id=r.id
+            LEFT JOIN fr_fin_book b ON b.id=r.book_id AND b.company_id=r.company_id
+            LEFT JOIN fr_eng_project bp ON bp.id=b.project_id AND bp.company_id=b.company_id
+            WHERE r.company_id=? AND r.status='已登记' AND r.source_type='manual'
+              AND COALESCE(BTRIM(r.source_ref),'')=''
+              AND r.amount_cents<=9007199254740991
+              AND NOT COALESCE(f.invalid_amount,FALSE)
+              AND r.amount_cents-COALESCE(f.amount_cents,0)>0
+              AND r.amount_cents-COALESCE(f.amount_cents,0)<=?
+              AND (r.customer_id IS NULL OR r.customer_id=?)
+              AND (r.project_id IS NULL OR r.project_id=?)
+              AND (r.book_id IS NULL OR b.id IS NOT NULL
+                AND (b.customer_id IS NULL OR b.customer_id=?)
+                AND (b.project_id IS NULL OR b.project_id=?)
+                AND (b.project_id IS NULL OR bp.id IS NOT NULL)
+                AND NOT (b.project_id IS NULL AND b.customer_id IS NULL AND r.customer_id IS NULL)
+                AND (b.commission_id IS NULL
+                  OR (?::bigint IS NOT NULL AND b.commission_id=?::bigint)
+                  OR (?::bigint IS NULL AND NOT EXISTS(SELECT 1 FROM fr_eng_project occupied
+                    WHERE occupied.company_id=r.company_id AND occupied.source_commission_id=b.commission_id)))
+                AND NOT EXISTS(SELECT 1 FROM fr_fin_receipt used
+                  WHERE used.company_id=r.company_id AND used.book_id=r.book_id
+                    AND used.source_ref ~ '^sale-allocation:[0-9]+:[0-9]+:[0-9]+$'
+                    AND split_part(used.source_ref,':',2)<>?))
+            ORDER BY r.received_date DESC NULLS LAST,r.id::text DESC
+            """,post.orgId(),project==null?null:project.get("name"),stage.get("customer_name"),
+                post.orgId(),remaining,customerId,projectId,customerId,projectId,
+                projectId,commissionId,projectId,Long.toString(contractId));
+        return allocationCandidates(candidates,candidates.isEmpty()?"没有符合当前合同归属的未分配手工收款，请核对来源客户、工程及原始账本。":"",false,remaining);
+    }
+    private static Map<String,Object> allocationCandidates(java.util.List<Map<String,Object>> items,String hint,
+                                                            boolean blocked,Long remaining){
+        Map<String,Object> result=new java.util.LinkedHashMap<>();
+        result.put("items",items);result.put("hint",hint);result.put("blocked",blocked);
+        if(remaining!=null)result.put("remainingCents",remaining);
+        return result;
+    }
     /** 前期已到账定金认领到一期；只新增关联，不再创建实收。 */
     public void allocateReceipt(PostSnapshot post,long stageId,long receiptId,String key){
         txTemplate.executeWithoutResult(status->{
@@ -1120,40 +1211,53 @@ public class SaleContractService {
         LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
         boolean active = STATUS_SIGNED.equals(contract.getStatus())
                 && contract.getSignedDate() != null && !contract.getSignedDate().isAfter(today);
-        var verified = new java.util.HashMap<Long, Map<String, Object>>();
-        if (active) {
-            for (var row : jdbcTemplate.queryForList("""
-                    WITH cfg AS (
-                        SELECT id contract_id, company_id org, ?::date today
-                        FROM fr_sale_contract WHERE company_id=? AND id=? AND NOT deleted
-                    ), cash AS (
-                    """ + ContractCashSql.STAGE_NET_AT_CUTOFF + """
-                    )
-                    SELECT s.id stage_id, COALESCE(v.gross,0) gross, COALESCE(v.refunded,0) refunded,
-                           COALESCE(v.collected,0) collected
-                    FROM cfg d JOIN fr_sale_payment_stage s ON s.company_id=d.org AND s.contract_id=d.contract_id
-                    LEFT JOIN cash v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
-                    WHERE NOT s.deleted
-                    """, today, post.orgId(), contractId)) {
-                verified.put(((Number)row.get("stage_id")).longValue(),row);
-            }
+        var agreed = stages.selectByContract(contractId).stream()
+                .filter(stage -> !Boolean.TRUE.equals(stage.getDeleted())).toList();
+        if (agreed.stream().anyMatch(stage -> stage.getCompanyId() != post.orgId())) {
+            throw exception(REFERENCE_INVALID);
+        }
+        // 在一个快照内分别算登记金额和截止日已核实金额。历史错绑分笔只参与原期次的登记净额。
+        var balances = new java.util.HashMap<Long, Map<String, Object>>();
+        for (var row : jdbcTemplate.queryForList("""
+                WITH cfg AS (SELECT ?::bigint org, ?::bigint contract_id, ?::date today),
+                scoped_stages AS (
+                    SELECT s.id,s.company_id,s.contract_id FROM cfg d JOIN fr_sale_payment_stage s
+                      ON s.company_id=d.org AND s.contract_id=d.contract_id AND NOT s.deleted
+                ), stage_links AS MATERIALIZED (
+                    SELECT a.* FROM scoped_stages s JOIN fr_sale_stage_receipt a
+                      ON a.company_id=s.company_id AND a.stage_id=s.id
+                ), refunds AS (
+                    SELECT g.company_id,g.receipt_id,SUM(g.amount_cents)::bigint refunded
+                    FROM stage_links a JOIN fr_fin_refund g
+                      ON g.company_id=a.company_id AND g.receipt_id=a.receipt_id
+                    WHERE g.status='已核实' AND g.replaced_by_id IS NULL AND NOT g.deleted
+                    GROUP BY g.company_id,g.receipt_id
+                ), eligible_stage_links AS (
+                    SELECT a.* FROM cfg d JOIN stage_links a ON a.contract_id=d.contract_id WHERE ?
+                ), cash AS (
+                """ + ContractCashSql.ELIGIBLE_STAGE_NET_AT_CUTOFF + """
+                )
+                SELECT s.id stage_id,
+                       COALESCE(SUM(a.amount_cents) FILTER (WHERE a.contract_id=s.contract_id),0)::bigint gross,
+                       COALESCE(SUM(f.refunded) FILTER (WHERE a.contract_id=s.contract_id),0)::bigint refunded,
+                       COALESCE(SUM(a.amount_cents-COALESCE(f.refunded,0)),0)::bigint collected,
+                       COALESCE(v.gross,0) verified_gross, COALESCE(v.refunded,0) verified_refunded,
+                       COALESCE(v.collected,0) verified_collected
+                FROM scoped_stages s
+                LEFT JOIN stage_links a ON a.company_id=s.company_id AND a.stage_id=s.id
+                LEFT JOIN refunds f ON f.company_id=a.company_id AND f.receipt_id=a.receipt_id
+                LEFT JOIN cash v ON v.company_id=s.company_id AND v.contract_id=s.contract_id AND v.stage_id=s.id
+                GROUP BY s.id,s.contract_id,v.gross,v.refunded,v.collected
+                """, post.orgId(), contractId, today, active)) {
+            balances.put(((Number) row.get("stage_id")).longValue(), row);
         }
         java.util.List<Map<String, Object>> rows = new java.util.ArrayList<>();
-        for (SalePaymentStageDO stage : stages.selectByContract(contractId)) {
-            if (Boolean.TRUE.equals(stage.getDeleted())) continue;
+        for (SalePaymentStageDO stage : agreed) {
             // R2 P2-4：四列对账——gross 毛额（Σ全部分笔）/ refunded 退款（已核实）/ net 净额 / 剩余按净额
-            Long grossQ = jdbcTemplate.queryForObject(
-                    "SELECT COALESCE(SUM(r.amount_cents), 0) FROM fr_sale_stage_receipt r WHERE r.company_id=? AND r.contract_id=? AND r.stage_id = ?",
-                    Long.class, post.orgId(), contractId, stage.getId());
-            Long refundedQ = jdbcTemplate.queryForObject(
-                    "SELECT COALESCE((SELECT SUM(g.amount_cents) FROM fr_fin_refund g "
-                            + "JOIN fr_sale_stage_receipt r2 ON r2.receipt_id = g.receipt_id AND r2.company_id = g.company_id "
-                            + "WHERE r2.company_id=? AND r2.contract_id=? AND r2.stage_id = ? "
-                            + "AND g.status = '已核实' AND g.replaced_by_id IS NULL AND NOT g.deleted), 0)",
-                    Long.class, post.orgId(), contractId, stage.getId());
-            long gross = grossQ == null ? 0 : grossQ;
-            long refunded = refundedQ == null ? 0 : refundedQ;
-            long collected = stageCollected(post, stage.getId()); // 净口径（gross-refunded）
+            var amounts = balances.get(stage.getId());
+            long gross = amounts == null ? 0 : ((Number) amounts.get("gross")).longValue();
+            long refunded = amounts == null ? 0 : ((Number) amounts.get("refunded")).longValue();
+            long collected = amounts == null ? 0 : ((Number) amounts.get("collected")).longValue();
             Map<String, Object> row = new java.util.LinkedHashMap<String, Object>();
             row.put("stageId", stage.getId());
             row.put("dueDate",stage.getDueDate());
@@ -1172,12 +1276,11 @@ public class SaleContractService {
             row.put("balanceCents", Math.max(0, stage.getAmountCents() - collected));
             // Other callers use balanceCents/collectedCents for receiving work and
             // workflow gates. Never let a dated report value replace those live facts.
-            var dated = verified.get(stage.getId());
-            if (dated != null) {
-                long known = ((Number)dated.get("collected")).longValue();
+            if (active && amounts != null) {
+                long known = ((Number)amounts.get("verified_collected")).longValue();
                 row.put("verifiedAsOf",today.toString());
-                row.put("verifiedGrossCents",dated.get("gross"));
-                row.put("verifiedRefundedCents",dated.get("refunded"));
+                row.put("verifiedGrossCents",amounts.get("verified_gross"));
+                row.put("verifiedRefundedCents",amounts.get("verified_refunded"));
                 row.put("verifiedCollectedCents",known);
                 row.put("verifiedBalanceCents",Math.max(0,stage.getAmountCents()-known));
             }
