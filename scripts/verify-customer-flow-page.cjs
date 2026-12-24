@@ -652,6 +652,8 @@ test('保存未齐资料只产生草稿，不本地推进百分比；完成先�
 test('完成成功采用服务端进度和revision，不要求按顺序办理', async () => {
   const h = harness({ step: 'QUOTATION' }); await h.open();
   h.page.input(event('amountCents', '123456.78')); h.page.input(event('versionLabel', 'V2'));
+  const form=copy(h.page.data.form);form.attachments=[{assetId:'800',title:'报价.pdf'}];h.page.change(form);
+  h.page.input(event('scope','主体报价'));h.page.input(event('result','客户已知悉'));h.page.input(event('occurredOn',dayText(0)));h.page.toggle(event('communicated',true));
   await h.page.submit({ currentTarget: { dataset: { action: 'complete' } } });
   const save = h.callsFor('save')[0], complete = h.callsFor('complete')[0];
   assert.equal(save.args[1], 'QUOTATION'); assert.equal(save.args[2].fields.amountCents, '12345678');
@@ -1048,6 +1050,7 @@ test('从带看完成后直接进入测量时使用本次回执的登记地址',
   for(const step of h.state.steps.slice(0,3)) Object.assign(step,{status:'COMPLETED',canWrite:false});
   h.state.registrationAddress='最新登记的地点';
   await h.open();
+  h.page.input(event('occurredOn',dayText(0)));h.page.input(event('siteName','某施工案例'));h.page.input(event('feedback','现场已讲解'));
   await h.page.submit({currentTarget:{dataset:{action:'complete'}}});
   assert.equal(h.page.selectedCode,'MEASUREMENT');
   assert.equal(h.page.data.form.fields.address,'最新登记的地点');
@@ -1775,7 +1778,10 @@ test('邀约空白不制造跟进：暂不进店保存一次，确认且约好�
   await fire('save'); assert.equal(h.callsFor('save').length, 1);
   p.pick(event('invitationResult', 1));
   assert.match(p.data.invitation.hint, /到店日期、到店时间/);
-  assert.equal(button('complete').attrs.disabled, true);
+  assert.equal(button('complete').attrs.disabled, false);
+  await fire('complete');
+  assert.equal(p.data.missingTarget,'flow-field-appointmentAt');
+  assert.equal(h.callsFor('save').length,1);
   p.input(event('appointmentDate', nextFollowOn));
   assert.match(p.data.invitation.hint, /请选择到店时间/);
   p.input(event('appointmentTime','14:00'));
@@ -2461,6 +2467,8 @@ test('选型结果点选、人工确认和版本生成保留真实业务状态',
   const p=h.page, key='selectionResult';
   const options=model.choices('HOUSE_SELECTION',key);
   p.pickSuggestion(event(key,options.indexOf('待客户确认')));assert.equal(p.data.form.fields.confirmed,false);
+  p.toggle(event('confirmed',true));assert.equal(p.data.form.fields.selectionResult,'客户已确认方案');
+  p.toggle(event('confirmed',false));assert.equal(p.data.form.fields.selectionResult,'待客户确认');
   p.pickSuggestion(event(key,options.indexOf(model.customChoice)));p.input(event(key,'销售转述客户可能意向'));
   assert.equal(p.data.form.fields.confirmed,false);
   p.pickSuggestion(event(key,options.indexOf('客户已确认方案')));assert.equal(p.data.form.fields.confirmed,true);
@@ -2469,6 +2477,31 @@ test('选型结果点选、人工确认和版本生成保留真实业务状态',
   await p.submit({currentTarget:{dataset:{action:'save'}}});
   assert.ok(!Object.hasOwn(h.callsFor('save')[0].args[2].fields,'versionLabel'));
   assert.equal(h.callsFor('save')[0].args[2].fields.selectionResult,'需要调整方案');
+});
+
+test('可编辑旧选型草稿的待确认结果不会显示已确认开关',async()=>{
+  const h=harness({step:'HOUSE_SELECTION'});
+  Object.assign(h.state.steps[2],{status:'DRAFT',fields:{selectionResult:'待客户确认',confirmed:true}});
+  await h.open();assert.equal(h.page.data.form.fields.confirmed,false);
+  h.page.toggle(event('confirmed',true));assert.equal(h.page.data.form.fields.selectionResult,'客户已确认方案');
+});
+
+test('现场测量直接提交时按页面顺序定位缺项且保留已填内容',async()=>{
+  const h=harness({step:'MEASUREMENT'});await h.open();const p=h.page;
+  const complete={currentTarget:{dataset:{action:'complete'}}};
+  p.input(event('address','青山村'));p.input(event('width','12'));
+  await p.submit(complete);
+  assert.equal(p.data.missingTarget,'flow-field-attachments');
+  const filled=copy(p.data.form);filled.attachments=[{assetId:'81',title:'测量.pdf'}];filled.occurredOn=dayText(0);p.change(filled);
+  await p.submit(complete);
+  assert.equal(p.data.missingTarget,'flow-field-measurer');
+  assert.equal(p.data.form.fields.width,'12');assert.equal(h.callsFor('save').length,0);
+  const {render}=require('./role-page-runtime.cjs');const flatten=nodes=>nodes.flatMap(n=>[n,...flatten(n.children||[])]);
+  const nodes=flatten(render(path.join(root,'miniprogram/pages/customer-flow/index.wxml'),p.data));
+  assert.match(nodes.find(n=>n.attrs?.id==='flow-field-measurer').attrs.class,/flow-invalid/);
+  assert.equal(nodes.some(n=>n.attrs?.bindtap==='reloadLatest'),false);
+  p.input(event('measurer','王工'));p.input(event('depth','10'));p.input(event('area','120'));p.toggle(event('checked',true));
+  await p.submit(complete);assert.equal(h.callsFor('complete').length,1);
 });
 
 test('各步办理说明支持预设及原文，缺项定位准确，报价只引用系统原单，付款入口留在07', async()=>{

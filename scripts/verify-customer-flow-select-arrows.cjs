@@ -46,9 +46,9 @@ test('报价沟通日期和下次跟进日期各占一行', () => {
 test('普通表单选择器覆盖整行并保持箭头固定在行尾', () => {
   const index = templates.find(([file]) => file === 'index.wxml')[1];
   const quote = templates.find(([file]) => file === 'quote.wxml')[1];
-  assert.match(index, /id="flow-field-occurredOn" class="flow-field has-select"/);
+  assert.match(index, /id="flow-field-occurredOn" class="flow-field has-select[^"]*"/);
   assert.match(index, /item\.key!=='siteName'&&[\s\S]*item\.type==='pick'\|\|item\.type==='date'[\s\S]*\?'has-select':''/);
-  assert.match(quote, /id="flow-field-occurredOn" class="q-row has-select"/);
+  assert.match(quote, /id="flow-field-occurredOn" class="q-row has-select[^"]*"/);
   assert.match(flowStyles, /\.flow-field\.has-select[^}]*display:grid[^}]*grid-template-columns:/);
   assert.match(flowStyles, /\.flow-field\.has-select>picker\.zs-select-control[^}]*grid-column:1 \/ -1[^}]*width:100%/);
   assert.match(flowStyles, /\.flow-field\.has-select>picker \.zs-select-trigger[^}]*position:relative[^}]*white-space:normal/);

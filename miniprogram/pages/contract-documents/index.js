@@ -11,7 +11,7 @@ const revoked = e => e?.postInvalid || [401, 403, 404, 1110000000, 1110000001, 1
 
 Page({
   data: { loading: false, ready: false, context: null, form: null, today: '', editing: false, dirty: false,
-    busy: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, error: '' },
+    busy: false, uploading: false, uploadFailed: false, uploadRetryable: true, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, invalidField: '', error: '' },
   onLoad(options = {}) { this.contractId = model.id(options.contractId); this.fromHandover = model.id(options.fromHandover); this.setData({ today: day(Date.now()) }); },
   onShow() { this._visible = true;
     if (this._returnCustomer && this.alive()) { const id = this._returnCustomer; this._returnCustomer = ''; return require('../../utils/customer-journey-return').returnToHandover(id); }
@@ -25,7 +25,7 @@ Page({
   clear(error = '') {
     this._returnCustomer = ''; this._read = null; this._preview = null; this._pending = null; this._pendingFile = null; this._localFile = null;
     this.setData({ loading: false, ready: false, context: null, form: null, editing: false, dirty: false, busy: false,
-      uploading: false, uploadFailed: false, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, error });
+      uploading: false, uploadFailed: false, uploadRestartAllowed: false, uploadName: '', uncertain: false, conflict: false, invalidField: '', error });
   },
   async load(options = {}) {
     if (!this._visible || this._disposed) return;
@@ -36,7 +36,7 @@ Page({
     if (this.data.busy || this.data.uploading) return;
     const request = this._read = { scope: currentScope };
     const current = () => this._visible && this._read === request && this.alive(request.scope);
-    this.setData({ loading: true, error: '' });
+    this.setData({ loading: true, invalidField: '', error: '' });
     try {
       const result = await api.get(this.contractId); if (!current()) return;
       const context = model.detail(result, this.contractId, String(post.orgId), post);
@@ -54,11 +54,11 @@ Page({
   startEdit() {
     if (!this.alive() || !this.data.context?.canWrite || !model.canWrite(auth.currentApiPost()) || this.data.busy || this.data.uncertain) return;
     this._baseRevision = this.data.context.revision;
-    this.setData({ editing: true, form: model.form(this.data.context), dirty: false, conflict: false, error: '' });
+    this.setData({ editing: true, form: model.form(this.data.context), dirty: false, conflict: false, invalidField: '', error: '' });
   },
   input(e) {
     if (!this.editable() || !['signedDate', 'reason'].includes(e.currentTarget.dataset.key)) return;
-    this.setData({ form: { ...this.data.form, [e.currentTarget.dataset.key]: String(e.detail.value || '') }, dirty: true, error: '' });
+    this.setData({ form: { ...this.data.form, [e.currentTarget.dataset.key]: String(e.detail.value || '') }, dirty: true, invalidField: '', error: '' });
   },
   chooseFile() {
     if (!this.editable()) return; const savedScope = this._scope;
@@ -77,7 +77,7 @@ Page({
     const pending = this._pendingFile;
     if (!pending || !this.editable() || !this.alive(pending.scope) || pending.rejected) return;
     const alive = () => this.alive(pending.scope) && this._pendingFile === pending;
-    this.setData({ uploading: true, uploadFailed: false, uploadRestartAllowed: false, uploadName: pending.file.name || '已签合同照片', error: '' });
+    this.setData({ uploading: true, uploadFailed: false, uploadRestartAllowed: false, uploadName: pending.file.name || '已签合同照片', invalidField: '', error: '' });
     try {
       const file = await require('./upload').run(pending, alive); if (!alive()) return;
       this._localFile = { ...file, path: pending.file.path || pending.file.tempFilePath }; this._pendingFile = null;
@@ -96,7 +96,7 @@ Page({
     this._pendingFile = { file: pending.file, scope: pending.scope, bytes: pending.bytes, mimeType: pending.mimeType };
     return this.retryUpload();
   },
-  discardUpload() { if (!this.editable()) return; this._pendingFile = null; this.setData({ uploadFailed: false, uploadRestartAllowed: false, uploadName: '', error: '' }); },
+  discardUpload() { if (!this.editable()) return; this._pendingFile = null; this.setData({ uploadFailed: false, uploadRestartAllowed: false, uploadName: '', invalidField: '', error: '' }); },
   async previewFile() {
     if (!this.alive() || !this.data.form?.assetId) return;
     const assetId = this.data.form.assetId, request = this._preview = { scope: this._scope };
@@ -131,19 +131,26 @@ Page({
     this._localFile = null; this._preview = null;
     this.setData({ context: { ...this.data.context, assetId: '', hasEvidence: false }, form: { ...this.data.form, assetId: '', fileName: '' } });
   },
+  focusField(field, message) {
+    this.setData({ invalidField: field, error: message }, () =>
+      wx.pageScrollTo?.({ selector: '#evidence-' + field, offsetTop: -108, duration: 180 }));
+  },
   async submit() {
     if (!this.editable()) return;
-    if (this._pendingFile) return this.setData({ error: '请先完成文件上传，或取消本次选择' });
+    if (this._pendingFile) return this.focusField('asset', '请先完成文件上传，或取消本次选择');
     try {
       const context = { ...this.data.context, revision: this._baseRevision }, body = model.payload(this.data.form, context, day(Date.now()));
       this._pending = { scope: this._scope, action: context.status === 'WAIT_SIGN' ? 'sign' : 'evidence', body, key: commandKey('contract-evidence') };
       return this.runPending();
-    } catch (e) { this.setData({ error: errorText(e) }); }
+    } catch (e) {
+      if (e.field) return this.focusField(e.field, errorText(e));
+      this.setData({ error: errorText(e) });
+    }
   },
   async runPending() {
     const command = this._pending;
     if (!command || this.data.busy || !this.alive(command.scope)) return;
-    this._read = null; this._preview = null; this.setData({ busy: true, uncertain: false, error: '' });
+    this._read = null; this._preview = null; this.setData({ busy: true, uncertain: false, invalidField: '', error: '' });
     try {
       const result = await api[command.action](this.contractId, command.body, command.key);
       if (!this.alive(command.scope) || this._pending !== command) return;
@@ -166,11 +173,11 @@ Page({
       if (!uncertain) this._pending = null;
       if (code === 1099000002) this.invalidateAsset();
       this.setData({ busy: false, uncertain, conflict: code === 409 || code === 1099000001,
-        error: uncertain ? '办理结果尚未确认，请用原请求重试核对' : errorText(e) });
+        error: uncertain ? '办理结果尚未确认，请用原请求重试核对' : errorText(e) }, () => wx.pageScrollTo?.({ scrollTop: 0, duration: 180 }));
     }
   },
   reloadLatest() {
-    if (this.data.busy || this.data.uploading || this.data.uncertain) return;
+    if (!this.data.conflict || this.data.busy || this.data.uploading || this.data.uncertain) return;
     if (!this.data.dirty && !this._pendingFile) return this.load({ replace: true });
     const savedScope = this._scope;
     wx.showModal({ title: '载入最新合同', content: '当前未保存的日期、文件和说明将被最新记录替换。', success: r => { if (r.confirm && this.alive(savedScope)) this.load({ replace: true }); } });
