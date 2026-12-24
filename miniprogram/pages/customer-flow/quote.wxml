@@ -1,6 +1,6 @@
 <view class="q-board">
   <view class="flow-card q-card">
-    <view class="q-row q-file-row" id="flow-field-designFile">
+    <view class="q-row q-file-row {{validationError&&missingTarget==='flow-field-designFile'?'flow-invalid':''}}" id="flow-field-designFile">
       <text class="q-label"><text wx:if="{{workflow.supportsDirectEngineeringHandover}}" class="field-required">★</text>设计文件</text>
       <view class="q-file-summary">
         <button wx:if="{{form.fields.designFileAssetId}}" class="q-file" data-id="{{form.fields.designFileAssetId}}" data-slot="designFile" bindtap="previewAssignedOriginal">{{form.fields.designFileName||'设计文件'}}</button>
@@ -15,7 +15,7 @@
         <button wx:elif="{{step.canWrite}}" class="q-action" data-slot="designFile" bindtap="openQuoteUpload" disabled="{{busy||uploading||uploadFailed||uncertain||conflict}}">{{designSources.length?'换新版':'＋ 上传'}}</button>
       </view>
     </view>
-    <view class="q-row q-file-row" id="flow-field-quoteFile">
+    <view class="q-row q-file-row {{validationError&&missingTarget==='flow-field-quoteFile'?'flow-invalid':''}}" id="flow-field-quoteFile">
       <text class="q-label"><text wx:if="{{workflow.supportsDirectEngineeringHandover}}" class="field-required">★</text>报价文件</text>
       <view class="q-file-summary">
         <text wx:if="{{step.canWrite&&workflow.supportsDirectEngineeringHandover&&quoteMaterials.duplicated}}" class="q-needed">需独立原件</text>
@@ -38,14 +38,14 @@
   </view>
   <view class="flow-card q-card">
     <view class="q-pair">
-      <view id="flow-field-amountCents" class="q-row quote-price-field">
+      <view id="flow-field-amountCents" class="q-row quote-price-field {{validationError&&missingTarget==='flow-field-amountCents'?'flow-invalid':''}}">
         <text class="q-label"><text class="field-required">★</text>金额（元）</text>
         <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
           <text class="q-value" bindtap="openValue" data-label="金额（元）" data-value="{{form.fields.amountCents}}">{{form.fields.amountCents||'—'}}</text>
         </block>
         <input wx:else class="q-input" data-key="amountCents" value="{{form.fields.amountCents}}" maxlength="19" type="digit" placeholder="输入金额" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       </view>
-      <view id="flow-field-versionLabel" class="q-row quote-price-field">
+      <view id="flow-field-versionLabel" class="q-row quote-price-field {{validationError&&missingTarget==='flow-field-versionLabel'?'flow-invalid':''}}">
         <text class="q-label"><text wx:if="{{!workflow.supportsAutomaticDocumentVersions&&!form.fields.quoteId}}" class="field-required">★</text>版本</text>
         <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
           <text class="q-value" bindtap="openValue" data-label="版本" data-value="{{form.fields.versionLabel}}">{{form.fields.versionLabel||'—'}}</text>
@@ -53,7 +53,7 @@
         <input wx:else class="q-input" data-key="versionLabel" value="{{form.fields.versionLabel}}" maxlength="1000" placeholder="{{workflow.supportsAutomaticDocumentVersions?'自动生成，可指定':'版本名称'}}" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       </view>
     </view>
-    <view id="flow-field-scope" class="q-row {{!step.canWrite||form.fields.quoteId||expanded.scope?'':'has-select'}}">
+    <view id="flow-field-scope" class="q-row {{!step.canWrite||form.fields.quoteId||expanded.scope?'':'has-select'}} {{validationError&&missingTarget==='flow-field-scope'?'flow-invalid':''}}">
       <text class="q-label"><text wx:if="{{!form.fields.quoteId}}" class="field-required">★</text>报价范围</text>
       <block wx:if="{{!step.canWrite||form.fields.quoteId}}">
         <text class="q-value" bindtap="openValue" data-label="报价范围" data-value="{{form.fields.scope}}">{{form.fields.scope||'—'}}</text>
@@ -64,13 +64,13 @@
       <textarea wx:else auto-height="{{true}}" class="q-input" data-key="scope" value="{{form.fields.scope}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
     </view>
     <view class="q-pair q-date-pair">
-      <view id="flow-field-occurredOn" class="q-row has-select">
+      <view id="flow-field-occurredOn" class="q-row has-select {{validationError&&missingTarget==='flow-field-occurredOn'?'flow-invalid':''}}">
         <text class="q-label"><text class="field-required">★</text>沟通日期</text>
         <picker class="zs-select-control" mode="date" end="{{todayStr}}" data-key="occurredOn" value="{{form.occurredOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
           <view class="q-value zs-select-trigger">{{form.occurredOn||'选择日期'}}</view>
         </picker>
       </view>
-      <view id="flow-field-nextFollowOn" class="q-row has-select has-select-clear {{step.canWrite&&(form.nextFollowOn||form.overdueFollowOn)?'has-clear-value':''}}">
+      <view id="flow-field-nextFollowOn" class="q-row has-select has-select-clear {{step.canWrite&&(form.nextFollowOn||form.overdueFollowOn)?'has-clear-value':''}} {{validationError&&missingTarget==='flow-field-nextFollowOn'?'flow-invalid':''}}">
         <text class="q-label">下次跟进</text>
         <picker class="zs-select-control" mode="date" start="{{todayStr}}" data-key="nextFollowOn" value="{{form.nextFollowOn}}" bindchange="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}">
           <view class="q-value zs-select-trigger">{{form.nextFollowOn||(form.overdueFollowOn?form.overdueFollowOn+' 已逾期':'选填')}}</view>
@@ -78,7 +78,7 @@
         <button wx:if="{{step.canWrite&&(form.nextFollowOn||form.overdueFollowOn)}}" class="q-action" catchtap="clearFollowUp" aria-label="清除本步跟进日期">清除</button>
       </view>
     </view>
-    <view id="flow-field-result" class="q-row {{step.canWrite&&!expanded.result?'has-select':''}}">
+    <view id="flow-field-result" class="q-row {{step.canWrite&&!expanded.result?'has-select':''}} {{validationError&&missingTarget==='flow-field-result'?'flow-invalid':''}}">
       <text class="q-label"><text class="field-required">★</text>沟通结果</text>
       <block wx:if="{{form.fields.quoteId&&step.canWrite}}">
         <picker class="zs-select-control" range="{{linkedQuoteResults}}" value="{{pickerIndexes.linkedResult}}" bindchange="pickQuoteResult">
@@ -95,7 +95,7 @@
         <textarea wx:else auto-height="{{true}}" class="q-input" data-key="result" value="{{form.fields.result}}" maxlength="1000" placeholder="填写" bindinput="input" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       </block>
     </view>
-    <view id="flow-field-communicated" class="q-row">
+    <view id="flow-field-communicated" class="q-row {{validationError&&missingTarget==='flow-field-communicated'?'flow-invalid':''}}">
       <text class="q-label"><text class="field-required">★</text>已向客户说明</text>
       <switch wx:if="{{step.canWrite&&!form.fields.quoteId}}" data-key="communicated" checked="{{form.fields.communicated}}" bindchange="toggle" color="#82522e" disabled="{{!step.canWrite||busy||uploading||uncertain||conflict}}"/>
       <text wx:else class="q-value">{{form.fields.communicated?'是':'否'}}</text>

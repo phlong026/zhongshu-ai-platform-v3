@@ -207,7 +207,7 @@ Page({
       step: { ...step, completeLabel: destination, canReadEngineering: this.canReadEngineering() }, form, fields, readyToFinish: model.readyToFinish(code, form, this.data.workflow), facts: model.facts(step, this.data.workflow), dirty: !!draft,
       invitation: code === 'INVITATION' ? model.invitationView(step, this.data.workflow, Date.now(), step.canWrite ? form : null) : null,
       fullValue:'', conflict: !!draft && draft.revision !== this.data.workflow.revision, showHistory: false, activeRecord: null,
-      quoteOptions: [], quotesLoading: false, quotesError: '', error: '' });
+      quoteOptions: [], quotesLoading: false, quotesError: '', error: '', validationError:false });
     if (this._quoteOriginalRequest) {
       this.clearQuoteOriginals();
       if (this.data.quoteDialog === 'originals') this.loadQuoteOriginals();
@@ -278,6 +278,7 @@ Page({
       model.houseSelection.update(previous, form);
       if (confirmedChoice && !model.houseSelection.isCustom(form)) {
         form.fields.confirmed = true;
+        form.fields.selectionResult = '客户已确认方案';
         if (!form.occurredOn) form.occurredOn=today();
       }
     }
@@ -292,7 +293,7 @@ Page({
     if (dirty) this._drafts[this.selectedCode] = { ...this._drafts[this.selectedCode], form: clone(form), revision: this._formRevision, expectedFollowOn: this._expectedFollowOn };
     else delete this._drafts[this.selectedCode];
     this.setData({ form, completionIssues:model.completionIssues(this.selectedCode,form,this.data.workflow), quoteMaterials:this.selectedCode==='QUOTATION'?model.quotationMaterials(form,this.data.workflow):null,
-      invitation, fields: model.fieldRows(this.selectedCode, form), pickerIndexes:pickerIndexes(this.selectedCode,form,this.data.quoteOptions), readyToFinish: model.readyToFinish(this.selectedCode, form, this.data.workflow), dirty, error: '' });
+      invitation, fields: model.fieldRows(this.selectedCode, form), pickerIndexes:pickerIndexes(this.selectedCode,form,this.data.quoteOptions), readyToFinish: model.readyToFinish(this.selectedCode, form, this.data.workflow), dirty, error: '', validationError:false });
   },
   input(event) {
     if (!this.editable()) return;
@@ -339,8 +340,12 @@ Page({
   locateMissing(event) {
     if (!this.editable()) return;
     const key=event.currentTarget.dataset.key;
-    if (!this.data.completionIssues.some(item=>item.key===key)) return;
-    this.setData({missingTarget:''},()=>this.setData({missingTarget:'flow-field-'+key}));
+    const issue=this.data.completionIssues.find(item=>item.key===key);
+    if (issue) this.focusMissing(key,'请补充'+issue.label);
+  },
+  focusMissing(key,message) {
+    this.setData({missingTarget:'',error:message,validationError:true},()=>this.setData({missingTarget:'flow-field-'+key}));
+    wx.showToast({title:message,icon:'none'});
   },
   pickFeedback(event) {
     if (!this.editable()) return;
@@ -523,19 +528,25 @@ Page({
     if (!this.editable() || this.data.uploadFailed) return;
     const action = event?.currentTarget?.dataset?.action === 'complete' ? 'complete' : 'save';
     const invitation = this.data.invitation;
+    if (this.data.correcting && (!this.data.correctionReason.trim() || this.data.correctionReason.trim().length>1000)) {
+      return this.focusMissing('correctionReason','请填写 1 至 1000 字的更正原因');
+    }
     if (this.selectedCode === 'INVITATION') {
-      if (action === 'complete' && invitation.hint) return this.setData({error:invitation.hint});
-      if (action === 'save' && invitation.partialAppointment) return this.setData({error:invitation.hint});
+      if (action === 'save' && invitation.partialAppointment) return this.focusMissing('appointmentAt',invitation.hint);
       if (action === 'save' && !this.data.correcting && !invitation.canSave) return;
     }
     if (action === 'complete' && this.selectedCode === 'QUOTATION' && this.data.workflow.supportsDirectEngineeringHandover === true) {
       const materials=model.quotationMaterials(this.data.form,this.data.workflow);
       if (!materials.hasDesign || !materials.hasQuote) {
         const missing=[!materials.hasDesign && '设计文件', !materials.hasQuote && '报价文件'].filter(Boolean).join('和');
-        return this.setData({error: materials.duplicated ? '设计文件与报价文件须分别上传' : '请先上传'+missing});
+        return this.focusMissing(!materials.hasDesign?'designFile':'quoteFile', materials.duplicated ? '设计文件与报价文件须分别上传' : '请先上传'+missing);
       }
     }
-    if (this.data.form.nextFollowOn && this.data.form.nextFollowOn < today()) return this.setData({ error: '下次跟进日期不能早于今天' });
+    if (action === 'complete') {
+      const issue=model.completionIssues(this.selectedCode,this.data.form,this.data.workflow)[0];
+      if (issue) return this.focusMissing(issue.key,issue.key==='nextFollowOn'?'下次跟进日期不能早于今天':invitation?.hint||'请补充'+issue.label);
+    }
+    if (this.data.form.nextFollowOn && this.data.form.nextFollowOn < today()) return this.focusMissing('nextFollowOn','下次跟进日期不能早于今天');
     try {
       const save = model.payload(this.selectedCode, this.data.form, this._formRevision, this.data.workflow);
       // 客户跟进可独立改约或显式清空而不改变八步 revision，比较初次显示的日期，不覆盖其他人的改约。
@@ -549,7 +560,6 @@ Page({
       const command = { scope: this._scope, code: this.selectedCode, action };
       if (this.data.correcting) {
         const reason = this.data.correctionReason.trim();
-        if (!reason || reason.length > 1000) return this.setData({ error: '请填写 1 至 1000 字的更正原因' });
         if (this.data.workflow.supportsAtomicCorrection === true) {
           this._pending = { ...command, stage: 'correct', body: { reason, save, complete: action === 'complete' }, key: commandKey('workflow-correct') };
         } else {
@@ -565,7 +575,7 @@ Page({
     const pending = this._pending;
     if (!pending || this.data.busy || !this.alive(pending.scope)) return;
     this._request = null; this._historyRequest = null;
-    this.setData({ busy: true, uncertain: false, refreshing: false, historyLoading: false, error: '' });
+    this.setData({ busy: true, uncertain: false, refreshing: false, historyLoading: false, error: '',validationError:false });
     try {
       let result;
       if (pending.stage === 'legacyCorrection' || pending.stage === 'restoreSkipped') {
@@ -634,11 +644,11 @@ Page({
   pickSkipReason(event) {
     if (this.editable() && this.data.skipMode) {
       const skipReasonIndex=Number(event.detail.value);
-      this.setData({skipReasonIndex,skipReason:this.data.skipReasons[skipReasonIndex]||''});
+      this.setData({skipReasonIndex,skipReason:this.data.skipReasons[skipReasonIndex]||'',error:'',validationError:false});
     }
   },
   inputSkipOther(event) {
-    if (this.editable() && this.data.skipMode) this.setData({ skipOther: String(event.detail.value || '') });
+    if (this.editable() && this.data.skipMode) this.setData({ skipOther: String(event.detail.value || ''),error:'',validationError:false });
   },
   skipVisit() {
     if (this.selectedCode !== 'SITE_VISIT' || !this.editable() || this.journeyLocked()) return;
@@ -646,7 +656,7 @@ Page({
     const savedScope = this._scope, revision = this.data.workflow.revision;
     if (this.data.skipMode) {
       const reason = (this.data.skipReason === '其他' ? this.data.skipOther : this.data.skipReason || '').trim();
-      if (!reason || reason.length > 1000) return this.setData({ error: '请选择或填写跳过原因' });
+      if (!reason || reason.length > 1000) return this.focusMissing(this.data.skipReason==='其他'?'skipOther':'skipReason','请选择或填写跳过原因');
       this._pending = { scope: savedScope, code: 'SITE_VISIT', stage: 'skip', body: { revision, reason }, key: commandKey('workflow-visit-skip') };
       return this.runPending();
     }
@@ -693,7 +703,7 @@ Page({
     const draft = this._drafts[this.selectedCode];
     if (!draft) return;
     draft.correctionReason = String(event.detail.value || '');
-    this.setData({ correctionReason: draft.correctionReason, error: '' });
+    this.setData({ correctionReason: draft.correctionReason, error: '',validationError:false });
   },
   cancelCorrection() {
     if (!this.alive() || !this.data.correcting || this.journeyLocked()) return;
@@ -703,7 +713,7 @@ Page({
   restoreSkipped() {
     if (!this.alive() || !this.data.legacySkipped || this.journeyLocked() || this.data.conflict) return;
     const reason = this.data.correctionReason.trim();
-    if (!reason || reason.length > 1000) return this.setData({ error: '请填写 1 至 1000 字的更正原因' });
+    if (!reason || reason.length > 1000) return this.focusMissing('correctionReason','请填写 1 至 1000 字的更正原因');
     this._pending = {scope:this._scope, code:this.selectedCode, stage:'restoreSkipped', body:{revision:this._formRevision,reason}, key:commandKey('workflow-reopen')};
     return this.runPending();
   },

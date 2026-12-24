@@ -11,7 +11,7 @@ function signature(value) {
   return JSON.stringify(LEVELS.map(level=>value[level.key]||'').concat(value.regionCode||''));
 }
 Component({
-  properties:{value:{type:Object,value:{},observer:'syncValue'},disabled:Boolean,required:Boolean},
+  properties:{value:{type:Object,value:{},observer:'syncValue'},disabled:Boolean,required:Boolean,invalidKey:String},
   data:{rows:[],error:'',manualVillage:false},
   lifetimes:{
     attached(){this._ready=true;this._cache={};this.syncValue(this.data.value);},
@@ -75,6 +75,7 @@ Component({
     focus(){this.triggerEvent('fieldfocus',{manual:true});},
     blur(){this.triggerEvent('fieldblur');},
     measureManualField(callback){this.createSelectorQuery().select('.address-manual').boundingClientRect(callback).exec();},
+    measureRequiredField(key,callback){this.createSelectorQuery().select('#address-required-'+(key==='village'&&this.data.manualVillage?'manual':key)).boundingClientRect(callback).exec();},
     retry(){this.load(this.data.value||{});}
   }
 });

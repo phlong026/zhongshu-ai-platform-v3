@@ -53,13 +53,13 @@ function harness(options = {}) {
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Page: value => definition = value,
     require: name => name in mocks ? mocks[name] : real(name), console,
     getCurrentPages: () => options.stack || [],
-    wx: { showToast: value => h.toasts.push(value), showModal: value => h.modal = value,
+    wx: { pageScrollTo: value => h.scroll = value.selector, showToast: value => h.toasts.push(value), showModal: value => h.modal = value,
       chooseMessageFile: value => h.selectedFile = value, chooseMedia: value => h.selectedPhoto = value,
       getFileSystemManager: () => ({ access: value => h.access ? h.access(value) : value.success() }),
       previewImage: value => h.previews.push({ type: 'image', value }),
       openDocument: value => h.previews.push({ type: 'document', value }) }
   }, { filename: file });
-  const page = h.page = { ...definition, data: copy(definition.data), setData(patch) { Object.assign(this.data, copy(patch)); } };
+  const page = h.page = { ...definition, data: copy(definition.data), setData(patch, done) { Object.assign(this.data, copy(patch)); done?.(); } };
   page.onLoad(options.route || (options.create ? { customerId: '42' } : { contractId: '91' }));
   h.open = () => page.onShow(); h.callsFor = name => h.calls.filter(call => call.name === name);
   h.switchSession = (next = {}) => { generation += 1; post = { ...post, postId: String(7 + generation), ...next }; };
@@ -158,11 +158,11 @@ test('创建合同按任意期数提交统一比例，保留需求引用且不�
   h.page.input(event('ratio', '30', 'new-1')); h.page.addRow();
   h.page.input(event('ratio', '70', 'new-2')); h.page.input(event('label', '主体封顶款', 'new-2'));
   h.page.trigger({ currentTarget: { dataset: { row: 'new-2' } }, detail: { value: '2' } });
-  h.page.input(event('nodeIndex', '3', 'new-2')); await h.page.submit();
+  await h.page.submit();
   const body = h.callsFor('create')[0].args[0];
   assert.equal(body.customerId, '42'); assert.equal(body.requirementId, '31'); assert.equal(body.totalCents, 10000);
   assert.deepEqual(body.paymentStages.map(s => [s.stageId, s.ratioBps]), [[null, 3000], [null, 7000]]);
-  assert.equal(body.paymentStages[1].trigger, 'NODE_COMPLETED'); assert.equal(body.paymentStages[1].nodeIndex, 3);
+  assert.equal(body.paymentStages[1].trigger, 'ON_TOPPING'); assert.equal(body.paymentStages[1].nodeIndex, null);
   assert.ok(['signAfterCents', 'baseDoneCents', 'capDoneCents'].every(key => !(key in body)));
   assert.equal(h.page.data.editing, false); assert.equal(h.page.contractId, '91');
 });
@@ -357,7 +357,7 @@ test('原基础/封顶条件可保留或改新条件，新增节点不能选择�
   await h.page.submit(); assert.equal(h.callsFor('save')[0].args[1].stages[1].trigger, 'LEGACY_TOPPING');
   h.edit(); h.page.trigger({ currentTarget: { dataset: { row: '900719925474099991' } }, detail: { value: '2' } });
   h.page.input(event('nodeIndex', '3', '900719925474099991')); h.page.addRow();
-  assert.equal(h.page.data.summary.rows.at(-1).triggerChoices.length, 6);
+  assert.equal(h.page.data.summary.rows.at(-1).triggerChoices.length, 4);
   h.state.stages[1].amountCents = 0; await h.page.load({ replace: true }); h.edit();
   assert.equal(h.page.data.form.rows[1].amount, '0.00'); assert.equal(h.page.data.form.rows[1].ratio, ''); assert.equal(h.page.data.summary.valid, false);
   assert.ok(h.nodes().some(n => n.text?.includes('原计划未约定此期金额')));
@@ -420,7 +420,7 @@ test('原合同页新建与已有计划入口均指向动态页，保留原需�
 
 test('业务员返回空地图权限时仍可保存客户草案，说明必填且不创建合同', async () => {
   const h = harness({ role: 'sales', permissions: [], route: { customerId: '42', draft: '1' } }); await h.open();
-  assert.deepEqual(h.calls.map(c => c.name), ['draft']); assert.equal(h.page.data.drafting, true);
+  assert.deepEqual(h.calls.map(c => c.name), ['draft', 'workflow']); assert.equal(h.page.data.drafting, true);
   assert.equal(h.page.data.creating, false); assert.equal(h.page.data.form.total, '');
   assert.equal(h.nodes().some(n => n.attrs?.['data-key'] === 'signedDate'), false);
   assert.equal(h.nodes().some(n => n.attrs?.bindtap === 'toggleHistory'), false);
@@ -677,7 +677,12 @@ test('07 只有客户编号时续办当前待签合同，原计划和金额无�
 test('07 首次创建及签约响应丢失，两个命令各自重用原请求且签约只使用已确认版本', async () => {
   let creates=0, signs=0;
   const h = harness({ role:'sales', route: signingRoute, api:{
-    create: async () => { if (++creates===1) throw {code:-1}; return {contractId:'91',revision:1,confirmedRevision:1,status:'WAIT_SIGN'}; },
+    create: async body => {
+      if (++creates===1) throw {code:-1};
+      h.state.contract.revision=1;
+      h.state.stages=body.paymentStages.map((row,i)=>({...row, stageId:String(i+1),amountCents:row.ratioBps}));
+      return {contractId:'91',revision:1,confirmedRevision:1,status:'WAIT_SIGN'};
+    },
     sign: async (id,body) => { if (++signs===1) throw {code:-1}; return signed(body); }
   } });
   await h.open(); fillNewPlan(h); attachSignature(h); await h.page.submitSignature();
@@ -763,4 +768,112 @@ test('空签订日期只用今日定位日历，取消不回填，确认后才�
   assert.equal(h.page.data.signatureDate,''); assert.equal(h.page.data.signatureDirty,false);
   h.page.setSignatureDate({detail:{value:'2026-12-03'}});
   assert.equal(h.page.data.signatureDate,'2026-12-03'); assert.equal(h.page.data.signatureDirty,true);
+});
+
+const quoteWorkflow = async () => ({ customerId: '42', companyId: '9', customerName: '本店客户',
+  steps: [{code: 'QUOTATION', status: 'COMPLETED', fields: {amountCents: '120000000'}}] });
+test('草案和签约共用四个付款节点，带入正式报价三期，插入开工保留原比例', async () => {
+  for (const route of [signingRoute, {customerId:'42',draft:'1'}]) {
+    const h = harness({role:'sales',route,api:{workflow:quoteWorkflow}}); await h.open();
+    const p = h.page;
+    assert.equal(p.data.form.total,'1200000.00');
+    assert.deepEqual(copy(p.data.summary.rows[0].triggerChoices.map(t=>t.label)),['合同签约','工程开工','主体封顶','整房交付']);
+    assert.deepEqual(copy(p.data.summary.rows.map(r=>[r.label,r.amountText])),[['合同签约','360000.00'],['主体封顶','480000.00'],['整房交付','360000.00']]);
+    p.addRow();
+    assert.deepEqual(copy(p.data.form.rows.map(r=>[r.trigger,r.ratio])),[['ON_SIGN','30'],['ON_START',''],['ON_TOPPING','40'],['ON_FINISH','30']]);
+    p.input(event('ratio','10',p.data.form.rows[1].key)); p.input(event('ratio','20',p.data.form.rows[0].key));
+    assert.equal(p.data.summary.valid,true);
+    assert.ok(!h.nodes().some(n=>n.attrs?.['data-key']==='nodeIndex'));
+    assert.equal(h.callsFor('create').length,0);
+  }
+});
+test('付款未填全时金额按实际比例预览，末期仅在恰好100%补分', () => {
+  const form=model.initial(120000000,true); form.mode='RATIO'; form.rows.length=1; form.rows[0].ratio='30';
+  assert.equal(model.preview(form).rows[0].amountText,'360000.00');
+  form.total=''; form.rows[0].ratio='100';
+  assert.doesNotMatch(model.preview(form).balanceText,/已分配/);
+});
+function located(h,field) {
+  assert.equal(h.scroll,'#plan-'+field);
+  assert.ok(h.nodes().some(n=>n.attrs?.id==='plan-'+field),field+' 必须可见');
+  assert.equal(h.nodes().filter(n=>n.attrs?.bindtap==='reloadLatest').length,0);
+}
+test('下一步展开首个漏填项，保留所有分期和凭证且没有载入最新入口', async () => {
+  const h=harness({role:'sales',route:signingRoute}); await h.open(); const p=h.page;
+  assert.equal(p.data.panel,'payment'); await p.nextStep(); located(h,'total');
+  p.input(event('total','1200000')); p.input(event('ratio','',p.data.form.rows[1].key));
+  await p.nextStep(); located(h,'value-1'); assert.equal(h.callsFor('create').length,0);
+  p.input(event('ratio','40',p.data.form.rows[1].key));
+  await p.submitSignature(); located(h,'signedDate'); p.reloadLatest(); assert.equal(h.modal,undefined);
+  p.setSignatureDate({detail:{value:'2026-11-20'}}); await p.submitSignature(); located(h,'asset');
+  assert.equal(p.data.form.rows.length,3); assert.equal(p.data.form.total,'1200000');
+  const draft=harness({role:'sales',route:{draft:'1',customerId:'42'},api:{workflow:quoteWorkflow}});
+  await draft.open(); await draft.page.submit(); located(draft,'reason');
+});
+test('下一步先保存待签合同，返回再继续不重建，日期数组正常确认',async()=>{
+  const h=harness({role:'sales',route:signingRoute,api:{workflow:quoteWorkflow,
+    create:async body=>{
+      h.state.contract={...h.state.contract,totalCents:body.totalCents,revision:1};
+      h.state.stages=body.paymentStages.map((r,i)=>({...r,stageId:String(i+100),sequence:i+1,amountCents:model.ratioAmount(body.totalCents,r.ratioBps)}));
+      return {contractId:'91',revision:1,confirmedRevision:1,status:'WAIT_SIGN'};
+    }, sign:async(id,body)=>({...signed(body),signedDate:[2026,11,20]})}});
+  await h.open(); const p=h.page; await p.nextStep();
+  assert.equal(p.data.panel,'signature'); assert.equal(p.data.context.revision,1); assert.equal(h.callsFor('sign').length,0);
+  p.onHide(); await h.open(); p.switchPanel(tap({panel:'payment'})); await p.nextStep();
+  assert.equal(h.callsFor('create').length,1); assert.equal(h.callsFor('save').length,0);
+  attachSignature(h); const reads=h.callsFor('get').length; await p.submitSignature();
+  assert.deepEqual(h.navigations,[{handover:'42'}]); assert.equal(h.callsFor('get').length,reads);
+});
+test('签约响应丢失仅查原合同一次，逐项核对版本、日期、原件和分期，真实差异只提示一次',async()=>{
+  for(const mismatch of ['', 'asset','date','customer','revision','version','stage','amount']){
+    const h=harness({role:'sales',route:{...signingRoute,contractId:'91'},api:{sign:async(id,body)=>{
+      Object.assign(h.state.contract,{status:'SIGNED',revision:4,signedDate:[2026,11,20],assetId:body.assetId},
+        {asset:{assetId:'99'},date:{signedDate:'2026-11-21'},customer:{customerId:'99'},revision:{revision:5},version:{paymentPlanVersion:2},amount:{totalCents:12000}}[mismatch]);
+      if(mismatch==='stage') h.state.stages[0].trigger='ON_START';
+      throw {code:-1};
+    }}});
+    await h.open(); attachSignature(h); await h.page.submitSignature();
+    assert.equal(h.callsFor('sign').length,1); assert.equal(h.callsFor('get').length,2);
+    assert.equal(h.navigations.length,mismatch?0:1,mismatch);
+    if(mismatch && mismatch!=='customer'){
+      assert.equal(h.page.data.conflict,true,mismatch);
+      assert.equal(h.nodes().filter(n=>n.attrs?.bindtap==='reloadLatest').length,1);
+    }
+  }
+});
+
+test('填写中遇到别处新建的待签合同先保留本页输入，明确选择后才替换', async () => {
+  const h = harness({role:'sales',route:signingRoute}); await h.open();
+  h.page.input(event('total', '1200000'));
+  h.overrides.prepare = async () => ({contracts:[h.state]});
+  h.page.onHide(); await h.open();
+  assert.equal(h.page.data.form.total,'1200000'); assert.equal(h.page.data.conflict,true);
+  assert.equal(h.nodes().filter(n=>n.attrs?.bindtap==='reloadLatest').length,1);
+  h.page.reloadLatest(); h.modal.success({confirm:false});
+  assert.equal(h.page.data.form.rows.length,3);
+  h.page.reloadLatest(); h.modal.success({confirm:true}); await tick();
+  assert.equal(h.page.data.form.total,'100.00'); assert.equal(h.page.data.conflict,false);
+});
+test('待签分期调整缺少原因时下一步保留三期并定位原因', async () => {
+  const h = harness({role:'sales',route:{...signingRoute,contractId:'91'}}); await h.open();
+  h.page.addRow(); h.page.input(event('amount','50',h.page.data.form.rows[0].key));
+  h.page.input(event('amount','10',h.page.data.form.rows[1].key));
+  await h.page.nextStep(); located(h,'reason'); assert.equal(h.callsFor('save').length,0);
+  assert.equal(h.page.data.form.rows.length,3);
+});
+
+test('老合同的完工款不能因查看或调整其他期而自动变成交付后支付', async () => {
+  const h = harness({role:'sales',route:{...signingRoute,contractId:'91'}});
+  h.state.stages[1].afterDelivery=false;
+  await h.open(); const p=h.page;
+  assert.equal(p.data.summary.rows[1].triggerLabel, '工程完工（原约定）');
+  assert.equal(p.data.summary.rows[1].afterDelivery, false);
+  p.input(event('reason','只调整说明'));
+  const body = model.payload(p.data.form, {contractId:'91',revision:3});
+  assert.equal(body.stages[1].afterDelivery,false);
+  assert.equal(model.samePlan(p.data.form,model.detail(h.state,'91','9').form),true);
+  const r=p.data.summary.rows[1];
+  p.trigger(event('trigger',String(r.triggerChoices.findIndex(t=>t.label==='整房交付')),r.key));
+  assert.equal(p.data.summary.rows[1].afterDelivery,true);
+  assert.equal(model.samePlan(p.data.form,model.detail(h.state,'91','9').form),false);
 });

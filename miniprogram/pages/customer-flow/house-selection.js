@@ -22,8 +22,14 @@ function update(previous, next) {
     return;
   }
   if (!isCustom(next)) {
-    if (previous.fields.confirmed && (['versionLabel', 'selectionResult', 'referenceCaseId'].some(key => previous.fields[key] !== next.fields[key])
+    if (previous.fields.confirmed !== next.fields.confirmed) {
+      if (next.fields.confirmed && ['', '待客户确认', '需要调整方案'].includes(next.fields.selectionResult)) {
+        next.fields.selectionResult = '客户已确认方案';
+      }
+    } else if (previous.fields.confirmed && (['versionLabel', 'selectionResult', 'referenceCaseId'].some(key => previous.fields[key] !== next.fields[key])
         || JSON.stringify(previous.attachments) !== JSON.stringify(next.attachments))) next.fields.confirmed = false;
+    if (!next.fields.confirmed && next.fields.selectionResult === '客户已确认方案') next.fields.selectionResult = '待客户确认';
+    if (next.fields.confirmed && !next.occurredOn) next.occurredOn = day(Date.now());
     return;
   }
   if (previous.fields.confirmed && previous.fields.customDirection.trim() !== next.fields.customDirection.trim()) {
