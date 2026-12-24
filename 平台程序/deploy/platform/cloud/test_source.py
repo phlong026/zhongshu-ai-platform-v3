@@ -117,47 +117,62 @@ class Origin(unittest.TestCase):
                            {"display_title":f"V3 queue 7 {branch} {'e'*40}"}):
                 self.assertIsNone(src.request(dict(row,**change),F,B))
 
+    def test_unified_marker_rejects_legacy_split_permissions(self):
+        row = dict(id=77, head_sha=F, run_attempt=1, event="workflow_run")
+        self.api.listing.side_effect = None
+        jobs = [dict(name=name, status="completed", conclusion=conclusion, run_id=77, head_sha=F,
+                     run_attempt=1) for name, conclusion in
+                (("check", "success"), ("auto-release", "success"), ("approve", "skipped"))]
+        self.api.listing.return_value = jobs
+        self.assertTrue(src.queue_job(self.api, row, "deploy"))
+        self.assertTrue(src.queue_job(self.api, row, "wechat"))
+        for name in ("auto-deploy", "auto-wechat"):
+            self.api.listing.return_value = [jobs[0], dict(jobs[1], name=name), jobs[2]]
+            self.assertFalse(src.queue_job(self.api, row, "deploy"))
+
     def test_auto_marker_requires_exact_first_attempt_job_set(self):
         row = dict(id=77, head_sha=F, run_attempt=1, event="workflow_run")
         jobs = [dict(name=name, status="completed", conclusion=conclusion, run_id=77, head_sha=F,
                      run_attempt=1) for name, conclusion in
-                (("check", "success"), ("auto-deploy", "success"), ("auto-wechat", "skipped"), ("approve", "skipped"))]
+                (("check", "success"), ("auto-release", "success"), ("approve", "skipped"))]
         self.api.listing.side_effect = None
         self.api.listing.return_value = jobs
-        self.assertTrue(src.auto_job(self.api, row, "deploy"))
+        self.assertTrue(src.queue_job(self.api, row, "deploy"))
         self.api.listing.assert_called_once_with("actions/runs/77/attempts/1/jobs", "jobs")
         for change in (dict(run_attempt=2), dict(event="workflow_dispatch")):
-            self.assertFalse(src.auto_job(self.api, dict(row, **change), "deploy"))
+            self.assertFalse(src.queue_job(self.api, dict(row, **change), "deploy"))
         for change in (dict(run_attempt=2), dict(run_id=23), dict(head_sha=B), dict(status="waiting"),
                        dict(conclusion="skipped"), dict(name="check"), dict(name="auto-display")):
             with self.subTest(change=change):
                 self.api.listing.return_value = [jobs[0], dict(jobs[1], **change), *jobs[2:]]
-                self.assertFalse(src.auto_job(self.api, row, "deploy"))
-        for invalid in (jobs[:2], jobs + jobs[:1], [*jobs[:2], dict(jobs[2], conclusion="success"), jobs[3]],
+                self.assertFalse(src.queue_job(self.api, row, "deploy"))
+        for invalid in (jobs[:2], jobs + jobs[:1], [*jobs[:2], dict(jobs[2], conclusion="success")],
                         [dict(jobs[0], conclusion="failure"), *jobs[1:]]):
             self.api.listing.return_value = invalid
-            self.assertFalse(src.auto_job(self.api, row, "deploy"))
+            self.assertFalse(src.queue_job(self.api, row, "deploy"))
 
         self.api.listing.return_value = jobs
-        self.assertFalse(src.auto_job(self.api, row, "wechat"))
-        wechat = [jobs[0], dict(jobs[1], conclusion="skipped"), dict(jobs[2], conclusion="success"), jobs[3]]
-        self.api.listing.return_value = wechat
-        self.assertTrue(src.auto_job(self.api, row, "wechat"))
-        self.assertFalse(src.auto_job(self.api, row, "deploy"))
-        self.assertFalse(src.auto_job(self.api, row, "combined"))
-        self.api.listing.return_value = [*wechat[:3], dict(jobs[3], conclusion="success")]
-        self.assertFalse(src.auto_job(self.api, row, "wechat"))
+        self.assertFalse(src.queue_job(self.api, row, "combined"))
+        self.assertFalse(src.queue_job(self.api, row, "deploy", schema_approved=True))
+        self.api.listing.return_value = [jobs[0], dict(jobs[1], conclusion="skipped"),
+                                         dict(jobs[2], conclusion="success")]
+        self.assertTrue(src.queue_job(self.api, row, "deploy", schema_approved=True))
+        self.assertFalse(src.queue_job(self.api, row, "wechat", schema_approved=True))
 
-    def test_entire_pending_backend_history_must_be_merged_prs(self):
+    def test_entire_pending_history_must_be_merged_prs_on_the_correct_branch(self):
         first = dict(ref="refs/heads/backend-main", after=B, before="c"*40, activity_type="pr_merge")
         second = dict(first, after="c"*40, before=F)
         self.api.get.side_effect = None
         self.api.get.return_value = [first, second]
-        self.assertTrue(src.merged_backend(self.api, F, B))
+        self.assertTrue(src.merged_prs(self.api, "backend-main", F, B))
+        self.assertFalse(src.merged_prs(self.api, "main", F, B))
+        self.api.get.return_value = [dict(row, ref="refs/heads/main") for row in (first, second)]
+        self.assertTrue(src.merged_prs(self.api, "main", F, B))
+        self.api.get.assert_called_with("activity?ref=main&per_page=100")
         for rows in ([], [first], [dict(first, after=F)], [first, dict(second, activity_type="push")],
                      [dict(first, ref="refs/heads/main"), second], [first, dict(second, after=B)]):
             self.api.get.return_value = rows
-            self.assertFalse(src.merged_backend(self.api, F, B))
+            self.assertFalse(src.merged_prs(self.api, "backend-main", F, B))
 
     def test_wechat_artifact_must_belong_to_the_request_and_be_unique(self):
         item = dict(self.artifact, name="wechat-source", workflow_run={"id":77, "head_sha":F})
