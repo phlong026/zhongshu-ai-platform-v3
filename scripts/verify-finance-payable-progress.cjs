@@ -125,6 +125,32 @@ test('payable progress derives exact net paid without relying on paidCents from 
   ]);
 });
 
+test('报销仅冲减原垫付款的有效员工退回，不随报销单数反复核对退款', () => {
+  const payment = { id: 7, payableId: 'A', status: '已核实', fundingType: 'EMPLOYEE', amountCents: 900 };
+  const bill = { id: 'r7', sourceType: 'reimbursement', sourceRef: '7', totalCents: 900, status: '进行中' };
+  const refund = { paymentId: '7', status: '已核实', refundDirection: 'expense', fundingType: 'EMPLOYEE', amountCents: 80 };
+  const payments = [payment, { ...payment, id: '8' }, { ...payment, id: '9', deleted: true }];
+  const bills = [bill, { ...bill, id: 'r8', sourceRef: '8' }, { ...bill, id: 'r9', sourceRef: '9' },
+    { ...bill, id: 'void', status: '已作废' }];
+  let checks = 0;
+  const refunds = [refund, { ...refund, amountCents: 20 }, { ...refund, paymentId: 8 },
+    { ...refund, replaced_by_id: 'f2' }, { ...refund, status: '已作废' },
+    { ...refund, fundingType: 'COMPANY' }, { ...refund, refundDirection: 'client' }]
+    .map(row => ({ ...row, get status() { checks++; return row.status; } }));
+  const rows = platformFinance().payableProgress(bills, payments, refunds);
+  assert.deepEqual(rows.map(row => row.remainingCents), [800, 820, 0, 0]);
+  assert.ok(checks <= refunds.length, '应在遍历退款时同时核对员工退回');
+});
+
+test('同一垫付款多次退回时按已校验的分值累计', () => {
+  const bill = { id: 'r', sourceType: 'reimbursement', sourceRef: 'p', totalCents: 900, status: '进行中' };
+  const payment = { id: 'p', payableId: 'a', status: '已核实', fundingType: 'EMPLOYEE', amountCents: 900 };
+  const refunds = ['80', '20'].map(amountCents => ({
+    paymentId: 'p', status: '已核实', refundDirection: 'expense', fundingType: 'EMPLOYEE', amountCents
+  }));
+  assert.equal(platformFinance().payableProgress([bill], [payment], refunds)[0].remainingCents, 800);
+});
+
 test('no payment remains payable, full linked payment closes it, and unrelated facts never cross payable ids', () => {
   const PF = platformFinance();
   const payable = [{ id: '9007199254740991', status: '进行中', totalCents: 21000 }];

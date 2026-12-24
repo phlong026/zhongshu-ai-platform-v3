@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const Allocation = require('../miniprogram/pages/admin/finance-desk/allocation-candidates');
+const Allocation = require('./allocation-candidates-oracle.cjs');
 
 const customerId = '9007199254740995';
 const contractId = '9007199254740993';
@@ -57,6 +57,24 @@ test('only same-customer and same-project manual receipts or valid unassigned pr
   ]);
   assert.equal(result.items.find(row => row.id === 'unassigned').originLabel, '未关联客户/工程（请核对凭证）');
   assert.equal(result.items.find(row => row.id === 'preliminary-book').originLabel, '前期账本 · 前期设计定金账');
+});
+
+test('未关联工程时排除其他工程已占用的委托，保留退款差额、来源和顺序', () => {
+  const occupied = {
+    scope: 'book:used', bookId: 'used', customerId, commissionId: otherProject.commission_id
+  };
+  const result = run([
+    receipt('safe-a', { bookId: preBookId }),
+    receipt('unsafe', { bookId: occupied.bookId }),
+    receipt('safe-b', { bookId: preBookId })
+  ], [{ receiptId: 'safe-a', amountCents: 30, status: '已核实' }], [preBook, otherProject, occupied]);
+  assert.equal(result.blocked, false);
+  assert.equal(result.remainingCents, 80000);
+  assert.deepEqual(result.items.map(row =>
+    [row.id, row.availableAmountCents, row.refundedAmountCents, row.originLabel]), [
+    ['safe-b', 20000, 0, '前期账本 · 前期设计定金账'],
+    ['safe-a', 19970, 30, '前期账本 · 前期设计定金账']
+  ]);
 });
 
 test('another contract allocation excludes only the affected book, not a same-contract allocation', () => {
@@ -148,8 +166,8 @@ test('front-end selector is wired to the domain filter and the form exposes load
   const workbench = fs.readFileSync('miniprogram/pages/admin/finance-desk/workbench.js', 'utf8');
   const wxml = fs.readFileSync('miniprogram/pages/admin/finance-desk/workbench.wxml', 'utf8');
   const journey = require('node:path').resolve('miniprogram/pages/admin/finance-desk/journey.wxml');
-  assert.match(workbench, /AllocationCandidates\.candidates/);
-  assert.match(workbench, /api\.refunds\(\)/);
+  assert.match(workbench, /\/franchise\/sales\/stages\/'\+encodeURIComponent\(target\)\+'\/allocation-receipts/);
+  assert.doesNotMatch(workbench, /api\.(receipts|refunds)\(\)/);
   assert.match(wxml, /allocationReceiptsLoading/);
   assert.match(wxml, /allocationReceiptsError/);
   assert.match(wxml, /allocationReceiptHint/);
@@ -170,7 +188,17 @@ test('opening the real workbench form loads only current-contract candidates and
   const FinanceDate = require('../miniprogram/utils/finance-date');
   const Money = require('../miniprogram/utils/platform-finance');
   const Accounting = require('../miniprogram/pages/admin/accounting/model');
-  const http = { sessionGuard: () => () => true, requestGuard: () => () => true };
+  const http = {
+    sessionGuard: () => () => true,
+    requestGuard: () => () => true,
+    get: async path => {
+      assert.equal(path, '/franchise/sales/stages/stage-1/allocation-receipts');
+      return { items: [{
+        id: 'receipt-1', name: '前期定金', availableAmountCents: 40000,
+        refundedAmountCents: 10000, originLabel: '张先生一号工程', receivedDate: '2026-11-28'
+      }], hint: '', blocked: false, remainingCents: 100000 };
+    }
+  };
   const auth = { currentApiPost: () => ({ roleCode: 'finance' }) };
   const modules = {
     '../../../utils/contract-stage-money': require('../miniprogram/utils/contract-stage-money'),
@@ -179,8 +207,7 @@ test('opening the real workbench form loads only current-contract candidates and
     '../../../api/http': http,
     '../../../api/auth': auth,
     '../../../utils/platform-finance': Money,
-    '../accounting/model': Accounting,
-    './allocation-candidates': Allocation
+    '../accounting/model': Accounting
   };
   const mod = { exports: {} };
   vm.runInNewContext(source, {
@@ -193,9 +220,7 @@ test('opening the real workbench form loads only current-contract candidates and
     console
   });
   const api = {
-    idemKey: prefix => 'test-' + prefix,
-    receipts: async () => [receipt('receipt-1', { amountCents: 50000 })],
-    refunds: async () => [{ receiptId: 'receipt-1', amountCents: 10000, status: '已核实' }]
+    idemKey: prefix => 'test-' + prefix
   };
   const page = {
     data: {

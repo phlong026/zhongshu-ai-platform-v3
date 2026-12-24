@@ -241,7 +241,8 @@ module.exports = function attach(page, financeApi, PF) {
   const correctionReason = '更正重登';
   const recoveryReceipt = (receipts, id) => id != null && (receipts || []).some(r =>
     String(r.id) === String(id) && PF.isEmployeeRecovery(r));
-  const recoveryRefund = (row, receipts) => row?.refundDirection !== 'expense' && recoveryReceipt(receipts, row?.receiptId);
+  const recoveryRefund = (row, receipts) => row?.employeeRecoveryRefund === true ||
+    row?.refundDirection !== 'expense' && recoveryReceipt(receipts, row?.receiptId);
   const pendingCorrection = row => row && row.status === '已作废' &&
     row.voidReason === correctionReason && row.replacedById == null &&
     row.id != null && (row.refundDirection === 'expense' ? row.paymentId != null : row.receiptId != null);
@@ -338,6 +339,8 @@ module.exports = function attach(page, financeApi, PF) {
     });
   };
   page.resumeRefundCorrection = function (e) {
+    if (this.data.view === 'desk' && this.data.journeyEnabled && !this.__financeFacts && this.loadDeskDetails)
+      return this.loadDeskDetails(() => this.resumeRefundCorrection(e));
     if (!canEnterCorrection(this) || this.data.registerType || this.data.wbForm) return;
     const refundId = String(e.currentTarget.dataset.id || '');
     if (!refundId || !(this._refundRows || []).some(row => String(row.id) === refundId && pendingCorrection(row) && !recoveryRefund(row, this.__financeFacts?.receipts))) return;

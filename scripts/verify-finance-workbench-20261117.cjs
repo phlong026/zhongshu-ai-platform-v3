@@ -34,6 +34,116 @@ function refreshHarness(count=2, wxOverrides={}, timers={setInterval,clearInterv
  return {page,state,requests,patches,http,api,req,scope:scopeModule.exports,release(start=0){for(const r of requests.slice(start))if(r.resolve)r.resolve(r.value);}};
 }
 
+test('门店首页仅取办理摘要，点击办理后重新取原单，切岗和拒绝访问都阻止旧办理',async t=>{
+ const {page,state,requests,http}=refreshHarness();
+ state.post.orgType='store';
+ let summaries=0,opened=0,deny=false,choices=0,resume;
+ http.get=async path=>{
+  if(path.endsWith('/payment-options')){
+   choices++;
+   if(deny)throw {status:403};
+   if(state.hold)await new Promise(resolve=>{resume=resolve;});
+   return {payables:[{id:'25',totalCents:1000,paidCents:400,remainingCents:600,canPay:true,...state.payment}],accounts:['最近付款账户']};
+  }
+  if(path.endsWith('/desk')){
+   summaries++;
+   if(deny)throw {status:403};
+   return {payables:[{id:'25',remainingCents:800}],corrections:[]};
+  }
+  return {nickname:'门店出纳'};
+ };
+ page.onLoad({view:'desk'});
+ t.after(()=>page.onUnload());
+ page.onShow();await tick();
+ assert.equal(summaries,1);
+ assert.equal(requests.length,0);
+ assert.equal(page.data.platformFinance.status,'ready');
+ const click=()=>page.openFinanceShortcut({currentTarget:{dataset:{type:'payment'}}});
+ page.openRegister=()=>{
+  assert.equal(page.__financeFacts,null);
+  assert.equal(page.__deskPayables[0].remainingCents,600);
+  assert.deepEqual(page.__paymentAccounts,['最近付款账户']);
+  opened++;
+ };
+ state.hold=true;
+ const stale=click();click();
+ assert.equal(choices,1);
+ assert.equal(requests.length,0);
+ state.post={...state.post,postId:'post-2',orgId:'org-2'};
+ resume();await stale;await tick();
+ assert.equal(opened,0);
+ assert.equal(page.__financeFacts,null);
+ state.hold=false;
+ page.onShow();await tick();
+ assert.equal(summaries,2);
+ deny=true;
+ await page.loadPlatformFinance(true);
+ assert.equal(page.__financeFacts,null);
+ assert.equal(page.data.platformFinance.status,'degraded');
+ assert.deepEqual(Array.from(page.data.journeyPayables),[]);
+ deny=false;
+ page.onShow();await tick();
+ deny=true;
+ await click();await tick();
+ assert.equal(opened,0);
+ assert.equal(page.data.platformFinance.status,'degraded');
+ assert.equal(page.__paymentAccounts,null);
+ deny=false;
+ page.onShow();await tick();
+ state.payment={stage:'engineering',materialReturnHold:true};
+ await click();await tick();
+ assert.equal(opened,0);
+ state.payment={stage:'engineering',materialReturnHold:false};
+ await click();await tick();
+ assert.equal(opened,1);
+ assert.equal(requests.length,0);
+ assert.equal(page.data.view,'flows');
+ page.setData({journeyPaymentOptions:page.__deskPayables,journeyPayment:page.__deskPayables[0],journeyAccounts:page.__paymentAccounts});
+ state.post={...state.post,postId:'post-3',orgId:'org-3'};
+ page.syncFinanceIdentity();
+ assert.equal(page.data.journeyPayment,null);
+ assert.equal(page.data.journeyPaymentOptions.length,0);
+ assert.equal(page.data.journeyAccounts.length,0);
+ page.onHide();page.onLoad({view:'desk'});page.onShow();await tick();
+ page.openRegister=()=>{assert.equal(page.__financeFacts.receipts.length,2);opened++;};
+ await page.openFinanceShortcut({currentTarget:{dataset:{type:'refund'}}});
+ assert.equal(requests.length,7);
+ assert.equal(opened,2);
+});
+
+test('流水首屏慢于筛选时旧请求不能将已核实的新汇总标成加载失败',async t=>{
+ const {page,state,api}=refreshHarness();
+ state.post.orgType='store';
+ let finish;
+ const first=new Promise(resolve=>{finish=resolve;});
+ const empty={list:[],total:0,pageNo:1,pageSize:100};
+ api.flows=({keyword})=>keyword?Promise.resolve({...empty,revision:'filtered'}):first;
+ api.flowSummary=async()=>({incomingCents:100,outgoingCents:0,netCents:100,revision:'filtered'});
+ require('../miniprogram/pages/admin/finance-desk/finance-flow-page').attach(page,api);
+ t.after(()=>page.onUnload());
+ page.onShow();
+ const initial=page.__financeFlight.promise;
+ page.setData({keyword:'筛选'});
+ await page.loadFinanceFlows({reset:true,withSummary:false});
+ finish({...empty,revision:'stale'});
+ await initial;
+ assert.equal(page.data.platformFinance.status,'ready');
+ assert.equal(page.data.platformFinance.message,'');
+ assert.equal(page.data.journeyTotals.net,'1.00');
+ assert.equal(page.__financeFlowRevision,'filtered');
+});
+
+test('付款快捷入口仅在候选或完整事实已读取时跳过按需加载',()=>{
+ const {page}=refreshHarness();const ready=[];
+ page.setData({view:'flows',flowTab:'ledger',journeyEnabled:true});
+ page.openRegister=(event,paymentReady)=>ready.push(paymentReady);
+ const click=()=>page.openFinanceShortcut({currentTarget:{dataset:{type:'payment'}}});
+ page.__financeFacts=null;page.__deskPayables=null;click();
+ page.__deskPayables=[];click();
+ page.__deskPayables=null;page.__financeFacts={};click();
+ assert.deepEqual(ready,[false,true,true]);
+});
+
 function financeReportHarness(t){
  const h=refreshHarness(0), reports=[];
  h.state.post.orgType='store';
@@ -144,6 +254,28 @@ test('V3 03 真实项目账本直达时发布建账权限，权限撤回后旧�
  assert.equal(page.data.wbForm,null);
  assert.equal(sourceReads,1);
  assert.equal(h.buttons().filter(n=>n.attrs?.bindtap==='createFinanceBook').length,0);
+});
+
+test('合同匹配保留普通入口首条、指定入口唯一工程和原单显式归属',()=>{
+ const {page}=receivableHarness();
+ page.openHomeStage=()=>{};
+ page.openHomePayable=()=>{};
+ page.openMessageSource=()=>{};
+ const stages=['11','12','13','14','15'].map((id,i)=>({id,contract_id:i===4?'':String(i+1),project_id:i===3?'95':undefined}));
+ Object.assign(page.data,{journeyEnabled:true,view:'desk',selectedMonth:'2026-11',workbenchBooks:[
+  {sale_contract_id:1,project_id:'51'},{sale_contract_id:'1',project_id:'52'},
+  {sale_contract_id:'2',project_id:'53'},{sale_contract_id:2,project_id:'53'},
+  {sale_contract_id:3,project_id:null},{sale_contract_id:3,project_id:'54'},
+  {sale_contract_id:'4',project_id:'55'},{sale_contract_id:'',project_id:'56'}
+ ]});
+ const ids=()=>Array.from(page.data.financialStages,row=>row.project_id);
+ page.data.financialStages=stages;
+ page.refreshJourney();
+ assert.deepEqual(ids(),['51','53',null,'95','56']);
+ page.options={homeStage:'11'};
+ Object.assign(page.data,{view:'flows',flowTab:'receivables',financialStages:stages});
+ page.refreshJourney();
+ assert.deepEqual(ids(),[undefined,'53','54','95',undefined]);
 });
 
 const receivableId='9007199254740992',receivableContract='9007199254740987',receivableVersion='3';

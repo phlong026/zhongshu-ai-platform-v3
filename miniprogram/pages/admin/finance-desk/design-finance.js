@@ -56,19 +56,20 @@ function receiptBody(row, payment, form) {
 }
 
 function attach(page, api) {
-  page.loadFinanceSourceRows = async function () {
+  page.loadFinanceSourceRows = async function (round) {
+    const read = round || api;
     const tab = this.data.flowTab;
     if (!['payables', 'receivables'].includes(tab)) return;
     const alive = (this.financeReadGuard?this.financeReadGuard('finance-source-rows'):http.requestGuard('finance-source-rows'));
     this.setData({ platformNotice: '', error: '' });
     try {
       const [source, payments, refunds] = tab === 'payables'
-        ? await Promise.all([api.payables(), api.payments(), api.refunds()])
-        : [await api.receipts('待登记'), [], []];
+        ? await Promise.all([read.payables(), read.payments(), read.refunds()])
+        : [await (round ? round.pendingReceipts() : api.receipts('待登记')), [], []];
       if (!alive() || this.__disposed || this.data.flowTab !== tab) return;
       let receipts = [];
       if (tab === 'payables' && source.some(row => row.sourceType === 'reimbursement' && row.status !== '已作废')) {
-        receipts = await api.receipts();
+        receipts = await read.receipts();
         if (!alive() || this.__disposed || this.data.flowTab !== tab) return;
         if (!Array.isArray(receipts)) throw new Error('员工归还记录不完整，请刷新重试');
       }

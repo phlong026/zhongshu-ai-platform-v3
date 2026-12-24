@@ -34,7 +34,7 @@ const scopedWxml = [
 function filesIn(dir) {
   const full = path.join(root, dir);
   return fs.readdirSync(full, { withFileTypes: true }).flatMap(entry => {
-    const next = path.join(dir, entry.name);
+    const next = path.posix.join(dir, entry.name);
     return entry.isDirectory() ? filesIn(next) : entry.name.endsWith('.wxml') ? [next] : [];
   });
 }

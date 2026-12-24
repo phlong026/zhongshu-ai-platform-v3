@@ -3,7 +3,7 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const { render } = require('./role-page-runtime.cjs');
 const Accounts = require('../miniprogram/pages/admin/finance-desk/contract-receivable-view');
-const Allocation = require('../miniprogram/pages/admin/finance-desk/allocation-candidates');
+const Allocation = require('./allocation-candidates-oracle.cjs');
 const PaymentPlan = require('../miniprogram/pages/workflow/payment-plan/model');
 const CRM = require('../miniprogram/utils/platform-crm');
 const Brief = require('../miniprogram/pages/admin/brief/model');

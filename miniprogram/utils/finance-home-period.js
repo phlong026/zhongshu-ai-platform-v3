@@ -20,5 +20,5 @@ module.exports={
  home:(selected,includeCurrent)=>read(API,{...selected,includeCurrent},{includeHttpStatus:true}),
  details:(key,page,selected)=>read(API+'/metrics/'+key,{...selected,page}),
  record:(key,type,id,selected)=>read(API+'/metrics/'+key+'/record',{...selected,type,id}),
- cashEntries:(http,window)=>http.get(cash+'/cash-entries',{...params(window),groupKey:'unassigned',pageNo:1,pageSize:1})
+ cashEntries:(http,window)=>http.get(cash+'/cash-entries',{...params(window),groupKey:'unassigned',pageNo:1,pageSize:1,countOnly:true})
 };
