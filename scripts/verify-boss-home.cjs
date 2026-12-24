@@ -357,8 +357,20 @@ test('同月资金分页越过 500 条，换月和撤权不保留旧资金，网
   assert.equal(page.data.overview, null); assert.equal(page.data.lastSuccess, ''); assert.match(page.data.accessError, /无法查看/);
 });
 
-test('老板业务 Tab 用渠道服务的关联、重复与跨月原单，显示实际净额及所选月', async () => {
-  const h = await setup({}, 'department', 'owner');
+async function openNovemberChannels(h) {
+  const department = await h.runtime.currentPage();
+  await (await department.$('button[bindtap="openChannels"]')).tap(); await flush();
+  const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
+  assert.equal(ui.path, 'pages/admin/department/channel');
+  assert.equal(page.data.period, h.page.data.period);
+  await (await ui.$('picker[bindchange="month"]')).trigger('change', {value:'2026-11'}); await flush();
+  assert.equal(page.data.period, '2026-11');
+  return { ui, page };
+}
+
+for (const role of ['boss', 'owner']) test(role + ' 老板业务 Tab 用渠道服务的关联、重复与跨月原单，显示实际净额及所选月', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T00:00:00Z') });
+  const h = await setup({}, 'department', role);
   const routes = [];
   let failure = 0;
   const base = '/franchise/performance/dashboard/channel-journey';
@@ -377,12 +389,8 @@ test('老板业务 Tab 用渠道服务的关联、重复与跨月原单，显示
       ] }, failure);
     return true;
   });
-  const departmentUI = await h.runtime.currentPage();
-  await (await departmentUI.$('button[bindtap="openChannels"]')).tap(); await flush();
-  const ui = await h.runtime.currentPage(), page = getCurrentPages().at(-1);
-  assert.equal(ui.path, 'pages/admin/department/channel');
+  const { ui, page } = await openNovemberChannels(h);
   assert.equal(routes[0].period,Home.currentPeriod());
-  await (await ui.$('picker[bindchange="month"]')).trigger('change',{value:'2026-11'});await flush();
   assert.deepEqual(routes.at(-1), { period: '2026-11', pageNo: 1, pageSize: 30 });
   const group=page.data.groups[0];
   assert.deepEqual([group.leads,group.visits,group.contracts,group.amount],['2','0','0','-200']);
@@ -689,6 +697,7 @@ if(process.env.LEDGER_PAIR_CHANNEL_FIXTURE)for(const role of ['boss','owner'])te
   const bytes=require('node:fs').readFileSync(process.env.LEDGER_PAIR_CHANNEL_FIXTURE), fixture=JSON.parse(bytes);
   assert.equal(fixture.backendSha,process.env.LEDGER_PAIR_BACKEND_SHA||fixture.backendSha);
   t.diagnostic('Backend '+fixture.backendSha+', channel SHA-256 '+require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T00:00:00Z') });
   const h=await setup({},'department',role);
   h.intercept((url,request)=>{
     if(!url.startsWith('/franchise/performance/dashboard/channel-journey'))return false;
@@ -700,10 +709,7 @@ if(process.env.LEDGER_PAIR_CHANNEL_FIXTURE)for(const role of ['boss','owner'])te
     request.success({statusCode:hit.status,data:typeof hit.body==='string'?JSON.parse(hit.body):hit.body});
     return true;
   });
-  await h.page.month({detail:{value:'2026-11'}});
-  const department=await h.runtime.currentPage();
-  await (await department.$('button[bindtap="openChannels"]')).tap();await flush();
-  const page=getCurrentPages().at(-1),ui=await h.runtime.currentPage();
+  const { ui, page } = await openNovemberChannels(h);
   assert.equal(page.data.total,7);
   assert.ok(page.data.rows.some(row=>row.status==='重复线索关系'));
   assert.ok(page.data.rows.some(row=>row.status==='待补关联'));
