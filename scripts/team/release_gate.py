@@ -271,6 +271,8 @@ def main(env, get=api):
         candidate = automatic(number, env["SOURCE_BRANCH"], env["SOURCE_SHA"], env["GITHUB_SHA"], get)
     elif env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
         frontend, backend = env["FRONTEND"], env["BACKEND"]
+        if frontend != env["GITHUB_SHA"]:
+            raise ValueError("本次检出版本与申请的前端提交不一致")
         candidate = env["MODE"], frontend, backend, verify(number, frontend, backend, get), "manual"
     else:
         raise ValueError("不支持的事件")
@@ -286,6 +288,9 @@ def main(env, get=api):
             print("approve=false", file=output)
             return
         report(summary, number, mode, frontend, backend, artifact, tier)
+        # Creating a source artifact never grants permission to upload it.
+        if mode in ("wechat", "combined"):
+            print("wechat_source=true", file=output)
         if tier == "auto":
             print("auto_wechat=true" if mode == "wechat" else "auto_display=true", file=output)
         print("approve=false" if mode == "preflight" or tier == "auto" else "approve=true", file=output)

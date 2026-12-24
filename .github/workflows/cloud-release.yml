@@ -51,10 +51,22 @@ jobs:
       auto_display: ${{ steps.gate.outputs.auto_display }}
       auto_wechat: ${{ steps.gate.outputs.auto_wechat }}
     steps:
+      - name: Require Git for sparse checkout
+        shell: bash
+        run: |
+          version=$(git version | cut -d' ' -f3)
+          printf '%s\n' 2.28.0 "$version" | sort -VC
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /scripts/team/policy.py
+            /scripts/team/release_gate.py
+            /miniprogram/
+            /project.config.json
       - name: Validate protected heads and candidate source
         id: gate
         env:
@@ -67,11 +79,17 @@ jobs:
           BACKEND: ${{ inputs.backend }}
         run: python3 -I -B scripts/team/release_gate.py
       - name: Archive the verified mini program sources
-        if: steps.gate.outputs.auto_wechat == 'true'
-        run: >-
-          git archive --format=tar.gz --prefix="zhongshu-ai-platform-v3-${GITHUB_SHA}/" "$GITHUB_SHA" -- miniprogram project.config.json > "$RUNNER_TEMP/wechat-source.tar.gz"
+        if: steps.gate.outputs.wechat_source == 'true'
+        shell: bash
+        env:
+          GIT_NO_LAZY_FETCH: "1"
+        run: |
+          git diff --quiet "$GITHUB_SHA" -- miniprogram project.config.json
+          git ls-tree -rz --name-only "$GITHUB_SHA" -- miniprogram project.config.json |
+            tar --null --no-recursion --transform="s,^,zhongshu-ai-platform-v3-${GITHUB_SHA}/," \
+              -czf "$RUNNER_TEMP/wechat-source.tar.gz" -T -
       - name: Upload the source archive for cloud verification
-        if: steps.gate.outputs.auto_wechat == 'true'
+        if: steps.gate.outputs.wechat_source == 'true'
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
           name: wechat-source
