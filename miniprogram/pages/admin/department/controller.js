@@ -36,11 +36,11 @@ const viewRows=({members,focus,focusTotal,focusMore})=>({members,focus,focusTota
 const frameRows=(members,focus,engineering)=>({team:Math.min(4,members.length)*69,focus:Math.min(3,focus.length)*(engineering?138:97)});
 module.exports={
   data:{area:'business',ownerRange:'month',ownerWindow:null,period:'',members:[],focus:[],large:[],small:[],more:false,expanded:false,selected:null,records:[],error:'',busy:false,refreshing:false},
-  onLoad(o){this.setData({area:o.area==='engineering'?'engineering':'business',period:Dashboard.period(apiScope()),latestPeriod:Home.currentPeriod()});},
+  onLoad(o){this.setData({area:o.area==='engineering'?'engineering':'business',period:Home.currentPeriod()});},
   onShow(){
     const asOf=OwnerPeriod.request(this.data.ownerRange).asOf;
-    const period=this.data.ownerRange==='month'?Dashboard.period(apiScope()):asOf.slice(0,7);
-    this.setData({period,asOf,periodText:Dashboard.monthLabel(period),latestPeriod:Home.currentPeriod()});
+    const period=asOf.slice(0,7);
+    this.setData({period,asOf,periodText:Dashboard.monthLabel(period)});
     this.reload();
   },
   onHide(){this.__resumeMember=!!this.data.selected;this.version=(this.version||0)+1;this.__flight=null;this.setData({focusBusy:false,memberBusy:false});},onUnload(){this.onHide();},
@@ -166,11 +166,10 @@ module.exports={
     const range=e.detail?.value??e.currentTarget.dataset.range;
     if(!OwnerPeriod.validRange(range)||range===this.data.ownerRange||!OwnerPeriod.canRead(auth.currentApiPost()))return;
     const {asOf}=OwnerPeriod.request(range);
-    const period=range==='month'?Dashboard.period(apiScope()):asOf.slice(0,7);
+    const period=asOf.slice(0,7);
     this.setData({ownerRange:range,asOf,period,periodText:Dashboard.monthLabel(period)});
     return this.reload();
   },
-  month(e){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(e.detail.value)||e.detail.value===this.data.period)return;const period=Dashboard.period(apiScope(),e.detail.value);this.setData({period,periodText:Dashboard.monthLabel(period)});return this.reload();},
   metric(e){
     if(!this.data.summaryReady||!http.token()||this.__scope!==scopeOf(this)||this.__viewArea!==this.data.area)return;
     const {key}=e.currentTarget.dataset,{ownerWindow,period,ownerRange,large,small}=this.data;

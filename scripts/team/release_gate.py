@@ -2,10 +2,16 @@
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
+
+# The workflow runs Python in isolated mode and checks out the protected main revision.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import policy
 
 REPO = "phlong026/zhongshu-ai-platform-v3"
 SCOPES = {
@@ -83,19 +89,20 @@ def artifact_for(number, heads, get, source=None):
     if (len(valid) != 1 or data["total_count"] != len(data["artifacts"]) or valid[0]["expired"]
             or not re.fullmatch("sha256:[0-9a-f]{64}", valid[0]["digest"])):
         raise ValueError("构建包缺失、过期、重复或没有摘要")
-    if source is not None and not has_application_change(source, heads[source], get):
+    tier = push_tier(run, get) if source else "manual"
+    if tier == "none":
         return None
     verify_pair(valid[0], heads)
     if protected_heads(get) != heads:
         raise ValueError("验证期间主线已更新")
-    return valid[0]
+    return valid[0], tier
 
 
 def verify(number, frontend, backend, get=api):
     heads = protected_heads(get)
     if heads != {"main": frontend, "backend-main": backend}:
         raise ValueError("候选已过期或提交号不完整")
-    return artifact_for(number, heads, get)
+    return artifact_for(number, heads, get)[0]
 
 
 def application_path(branch, path):
@@ -111,7 +118,7 @@ def application_path(branch, path):
     if relative.startswith("admin-ui/"):
         ui = relative.removeprefix("admin-ui/")
         return ui.startswith(("src/", "public/", "build/", "vendor/", "types/")) or ui in {
-            "index.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+            "index.html", "clone-upload.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
             "postcss.config.js", "vite.config.ts", "uno.config.ts", "tsconfig.json",
         }
     return relative == "pom.xml" or (
@@ -119,39 +126,143 @@ def application_path(branch, path):
         and ("/src/main/" in relative or relative.endswith("/pom.xml")))
 
 
-def has_application_change(branch, sha, get):
-    # GitHub's commit endpoint limits the diff to 3,000 files. Never assume a truncated diff is empty.
+def tree_files(sha, get):
+    tree = get("git/trees/" + sha + "?recursive=1")
+    if tree["truncated"] is not False:
+        raise ValueError("文件清单截断")
+    return unique([(item["path"], item) for item in tree["tree"] if item["type"] != "tree"])
+
+
+def verified_push(run, before, files, get):
+    branch, sha = run["head_branch"], run["head_sha"]
+    if run.get("run_attempt") != 1 or branch not in ("main", "backend-main"):
+        return False
+    if branch == "backend-main" and any(
+            item.get("status") != "modified" or "previous_filename" in item
+            or policy.classify(branch, [item["filename"]]) != "auto" for item in files):
+        return False
+    history = get(f"actions/runs?event=push&head_sha={sha}&per_page=100")
+    runs = history["workflow_runs"]
+    paired = [row for row in runs if row["path"] == run["path"] and row["head_branch"] == branch]
+    if (history["total_count"] != len(runs) or len(paired) != 1
+            or any(paired[0][k] != run[k] for k in ("id", "head_sha", "event", "run_attempt", "conclusion"))):
+        return False
+    old, new = tree_files(before, get), tree_files(sha, get)
+    # Ignore GitHub's URLs. A different blob, mode or object type is a real change.
+    def identity(item):
+        return item["sha"], item["mode"], item["type"]
+
+    actual = old.keys() ^ new.keys()
+    actual.update(path for path in old.keys() & new.keys() if identity(old[path]) != identity(new[path]))
+    # The cloud extractor bounds each mini program file at 16 MiB. Keep the
+    # stricter, nonempty 2 MiB limit for production display changes.
+    minimum, maximum = (0, 16 * 1024**2) if branch == "main" else (1, 2 * 1024**2)
+    for path in actual:
+        for tree in (old, new):
+            if path not in tree:
+                continue
+            item = tree[path]
+            if (item["type"] != "blob" or item["mode"] != "100644"
+                    or not re.fullmatch("[0-9a-f]{40}", item["sha"])
+                    or type(item["size"]) is not int or not minimum <= item["size"] <= maximum):
+                return False
+    for change in files:
+        path = change["filename"]
+        if path not in actual:
+            return False
+        actual.remove(path)
+        expected = "modified" if path in old else "added"
+        if path not in new:
+            expected = "removed"
+        # One rename accounts for the disappearance of the old name and a new leaf.
+        if "previous_filename" in change:
+            previous = change["previous_filename"]
+            if expected != "added" or previous not in actual or previous in new:
+                return False
+            actual.remove(previous)
+            expected = "renamed"
+        item = new[path] if path in new else old[path]
+        if change.get("status") != expected or change.get("sha") != item["sha"]:
+            return False
+    return not actual
+
+
+def push_tier(run, get):
+    branch, sha = run["head_branch"], run["head_sha"]
+    files = []
+    # Retain the complete change list, including paths after the first application file.
     for page in range(1, 31):
         data = get(f"commits/{sha}?per_page=100&page={page}")
         if data["sha"] != sha or not isinstance(data["files"], list):
             raise ValueError("无法核对本次提交差异")
-        for change in data["files"]:
-            if (application_path(branch, change["filename"])
-                    or application_path(branch, change.get("previous_filename", ""))):
-                return True
+        files.extend(data["files"])
         if len(data["files"]) < 100:
-            return False
-    raise ValueError("变更文件过多，无法确认完整差异，请人工核对")
+            break
+    else:
+        return "manual"
+    try:
+        # workflow_run lacks push.before. Recover it from the latest branch activity.
+        recent = get(f"activity?ref={branch}&per_page=2")
+        activity = recent[0]
+        before = activity["before"]
+        if (activity["ref"] != "refs/heads/" + branch or activity["after"] != sha
+                or activity["activity_type"] not in ("pr_merge", "push")
+                or not re.fullmatch("[0-9a-f]{40}", before) or before == sha
+                or any(row["after"] == sha for row in recent[1:])):
+            return "manual"
+        parents = [parent["sha"] for parent in data["parents"]]
+        direct = parents == [before]
+        if not direct:
+            # A regular merge commit has two parents. Compare the whole PR against
+            # the previous branch tip, not just the last commit on the topic branch.
+            comparison = get(f"compare/{before}...{sha}")
+            files = comparison["files"]
+            if (comparison["status"] != "ahead" or len(files) >= 300
+                    or comparison["base_commit"]["sha"] != before
+                    or comparison["merge_base_commit"]["sha"] != before
+                    or comparison["commits"][-1]["sha"] != sha):
+                return "manual"
+            direct = activity["activity_type"] == "pr_merge" and len(parents) == 2 and parents[0] == before
+        if not files:
+            return "manual"
+        if not any(application_path(branch, f["filename"])
+                   or application_path(branch, f.get("previous_filename", "")) for f in files):
+            return "none"
+        if direct and verified_push(run, before, files, get):
+            return "auto"
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        # Optional evidence can deny automation, never bypass approval or ZIP verification.
+        print(f"自动发布证据不足，转人工审批（{type(exc).__name__}）。", file=sys.stderr)
+    return "manual"
 
 
 def automatic(number, branch, sha, trusted_main, get=api):
     heads = protected_heads(get)
     if branch not in heads or heads[branch] != sha or heads["main"] != trusted_main:
         raise ValueError("触发版本或控制工作流已过期")
-    artifact = artifact_for(number, heads, get, source=branch)
-    if artifact is None:
+    selection = artifact_for(number, heads, get, source=branch)
+    if selection is None:
         return None
     mode = "wechat" if branch == "main" else "deploy"
-    return mode, heads["main"], heads["backend-main"], artifact
+    return mode, heads["main"], heads["backend-main"], *selection
 
 
-def report(summary, number, mode, frontend, backend, artifact):
+def report(summary, number, mode, frontend, backend, artifact, tier):
     print("## 发布候选\n", file=summary)
     print(f"- MODE {mode} · {SCOPES[mode]}", file=summary)
     print(f"- PAIR_RUN [{number}](https://github.com/{REPO}/actions/runs/{number})", file=summary)
     print(f"- FRONTEND {frontend}\n- BACKEND {backend}", file=summary)
     print("- Artifact", artifact["id"], artifact["digest"], file=summary)
     print("\n已核对受保护主线、工件摘要及包内两份配对记录。云端仍会复核来源、审批及生产状态，执行结果以服务器回执为准。", file=summary)
+    if tier == "auto" and mode == "wechat":
+        print("\n小程序开发版自动上传申请（auto-wechat）。云端复核配对与线上后端兼容性后上传。"
+              "请核对云端上传回执和微信公众平台的开发版本。体验版选择、提审和正式发布由管理员手动操作。", file=summary)
+    elif tier == "auto":
+        print("\n展示文件自动申请（auto-display）。云端须独立核对线上版本至当前主线的累计差异。"
+              "若云端要求人工审批，仓库所有者请从 Run workflow 选择 main 和上方 MODE，用最新配对编号与完整提交号重新申请。"
+              "打开该次运行，点击 Review deployments，勾选 production 并确认 Approve and deploy。", file=summary)
+    elif mode != "preflight":
+        print("\n请仓库所有者核对版本后点击 Review deployments，勾选 production，再点击 Approve and deploy。", file=summary)
 
 
 def main(env, get=api):
@@ -160,7 +271,7 @@ def main(env, get=api):
         candidate = automatic(number, env["SOURCE_BRANCH"], env["SOURCE_SHA"], env["GITHUB_SHA"], get)
     elif env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
         frontend, backend = env["FRONTEND"], env["BACKEND"]
-        candidate = env["MODE"], frontend, backend, verify(number, frontend, backend, get)
+        candidate = env["MODE"], frontend, backend, verify(number, frontend, backend, get), "manual"
     else:
         raise ValueError("不支持的事件")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary, \
@@ -169,11 +280,15 @@ def main(env, get=api):
             print("无应用变更，已跳过生产发布", file=summary)
             print("approve=false", file=output)
             return
-        report(summary, number, *candidate)
-        mode = candidate[0]
-        if env["GITHUB_EVENT_NAME"] == "workflow_run":
-            print(f"label=production · {SCOPES[mode]} · 构建 {number}", file=output)
-        print("approve=false" if mode == "preflight" else "approve=true", file=output)
+        mode, frontend, backend, artifact, tier = candidate
+        if env.get("GITHUB_RUN_ATTEMPT", "1") != "1":
+            print("云端不接受重跑的申请。请核对上一轮执行结果后，用 Run workflow 在 main 重新申请。", file=summary)
+            print("approve=false", file=output)
+            return
+        report(summary, number, mode, frontend, backend, artifact, tier)
+        if tier == "auto":
+            print("auto_wechat=true" if mode == "wechat" else "auto_display=true", file=output)
+        print("approve=false" if mode == "preflight" or tier == "auto" else "approve=true", file=output)
 
 
 if __name__ == "__main__":
