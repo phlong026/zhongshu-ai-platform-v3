@@ -282,7 +282,9 @@ module.exports = function attach(page, financeApi, PF) {
   page.openCorrection = function (e) {
     if (!canEnterCorrection(this)) return;
     const refundId = String(e.currentTarget.dataset.id || '').replace(/^f-/, '');
-    const row = (this._refundRows || []).find(r => String(r.id) === refundId);
+    const findRefund = () => (this._refundRows || []).find(r => String(r.id) === refundId)
+      || this.financeMessageRow?.('f-' + refundId, 'canCorrect');
+    const row = findRefund();
     if (!PF.isActiveRefund(row)) return this.setData({ registerError: '仅已核实的退款可更正重登' });
     const alive = correctionGuard(this);
     if (recoveryRefund(row, this.__financeFacts?.receipts)) {
@@ -297,7 +299,7 @@ module.exports = function attach(page, financeApi, PF) {
           const reason = String(res.content || '').trim();
           const error = PF.voidReasonError(reason);
           if (error) return wx.showToast({title:error,icon:'none'});
-          const current = (this._refundRows || []).find(r => String(r.id) === refundId);
+          const current = findRefund();
           if (!PF.isActiveRefund(current) || !recoveryRefund(current, this.__financeFacts?.receipts)
               || String(row.receiptId)!==String(current.receiptId) || row.amountCents!==current.amountCents) {
             return wx.showToast({title:'原记录已变化，请刷新核对',icon:'none'});
@@ -327,7 +329,7 @@ module.exports = function attach(page, financeApi, PF) {
       title: row.refundDirection === 'expense' ? '作废并重登支出退回' : '作废并重登退款',
       content: '原记录 ¥' + PF.yuan(row.amountCents) + ' 将作废留痕。若中途退出，可从「退款待重登」继续。',
       success: res => {
-        if (!res.confirm || !alive() || !canEnterCorrection(this)) return;
+        if (!res.confirm || !alive() || !canEnterCorrection(this) || findRefund() !== row) return;
         const token = beginBusy(this); if (!token) return;
         financeApi.voidRefund(refundId, correctionReason, financeApi.idemKey('refund-void'))
           .then(() => alive() && ownsBusy(this, token) ? startCorrection(this, token, row) : finishBusy(this, token))
@@ -374,7 +376,8 @@ module.exports = function attach(page, financeApi, PF) {
     // A role change can precede the next page refresh; never use a previous identity's rows.
     if (!scope || scope !== this.__financeIdentity) return;
     const findRow = () => (this.data.platformLedger || []).find(r => String(r.id) === rowId)
-      || (this.ledgerSource || []).find(r => String(r.id) === rowId);
+      || (this.ledgerSource || []).find(r => String(r.id) === rowId)
+      || this.financeMessageRow?.(rowId, 'canVoid');
     const canVoid = row => row && row.canVoid === true &&
       PF.canVoidPayment((authApi.currentApiPost() || {}).roleCode, row.sourceKind, row.status);
     const row = findRow();
@@ -449,7 +452,8 @@ module.exports = function attach(page, financeApi, PF) {
   page.openRevision = function (e) {
     const rawId = String(e.currentTarget.dataset.id || '').replace(/^r-/, ''); // ledger 行 id=key（r-123）→ receiptId
     const row = (this.data.platformLedger || []).find(r => String(r.id) === String(e.currentTarget.dataset.id))
-      || (this.ledgerSource || []).find(r => String(r.id) === String(e.currentTarget.dataset.id));
+      || (this.ledgerSource || []).find(r => String(r.id) === String(e.currentTarget.dataset.id))
+      || this.financeMessageRow?.(String(e.currentTarget.dataset.id), 'canRevise');
     if (!rawId || !row || row.category !== '收款') return this.setData({ registerError: '仅收款可修订' });
     if (PF.isEmployeeRecovery(row) || recoveryReceipt(this.__financeFacts?.receipts,rawId)) {
       return this.setData({ registerError: '员工归还不能作为普通收款修订' });

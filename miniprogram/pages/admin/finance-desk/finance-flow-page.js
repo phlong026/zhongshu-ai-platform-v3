@@ -38,6 +38,7 @@ function attach(page, api, options = {}) {
     const signature = JSON.stringify(query);
     if (!reset && (this.__financeFlowSearchTimer || this.__financeFlowSignature !== signature)) return;
     if (reset) {
+      this.__financeFlowTarget = null;
       this.__financeFlowToken = {};
       this.__financeFlowSignature = '';
     }
@@ -106,7 +107,8 @@ function attach(page, api, options = {}) {
       if (reset) {
         // 首屏也可能被筛选取代，只有当前请求可以更新页面状态。
         this.__homeStageLedgerState = 'ready';
-        patch.platformFinance = { ...this.data.platformFinance, status: 'ready', message: '' };
+        patch.platformFinance = { ...this.data.platformFinance, status: 'ready',
+          message: this.__financeFlowTabs?.errors[this.data.flowTab] || '' };
         patch.journeyCashRows = merged;
         patch.platformLedger = this.ledgerSource;
       } else {
@@ -163,21 +165,31 @@ function attach(page, api, options = {}) {
     return this.loadFinanceFlows({ reset: false, withSummary: false });
   };
 
+  // 消息原单独立于可见列表，不能改变分页数量或覆盖列表中的权限。
+  page.financeMessageRow = function (key, action) {
+    const target = this.__financeFlowTarget;
+    const row = target?.row;
+    if (!row || row.key !== key || !target.alive() || (action && row[action] !== true)) return;
+    return action && row.sourceKind !== 'refund' ? platformRow(row) : row;
+  };
   page.loadFinanceFlowTarget = async function (sourceKind, sourceId) {
     if (!prefix(sourceKind) || !validId(sourceId)) return;
     const token = this.__financeFlowTarget = {};
+    const { view, flowTab } = this.data;
     const aliveGuard = this.financeReadGuard ? this.financeReadGuard('finance-flow-target') : () => true;
-    const alive = () => aliveGuard() && this.__financeFlowTarget === token;
+    const alive = () => aliveGuard() && this.__financeFlowTarget === token &&
+      this.data.view === view && this.data.flowTab === flowTab;
     try {
       const result = await api.flows({ pageNo: 1, pageSize: 1, sourceKind, sourceId: String(sourceId) });
       if (!alive() || !result || !Array.isArray(result.list)) return;
-      if (result.list.length !== 1) {
+      if (result.list.length !== 1 || result.list[0]?.sourceKind !== sourceKind ||
+          String(result.list[0].id) !== String(sourceId)) {
         this.setData({ workbenchError: '未找到可查看的原始流水，请核对当前工作身份' });
         return;
       }
       const target = present(result.list[0]);
-      const rows = (this.__journeyCash || []).filter(row => row.key !== target.key).concat(target);
-      this.__journeyCash = rows;
+      token.row = target;
+      token.alive = alive;
       this.openJourneyCash?.({ currentTarget: { dataset: { key: target.key } } });
       return target;
     } catch (error) {

@@ -84,7 +84,7 @@ function actionHarness(rows) {
     },
     _refundRows: rows.filter(item => item.sourceKind === 'refund'),
     __journeyCash: rows,
-    __financeFacts: null,
+    __financeFacts: null, __financeIdentity: 'post-1',
     __disposed: false,
     __financeHidden: false,
     wbGeneration: 1,
@@ -107,6 +107,7 @@ function actionHarness(rows) {
     require(request) {
       if (request === '../../../api/http') return { sessionGuard: () => () => true, currentPostId: () => 'post-1' };
       if (request === '../../../api/auth') return { currentApiPost: () => ({ roleCode: 'finance-lead' }) };
+      if (request === '../../../utils/api-scope') return () => 'post-1';
       if (request === './payment-recovery') return () => {};
       return realRequire(request);
     }
@@ -439,4 +440,77 @@ test('分页或原单读取被拒绝时交回统一权限失效处理', async ()
   assert.equal(h.page.deniedError, denied);
   assert.equal(h.calls.length, 1);
   assert.equal(h.page.data.journeyCashRows.length, 0);
+});
+
+function messageHarness(dto) {
+  const h = actionHarness([]);
+  const { page } = h;
+  page.ledgerSource = [];
+  page.data.journeyCashRows = [];
+  page.data.journeyCashTotal = 123;
+  page.data.ledgerPage = 1;
+  let current = true;
+  page.financeReadGuard = () => () => current;
+  page.openJourneyCash = e => { h.opened = e.currentTarget.dataset.key; };
+  FlowPage.attach(page, {
+    flows: async () => ({ list: [dto], pageNo: 1, pageSize: 1, total: 1, revision: 'single' })
+  });
+  const open = () => page.loadFinanceFlowTarget(dto.sourceKind, dto.id);
+  return { ...h, open, expire() { current = false; }, get opened() { return h.opened; } };
+}
+
+test('跨页消息可对精确原单执行收款修订、付款撤销和退款更正，单笔不混入分页', async () => {
+  for (const [dto, action, title] of [
+    [{ ...row('501', 'RECEIPT'), category: '收款', status: '已登记', canRevise: true, revisionVersion: 3 }, 'openRevision'],
+    [row('601'), 'openPaymentVoid', '撤销付款'],
+    [refundRow({ scope: 'company' }), 'openCorrection', '作废并重登退款'],
+    [refundRow({ scope: 'company', employeeRecoveryRefund: true }), 'openCorrection', '作废员工归还误退']
+  ]) {
+    const h = messageHarness(dto);
+    await h.open();
+    const { page } = h;
+    assert.equal(h.opened, dto.key);
+    await page[action]({ currentTarget: { dataset: { id: dto.key } } });
+    if (title) assert.equal(h.modals[0]?.title, title);
+    else {
+      assert.equal(page.data.revisionForm?.receiptId, '501');
+      assert.equal(page.data.revisionForm.baseRevisionVersion, 3);
+    }
+    assert.deepEqual([page.data.journeyCashRows, page.data.platformLedger, page.ledgerSource, page.__journeyCash, page._refundRows],
+      [[], [], [], [], []]);
+    assert.equal(page.data.journeyCashTotal, 123);
+    assert.equal(page.data.ledgerPage, 1);
+    assert.equal(page.__financeFlowRevision, undefined);
+  }
+});
+
+test('跨页消息拒绝错单、无权限、过期身份和已切走的更正确认', async () => {
+  for (const [kind, id] of [['receipt', '601'], ['payment', '602']]) {
+    const h = messageHarness(row('601'));
+    await h.page.loadFinanceFlowTarget(kind, id);
+    assert.equal(h.opened, undefined);
+    assert.equal(h.page.__journeyCash.length, 0);
+  }
+  for (const [dto, action] of [
+    [{ ...row('501', 'RECEIPT'), category: '收款', canRevise: false }, 'openRevision'],
+    [{ ...row('601'), canVoid: false }, 'openPaymentVoid'],
+    [refundRow({ canCorrect: false }), 'openCorrection']
+  ]) {
+    const h = messageHarness(dto);
+    await h.open();
+    await h.page[action]({ currentTarget: { dataset: { id: dto.key } } });
+    assert.equal(h.modals.length, 0);
+    assert.equal(h.page.data.registerType, undefined);
+    assert.equal(h.writes.length, 0);
+  }
+  const h = messageHarness(refundRow({ scope: 'company' }));
+  await h.open();
+  h.page.openCorrection({ currentTarget: { dataset: { id: 'f-401' } } });
+  assert.equal(h.modals.length, 1);
+  h.expire();
+  h.modals[0].success({ confirm: true });
+  await flush();
+  h.page.openCorrection({ currentTarget: { dataset: { id: 'f-401' } } });
+  assert.equal(h.modals.length, 1);
+  assert.equal(h.writes.length, 0);
 });
