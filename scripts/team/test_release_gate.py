@@ -2,7 +2,7 @@ import unittest
 import hashlib
 import json
 import zipfile
-from io import BytesIO, StringIO
+from io import BytesIO
 from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +17,8 @@ MINI = "miniprogram/pages/home/index.wxss"
 
 
 class GateTest(unittest.TestCase):
+    auto_output = {"approve": "false", "auto_release": "true", "wechat_source": "true"}
+
     def setUp(self):
         self.run_info = dict(id=17, head_branch="backend-main", event="push",
                              head_repository={"full_name": gate.REPO}, head_sha=BACK,
@@ -50,9 +52,8 @@ class GateTest(unittest.TestCase):
     def test_stale_untriggered_side_is_rejected_for_both_modes(self):
         for branch, trigger, front, back in (("main", FRONT, FRONT, "c"*40),
                                              ("backend-main", BACK, "d"*40, BACK)):
-            self.run_info.update(head_branch=branch,head_sha=trigger)
-            self.bundle(front,back)
-            self.diff(trigger,{"filename":"miniprogram/app.js" if branch=="main" else "平台程序/admin-ui/src/a.ts"})
+            self.display(branch)
+            self.bundle(front, back)
             with self.assertRaises(ValueError):
                 self.check()
             with self.assertRaises(ValueError):
@@ -100,47 +101,43 @@ class GateTest(unittest.TestCase):
             gate.main(env, self.data.__getitem__)
             return dict(line.split("=", 1) for line in output.read_text().splitlines()), summary.read_text()
 
-    def assert_manual(self, **overrides):
-        result, _ = self.release(**overrides)
-        expected = {"approve": "true"}
-        if overrides.get("MODE") in ("wechat", "combined") or (
-                "MODE" not in overrides and self.run_info["head_branch"] == "main"):
-            expected["wechat_source"] = "true"
-        self.assertEqual(result, expected)
+    def assert_blocked(self):
+        with self.assertRaises(ValueError):
+            self.release()
+
+    def assert_database_approval(self):
+        output, summary = self.release()
+        self.assertEqual(output, {"approve": "true", "wechat_source": "true"})
+        self.assertIn("MODE combined", summary)
+        self.assertIn("数据库", summary)
+        self.assertIn("有变更时", summary)
 
     def test_manual_source_only_for_verified_wechat_and_combined_requests(self):
         for mode in ("wechat", "combined", "deploy", "preflight"):
             request = dict(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT, BACKEND=BACK, MODE=mode)
             output, _ = self.release(**request)
             self.assertEqual(output.get("wechat_source"), "true" if mode in ("wechat", "combined") else None)
-            self.assertNotIn("auto_wechat", output)
+            self.assertNotIn("auto_release", output)
             self.assertEqual(output["approve"], "false" if mode == "preflight" else "true")
             self.assertNotIn("wechat_source", self.release(**request, GITHUB_RUN_ATTEMPT="2")[0])
         with self.assertRaises(ValueError):
             self.release(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT, BACKEND=BACK,
                          MODE="wechat", GITHUB_SHA=PREVIOUS)
 
-    def test_verified_push_gets_only_its_own_marker_and_dispatch_still_needs_approval(self):
-        for branch, mode in (("main", "wechat"), ("backend-main", "deploy")):
+    def test_both_branches_request_the_same_pair_and_reruns_cannot_authorize(self):
+        for branch in ("main", "backend-main"):
             with self.subTest(branch=branch):
                 self.display(branch)
                 result, summary = self.release()
-                self.assertIn("MODE " + mode, summary)
-                if mode == "wechat":
-                    self.assertEqual(result, {"approve": "false", "auto_wechat": "true", "wechat_source": "true"})
-                    self.assertIn("auto-wechat", summary)
-                    self.assertIn("不发布正式版", summary)
-                    self.assertNotIn("Approve and deploy", summary)
-                else:
-                    self.assertEqual(result, {"approve": "false", "auto_deploy": "true"})
-                    for field in ("auto-deploy", "Run workflow", "累计"):
-                        self.assertIn(field, summary)
+                self.assertEqual(result, self.auto_output)
+                for field in ("MODE combined", "auto-release", "累计", "不发布正式版",
+                              "17", FRONT, BACK, self.pack["digest"], "33"):
+                    self.assertIn(field, summary)
+                self.assertNotIn("Approve and deploy", summary)
                 rerun, message = self.release(GITHUB_RUN_ATTEMPT="2")
                 self.assertEqual(rerun, {"approve": "false"})
                 self.assertIn("Run workflow", message)
                 self.assertNotIn("Approve and deploy", message)
-                self.assert_manual(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT,
-                                   BACKEND=BACK, MODE=mode)
 
     def backend_change(self, name, status="modified", old_name=None, patch_text="+return true;"):
         self.display()
@@ -158,17 +155,17 @@ class GateTest(unittest.TestCase):
         self.diff(BACK, change)
         return change
 
-    def test_merged_business_code_needs_no_approval_but_direct_push_does(self):
+    def test_merged_business_code_needs_no_approval_but_direct_push_is_blocked(self):
         root = "平台程序/domains/franchise/src/main/java/"
         for status in ("modified", "added", "removed", "renamed"):
             with self.subTest(status=status):
                 self.backend_change(root+"Order.java", status, root+"Old.java" if status == "renamed" else None)
-                self.assertEqual(self.release()[0], {"auto_deploy":"true", "approve":"false"})
+                self.assertEqual(self.release()[0], self.auto_output)
                 self.data["activity?ref=backend-main&per_page=2"][0]["activity_type"] = "push"
-                self.assert_manual()
+                self.assert_blocked()
         self.backend_change(STYLE)
         self.data["activity?ref=backend-main&per_page=2"][0]["activity_type"] = "push"
-        self.assert_manual()
+        self.assert_blocked()
 
     def test_database_changes_need_approval_even_when_moved_or_mixed_with_business_code(self):
         root = "平台程序/platform/org/src/main/"
@@ -177,29 +174,40 @@ class GateTest(unittest.TestCase):
                      "resources/schema.SQL", "resources/application-migration.properties"):
             with self.subTest(path=path):
                 self.backend_change(root+path, "added")
-                self.assert_manual()
+                self.assert_database_approval()
                 self.backend_change(root+path, "removed")
-                self.assert_manual()
+                self.assert_database_approval()
                 self.backend_change(root+"java/App.java", "renamed", root+path)
-                self.assert_manual()
+                self.assert_database_approval()
                 change = self.backend_change(root+"java/App.java")
                 extra = dict(path=root+path, mode="100644", type="blob", size=15, sha="1"*40)
                 self.data[f"git/trees/{BACK}?recursive=1"]["tree"].append(extra)
                 self.diff(BACK, change, dict(filename=extra["path"], status="added", sha=extra["sha"]))
-                self.assert_manual()
+                self.assert_database_approval()
         self.backend_change("平台程序/script/patch.ddl", "added")
-        self.assert_manual()
+        self.assert_database_approval()
         for value in ('+jdbc.execute("ALTER TABLE payments ADD COLUMN seq INT")',
                       '+CREATE UNIQUE INDEX x ON person(id)', '+spring.flyway.enabled=true',
                       '+CREATE TEMPORARY TABLE tmp AS SELECT 1', '+ALTER\\n TABLE t ADD x INT',
-                      '+ALTER\n+ TABLE t ADD x INT', None):
+                      '+ALTER\n+ TABLE t ADD x INT'):
             self.backend_change(root+"java/App.java", patch_text=value)
-            self.assert_manual()
+            self.assert_database_approval()
+
+    def test_incomplete_database_evidence_and_invalid_sources_cannot_request_approval(self):
+        self.backend_change("平台程序/domains/franchise/src/main/java/Service.java", patch_text=None)
+        self.assert_blocked()
+        self.backend_change("平台程序/script/patch.ddl", "added")
+        self.assertEqual(self.release(GITHUB_RUN_ATTEMPT="2")[0], {"approve": "false"})
+        self.run_info["run_attempt"] = 2
+        self.assert_blocked()
+        self.backend_change("平台程序/script/patch.ddl", "added")
+        self.data[f"git/trees/{BACK}?recursive=1"]["truncated"] = True
+        self.assert_blocked()
 
     def test_release_policy_does_not_widen_pr_auto_merge(self):
         change = self.backend_change("平台程序/yudao-platform-server/src/main/java/Service.java")
         self.assertEqual(gate.policy.classify("backend-main", [change["filename"]]), "manual")
-        self.assertEqual(self.release()[0]["auto_deploy"], "true")
+        self.assertEqual(self.release()[0]["auto_release"], "true")
 
     def test_wechat_includes_code_config_additions_removals_and_renames(self):
         for status, path in (("modified", "miniprogram/app.js"), ("modified", "project.config.json"),
@@ -219,7 +227,7 @@ class GateTest(unittest.TestCase):
                 elif status == "renamed":
                     change["previous_filename"] = old[0]["path"] = "miniprogram/original.js"
                 self.diff(FRONT, change)
-                self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true", "wechat_source": "true"})
+                self.assertEqual(self.release()[0], self.auto_output)
                 self.fetch.assert_called()
 
     def test_standard_wechat_merge_with_other_files_requires_complete_evidence(self):
@@ -232,11 +240,16 @@ class GateTest(unittest.TestCase):
                           merge_base_commit=dict(sha=PREVIOUS), commits=[dict(sha=FRONT)],
                           files=diff["files"].copy())
         self.data[f"compare/{PREVIOUS}...{FRONT}"] = comparison
-        self.assert_manual()
+        self.assert_blocked()
         comparison["files"].append(dict(filename=other["path"], status="added", sha=other["sha"]))
-        self.assertEqual(self.release()[0], {"approve": "false", "auto_wechat": "true", "wechat_source": "true"})
+        self.assertEqual(self.release()[0], self.auto_output)
         comparison["files"] *= 150
-        self.assert_manual()
+        self.assert_blocked()
+
+    def test_direct_push_cannot_request_combined_release(self):
+        self.display("main")
+        self.data["activity?ref=main&per_page=2"][0]["activity_type"] = "push"
+        self.assert_blocked()
 
     def test_wechat_rejects_ambiguous_or_invalid_evidence(self):
         for bad in (dict(status="added"), dict(status="renamed"), dict(status="removed"),
@@ -244,53 +257,53 @@ class GateTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.display("main")
                 self.data[f"commits/{FRONT}?per_page=100&page=1"]["files"][0].update(bad)
-                self.assert_manual()
+                self.assert_blocked()
         for revision in (PREVIOUS, FRONT):
             self.display("main")
             self.data[f"git/trees/{revision}?recursive=1"]["tree"][0]["mode"] = "120000"
-            self.assert_manual()
+            self.assert_blocked()
             self.display("main")
             self.data[f"git/trees/{revision}?recursive=1"]["truncated"] = True
-            self.assert_manual()
+            self.assert_blocked()
         self.display("main")
         self.data["activity?ref=main&per_page=2"][0]["activity_type"] = "force_push"
-        self.assert_manual()
+        self.assert_blocked()
         self.display("main")
         self.data[f"actions/runs?event=push&head_sha={FRONT}&per_page=100"]["total_count"] = 2
-        self.assert_manual()
+        self.assert_blocked()
         self.display("main")
         self.run_info["run_attempt"] = 2
-        self.assert_manual()
+        self.assert_blocked()
 
-    def test_only_modified_regular_files_and_no_collateral_changes(self):
+    def test_forged_file_status_and_unverified_collateral_changes(self):
         for change in (dict(status="added"), dict(status="removed"), dict(status="renamed"),
                        dict(previous_filename=MINI), dict(sha="f"*40), dict(status=None)):
             with self.subTest(change=change):
                 self.display()
                 self.data[f"commits/{BACK}?per_page=100&page=1"]["files"][0].update(change)
-                self.assert_manual()
+                self.assert_blocked()
         for extra in ("README.md", "平台程序/admin-ui/src/index.ts", ".github/workflows/backend-ci.yml"):
             with self.subTest(extra=extra):
                 self.display()
                 self.data[f"commits/{BACK}?per_page=100&page=1"]["files"].append(
                     dict(filename=extra, status="modified", sha="1"*40))
-                self.assert_manual()
+                self.assert_blocked()
 
-    def test_truncated_or_mismatched_trees_and_modes_fall_back_to_approval(self):
+    def test_truncated_or_mismatched_trees_and_modes_are_blocked(self):
         for commit in (PREVIOUS, BACK):
             for change in (dict(mode="120000"), dict(mode="100755"), dict(type="commit"),
                            dict(size=2**22), dict(path="missing")):
                 with self.subTest(commit=commit, change=change):
                     self.display()
                     self.data[f"git/trees/{commit}?recursive=1"]["tree"][0].update(change)
-                    self.assert_manual()
+                    self.assert_blocked()
             self.display()
             self.data[f"git/trees/{commit}?recursive=1"]["truncated"] = True
-            self.assert_manual()
+            self.assert_blocked()
         self.display()
         self.data[f"git/trees/{BACK}?recursive=1"]["tree"].append(
             dict(path="platform/other", mode="100644", type="blob", size=10, sha="f"*40))
-        self.assert_manual()
+        self.assert_blocked()
 
     def test_ambiguous_source_never_issues_auto_marker(self):
         runs = f"actions/runs?event=push&head_sha={BACK}&per_page=100"
@@ -299,21 +312,21 @@ class GateTest(unittest.TestCase):
                        dict(ref="refs/heads/main")):
             self.display()
             self.data[activity][0].update(change)
-            self.assert_manual()
+            self.assert_blocked()
         self.display()
         self.data[f"commits/{BACK}?per_page=100&page=1"]["parents"].append(dict(sha=FRONT))
-        self.assert_manual()
+        self.assert_blocked()
         self.display()
         self.data[runs]["total_count"] = 2
-        self.assert_manual()
+        self.assert_blocked()
         self.data[runs]["workflow_runs"].append(dict(self.run_info, id=18))
-        self.assert_manual()
+        self.assert_blocked()
         self.display()
         self.run_info["run_attempt"] = 2
-        self.assert_manual()
+        self.assert_blocked()
         self.display()
         del self.data[activity]
-        self.assert_manual()
+        self.assert_blocked()
 
     def test_standard_pr_merge_compares_the_complete_push_to_its_first_parent(self):
         self.display()
@@ -323,48 +336,47 @@ class GateTest(unittest.TestCase):
                           merge_base_commit=dict(sha=PREVIOUS), commits=[dict(sha=BACK)],
                           files=diff["files"].copy())
         self.data[f"compare/{PREVIOUS}...{BACK}"] = comparison
-        self.assertEqual(self.release()[0].get("auto_deploy"), "true")
+        self.assertEqual(self.release()[0].get("auto_release"), "true")
         comparison["files"].append(dict(filename="平台程序/admin-ui/src/payment.ts"))
-        self.assert_manual()
+        self.assert_blocked()
         comparison["files"].pop()
         comparison["merge_base_commit"]["sha"] = FRONT
-        self.assert_manual()
+        self.assert_blocked()
         comparison["merge_base_commit"]["sha"] = PREVIOUS
         self.data["activity?ref=backend-main&per_page=2"][0]["activity_type"] = "push"
-        self.assert_manual()
+        self.assert_blocked()
 
-    def test_later_pages_and_distinct_files_cannot_hide_a_manual_change(self):
+    def test_later_pages_and_distinct_files_cannot_hide_unverified_changes(self):
         self.display()
         self.diff(BACK, *[dict(filename=STYLE, status="modified", sha="e"*40)] * 100)
         self.diff(BACK, dict(filename="平台程序/admin-ui/src/payment.ts"), page=2)
-        self.assert_manual()
+        self.assert_blocked()
         self.display()
         for revision, blob in ((BACK, "1"*40), (PREVIOUS, "2"*40)):
             self.data[f"git/trees/{revision}?recursive=1"]["tree"].append(
                 dict(path="other.js", mode="100644", type="blob", size=100, sha=blob))
-        self.assert_manual()
+        self.assert_blocked()
 
     def test_fixed_job_names_and_no_deployment_rights_on_auto_marker(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/cloud-release.yml").read_text()
         jobs = workflow.split("jobs:\n")[1]
         self.assertIn("  approve:\n    name: approve\n", jobs)
         self.assertEqual(jobs.count("environment: production"), 1)
-        for branch, kind, other in (("backend-main", "deploy", "wechat"), ("main", "wechat", "deploy")):
-            self.assertIn(f"  auto-{kind}:\n    name: auto-{kind}\n", jobs)
-            marker = jobs.split(f"  auto-{kind}:\n")[1].split("\n  auto-")[0].split("\n  approve:")[0]
-            self.assertIn("github.event_name == 'workflow_run'", marker)
-            self.assertIn(f"github.event.workflow_run.head_branch == '{branch}'", marker)
-            self.assertIn(f"needs.check.outputs.auto_{kind} == 'true'", marker)
-            self.assertIn(f"needs.check.outputs.auto_{other} != 'true'", marker)
-            self.assertIn("needs.check.outputs.approve == 'false'", marker)
-            self.assertIn("permissions: {}", marker)
-            self.assertNotIn("environment:", marker)
-            self.assertNotIn("uses:", marker)
-            self.assertIn("auto_" + kind + ": ${{ steps.gate.outputs.auto_" + kind + " }}", jobs)
+        self.assertIn("  auto-release:\n    name: auto-release\n", jobs)
+        marker = jobs.split("  auto-release:\n")[1].split("\n  approve:")[0]
+        self.assertIn("github.event_name == 'workflow_run'", marker)
+        self.assertIn("needs.check.outputs.auto_release == 'true'", marker)
+        self.assertIn("needs.check.outputs.approve == 'false'", marker)
+        self.assertIn("permissions: {}", marker)
+        self.assertNotIn("environment:", marker)
+        self.assertNotIn("uses:", marker)
+        self.assertIn("auto_release: ${{ steps.gate.outputs.auto_release }}", jobs)
+        names = [line.strip() for line in jobs.splitlines() if line.startswith("  ") and not line.startswith("    ")]
+        self.assertEqual(names, ["check:", "auto-release:", "approve:"])
 
     def test_wechat_archive_uses_a_sparse_checkout_and_the_verified_commit(self):
         yml = (Path(__file__).resolve().parents[2] / ".github/workflows/cloud-release.yml").read_text()
-        check = yml.split("  check:\n", 1)[1].split("\n  auto-deploy:", 1)[0]
+        check = yml.split("  check:\n", 1)[1].split("\n  auto-release:", 1)[0]
         before_checkout = check.split("uses: actions/checkout@", 1)[0]
         self.assertIn("git version", before_checkout)
         self.assertIn('printf \'%s\\n\' 2.28.0 "$version" | sort -VC', before_checkout)
@@ -391,54 +403,21 @@ class GateTest(unittest.TestCase):
             self.assertIn(field + "\n", upload)
         self.assertEqual(yml.count("uses: actions/upload-artifact@"), 1)
 
-    def test_only_application_push_selects_expected_scope_and_identifies_receipt(self):
-        for branch, sha, path, mode in (
-            ("main", FRONT, "miniprogram/app.js", "wechat"),
-            ("main", FRONT, "project.config.json", "wechat"),
-            ("backend-main", BACK, "平台程序/admin-ui/src/app.vue", "deploy"),
-            ("backend-main", BACK, "平台程序/admin-ui/clone-upload.html", "deploy"),
-            ("backend-main", BACK, "平台程序/yudao-platform-server/src/main/java/X.java", "deploy"),
-            ("backend-main", BACK, "平台程序/domains/franchise/src/main/resources/app.yml", "deploy"),
-        ):
-            with self.subTest(path=path):
-                self.run_info.update(head_branch=branch, head_sha=sha)
-                self.diff(sha, {"filename": path})
-                candidate = self.queue(branch, sha)
-                self.assertEqual(candidate, (mode, FRONT, BACK, self.pack, "manual"))
-                summary = StringIO()
-                gate.report(summary, "17", *candidate)
-                for field in (mode, "17", FRONT, BACK, self.pack["digest"], "33"):
-                    self.assertIn(field, summary.getvalue())
-
-    def test_infrastructure_docs_and_test_changes_never_queue(self):
+    def test_docs_and_tools_also_request_a_verified_pair_for_pending_changes(self):
         for branch, sha in (("main", FRONT), ("backend-main", BACK)):
-            self.run_info.update(head_branch=branch, head_sha=sha)
-            self.diff(sha, *({"filename": path} for path in (
-                ".github/workflows/cloud-release.yml", "README.md", "scripts/team/release_gate.py",
-                "平台程序/deploy/platform/cloud/cloud.py", "平台程序/script/test.py", "平台程序/docs/change.md",
-                "平台程序/admin-ui/tests/a.ts", "平台程序/admin-ui/README.md", "miniprogram/foo/README.md",
-                "平台程序/yudao-platform-server/src/test/java/X.java")))
-            self.assertIsNone(self.queue(branch, sha))
-
-    def test_approval_output_excludes_infrastructure_and_manual_preflight(self):
-        with TemporaryDirectory() as folder:
-            output, summary = Path(folder, "output"), Path(folder, "summary")
-            env = dict(GITHUB_EVENT_NAME="workflow_run", GITHUB_SHA=FRONT, PAIR_RUN="17",
-                       SOURCE_BRANCH="backend-main", SOURCE_SHA=BACK,
-                       GITHUB_OUTPUT=output, GITHUB_STEP_SUMMARY=summary)
-            self.diff(BACK, {"filename": "平台程序/deploy/platform/cloud/cloud.py"})
-            gate.main(env, self.data.__getitem__)
-            self.assertEqual(output.read_text(), "approve=false\n")
-            self.assertIn("无应用变更，已跳过生产发布", summary.read_text())
-            self.diff(BACK, {"filename": "平台程序/admin-ui/index.html"})
-            gate.main(env, self.data.__getitem__)
-            self.assertIn("approve=true\n", output.read_text())
-            self.assertIn("deploy", summary.read_text())
-            env.update(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT, BACKEND=BACK)
-            for mode in ("preflight", "wechat", "deploy", "combined"):
-                output.write_text("")
-                gate.main(dict(env, MODE=mode), self.data.__getitem__)
-                self.assertIn("approve=" + ("false" if mode == "preflight" else "true"), output.read_text())
+            for path in ("README.md", "scripts/team/release_gate.py", ".github/workflows/cloud-release.yml",
+                         "平台程序/admin-ui/tests/a.ts", "平台程序/deploy/platform/cloud/cloud.py"):
+                with self.subTest(branch=branch, path=path):
+                    self.display(branch)
+                    for revision in (PREVIOUS, sha):
+                        self.data[f"git/trees/{revision}?recursive=1"]["tree"][0]["path"] = path
+                    self.diff(sha, dict(filename=path, status="modified", sha="e"*40))
+                    self.fetch.reset_mock()
+                    self.assertEqual(self.release()[0], self.auto_output)
+                    self.fetch.assert_called_once()
+                    self.bundle(FRONT, PREVIOUS)
+                    self.assert_blocked()
+                    self.bundle(FRONT, BACK)
 
     def test_event_must_match_trusted_main_and_verified_source(self):
         for args in (("main", FRONT), ("backend-main", FRONT), ("backend-main", BACK, BACK),
@@ -450,13 +429,16 @@ class GateTest(unittest.TestCase):
             self.queue()
 
     def test_check_all_pages_and_rename_source_and_refuse_wrong_diff(self):
-        self.diff(BACK, *[{"filename": "README.md"}] * 100)
-        self.diff(BACK, {"filename": "docs/index.html", "previous_filename": "平台程序/admin-ui/index.html"},
-                  page=2)
-        self.assertEqual(self.queue()[0], "deploy")
+        self.backend_change("docs/index.html", "renamed", "平台程序/admin-ui/index.html")
+        rename = self.data[f"commits/{BACK}?per_page=100&page=1"]["files"][0]
+        docs = [dict(filename=f"docs/{i}.md", status="added", sha="1"*40) for i in range(100)]
+        self.data[f"git/trees/{BACK}?recursive=1"]["tree"].extend(
+            dict(path=row["filename"], mode="100644", type="blob", size=10, sha=row["sha"]) for row in docs)
+        self.diff(BACK, *docs)
+        self.diff(BACK, rename, page=2)
+        self.assertEqual(self.release()[0], self.auto_output)
         self.data[f"commits/{BACK}?per_page=100&page=2"]["sha"] = FRONT
-        with self.assertRaises(ValueError):
-            self.queue()
+        self.assert_blocked()
 
     def test_auto_event_restricted_to_reviewed_main_and_exact_run_name(self):
         yml = (Path(__file__).resolve().parents[2] / ".github/workflows/cloud-release.yml").read_text()
