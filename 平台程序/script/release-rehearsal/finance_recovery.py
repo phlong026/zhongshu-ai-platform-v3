@@ -49,6 +49,39 @@ def seed_new(query):
     query(Path(__file__).with_name("finance_records.sql").read_text(encoding="utf-8"))
 
 
+def runtime_functions(query):
+    # Compare exact overloads with the migrated source, including the pre-grant legacy schema.
+    return query("""
+        SELECT p.oid::regprocedure::text,
+               has_function_privilege('public', p.oid, 'EXECUTE'),
+               has_function_privilege('platform_app', p.oid, 'EXECUTE WITH GRANT OPTION')
+        FROM pg_proc p
+        WHERE p.pronamespace = 'public'::regnamespace
+          AND has_function_privilege('platform_app', p.oid, 'EXECUTE')
+        ORDER BY 1;
+    """)
+
+
+def verify_runtime_payment(app_query):
+    # A readable ledger can still have broken settlement triggers after an ACL-free restore.
+    result = app_query("""
+        BEGIN;
+        INSERT INTO fr_fin_payable(id,company_id,stage,total_cents,recipient,source_type,category)
+        VALUES(990501,981400,'R04 check',5000,'R04 vendor','manual','材料');
+        INSERT INTO fr_fin_payment(id,payable_id,company_id,amount_cents,pay_date,operator_user_id,account_name)
+        VALUES(990502,990501,981400,5000,'2026-12-15',11,'R04');
+        SELECT current_user,status FROM fr_fin_payable WHERE id=990501;
+        UPDATE fr_fin_payment SET amount_cents=4900 WHERE id=990502;
+        SELECT p.amount_cents,q.status FROM fr_fin_payment p JOIN fr_fin_payable q ON q.id=p.payable_id
+        WHERE p.id=990502;
+        ROLLBACK;
+        SELECT EXISTS(SELECT 1 FROM fr_fin_payable WHERE id=990501)
+            OR EXISTS(SELECT 1 FROM fr_fin_payment WHERE id=990502);
+    """)
+    if result.splitlines() != ["platform_app|已结清", "4900|进行中", "f"]:
+        raise AssertionError("Restored application role could not settle, correct and roll back a payment")
+
+
 def verify_current(query, expected=None):
     verify_legacy(query)
     # Compare each leg, not just the sum: a swapped supplier/order must not balance out.

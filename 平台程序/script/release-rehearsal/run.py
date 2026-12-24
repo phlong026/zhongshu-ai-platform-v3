@@ -71,7 +71,13 @@ def query(sql, bootstrap=False):
                data=sql.encode())
 
 
-def restore_fresh(preserved, directory, digest, *scope):
+def app_query(sql):
+    return run("docker","exec","-i","zhongshu-platform-b-postgres-b-1","sh","-ec",
+               'export PGPASSWORD="$(cat /run/secrets/pg_app_password)"; exec psql -XqAt -h 127.0.0.1 -U platform_app -d zhongshu_platform_b -v ON_ERROR_STOP=1',
+               data=sql.encode())
+
+
+def restore_fresh(preserved, directory, digest, expected_functions, *scope):
     # Two distinct empty-target exercises on the disposable runner. Never overwrite either source.
     sources = {"paired_failed": scratch / "freeze-backup", "paired_with_finance": scratch / "finance-backup"}
     if preserved not in sources or sources[preserved] != directory or sha(directory / "manifest.json") != digest:
@@ -84,6 +90,8 @@ def restore_fresh(preserved, directory, digest, *scope):
           "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO platform_app; "
           "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE ON SEQUENCES TO platform_app;")
     ops(newenv, "restore", "--backup-dir", directory, "--confirm-sha256", digest, *scope)
+    if finance.runtime_functions(query) != expected_functions:
+        raise AssertionError("Restored function permissions differ from the source database")
 
 
 def database_id():
@@ -259,6 +267,7 @@ shutil.copytree(unpacked/"deploy/platform",deploy,dirs_exist_ok=True)
 finance.seed_legacy(query)
 finance.verify_legacy(query)
 backup = scratch/"freeze-backup"
+legacy_functions = finance.runtime_functions(query)
 ops(newenv,"backup","--backup-dir",backup,"--previous-api-image",oldref)
 backup_hash=sha(backup/"manifest.json");record("frozenBackup",backup_hash)
 restored_cache=run("docker","run","-d","--rm","--network","none","--read-only",
@@ -283,7 +292,7 @@ assert redis("GET","r4:marker")=="118"
 finance.verify_legacy(query)
 record("failedMigrationRestartedOriginal",True)
 compose(oldenv,"stop","api")
-restore_fresh("paired_failed", backup, backup_hash, "--previous-api-image", oldref)
+restore_fresh("paired_failed", backup, backup_hash, legacy_functions, "--previous-api-image", oldref)
 finance.verify_legacy(query)
 assert query("SELECT count(*) FROM flyway_schema_history WHERE version='20261118.990';")=="0"
 ops(newenv,"rollback","--image",oldref,"--previous-api-image",oldref,"--schema-compatible")
@@ -352,11 +361,13 @@ compose(newenv, "stop", "api")
 
 # Disaster recovery is a separate test. The original frozen backup lacks the new records.
 post_write = scratch / "finance-backup"
+current_functions = finance.runtime_functions(query)
 ops(newenv, "backup", "--backup-dir", post_write)
 post_write_hash = sha(post_write / "manifest.json")
 if post_write_hash == backup_hash or sha(post_write / "postgres.dump") == sha(backup / "postgres.dump"):
     raise AssertionError("Post-write snapshot must not reuse the old dump")
-restore_fresh("paired_with_finance", post_write, post_write_hash)
+restore_fresh("paired_with_finance", post_write, post_write_hash, current_functions)
+finance.verify_runtime_payment(app_query)
 if database_id() == source_id or query("SELECT oid FROM pg_database WHERE datname='paired_with_finance';") != source_id:
     raise AssertionError("Post-write recovery must retain the source and restore to a new database")
 finance.verify_current(query, fingerprint)
