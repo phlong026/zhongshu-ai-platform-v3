@@ -105,41 +105,9 @@ def verify(number, frontend, backend, get=api):
     return artifact_for(number, heads, get)[0]
 
 
-def application_path(branch, path):
-    if path.lower().endswith((".md", ".rst", ".adoc")):
-        return False
-    if {"docs", ".github", "script", "scripts", "deploy", "test", "tests"} & set(path.split("/")):
-        return False
-    if branch == "main":
-        return path == "project.config.json" or path.startswith("miniprogram/")
-    if branch != "backend-main" or not path.startswith("平台程序/"):
-        return False
-    relative = path.removeprefix("平台程序/")
-    if relative.startswith("admin-ui/"):
-        ui = relative.removeprefix("admin-ui/")
-        return ui.startswith(("src/", "public/", "build/", "vendor/", "types/")) or ui in {
-            "index.html", "clone-upload.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
-            "postcss.config.js", "vite.config.ts", "uno.config.ts", "tsconfig.json",
-        }
-    return relative == "pom.xml" or (
-        relative.startswith(("yudao-", "platform/", "domains/", "design-capability-api/"))
-        and ("/src/main/" in relative or relative.endswith("/pom.xml")))
-
-
-def tree_files(sha, get):
-    tree = get("git/trees/" + sha + "?recursive=1")
-    if tree["truncated"] is not False:
-        raise ValueError("文件清单截断")
-    return unique([(item["path"], item) for item in tree["tree"] if item["type"] != "tree"])
-
-
 def verified_push(run, before, files, get):
     branch, sha = run["head_branch"], run["head_sha"]
     if run.get("run_attempt") != 1 or branch not in ("main", "backend-main"):
-        return False
-    if branch == "backend-main" and any(
-            item.get("status") != "modified" or "previous_filename" in item
-            or policy.classify(branch, [item["filename"]]) != "auto" for item in files):
         return False
     history = get(f"actions/runs?event=push&head_sha={sha}&per_page=100")
     runs = history["workflow_runs"]
@@ -147,44 +115,7 @@ def verified_push(run, before, files, get):
     if (history["total_count"] != len(runs) or len(paired) != 1
             or any(paired[0][k] != run[k] for k in ("id", "head_sha", "event", "run_attempt", "conclusion"))):
         return False
-    old, new = tree_files(before, get), tree_files(sha, get)
-    # Ignore GitHub's URLs. A different blob, mode or object type is a real change.
-    def identity(item):
-        return item["sha"], item["mode"], item["type"]
-
-    actual = old.keys() ^ new.keys()
-    actual.update(path for path in old.keys() & new.keys() if identity(old[path]) != identity(new[path]))
-    # The cloud extractor bounds each mini program file at 16 MiB. Keep the
-    # stricter, nonempty 2 MiB limit for production display changes.
-    minimum, maximum = (0, 16 * 1024**2) if branch == "main" else (1, 2 * 1024**2)
-    for path in actual:
-        for tree in (old, new):
-            if path not in tree:
-                continue
-            item = tree[path]
-            if (item["type"] != "blob" or item["mode"] != "100644"
-                    or not re.fullmatch("[0-9a-f]{40}", item["sha"])
-                    or type(item["size"]) is not int or not minimum <= item["size"] <= maximum):
-                return False
-    for change in files:
-        path = change["filename"]
-        if path not in actual:
-            return False
-        actual.remove(path)
-        expected = "modified" if path in old else "added"
-        if path not in new:
-            expected = "removed"
-        # One rename accounts for the disappearance of the old name and a new leaf.
-        if "previous_filename" in change:
-            previous = change["previous_filename"]
-            if expected != "added" or previous not in actual or previous in new:
-                return False
-            actual.remove(previous)
-            expected = "renamed"
-        item = new[path] if path in new else old[path]
-        if change.get("status") != expected or change.get("sha") != item["sha"]:
-            return False
-    return not actual
+    return policy.verified_files(before, sha, files, get, branch)
 
 
 def push_tier(run, get):
@@ -225,8 +156,14 @@ def push_tier(run, get):
             direct = activity["activity_type"] == "pr_merge" and len(parents) == 2 and parents[0] == before
         if not files:
             return "manual"
-        if not any(application_path(branch, f["filename"])
-                   or application_path(branch, f.get("previous_filename", "")) for f in files):
+        if branch == "backend-main":
+            tier = policy.backend_release(files)
+            if tier != "auto":
+                return tier
+            if activity["activity_type"] != "pr_merge":
+                return "manual"
+        elif not any(policy.application_path(branch, f["filename"])
+                     or policy.application_path(branch, f.get("previous_filename", "")) for f in files):
             return "none"
         if direct and verified_push(run, before, files, get):
             return "auto"
@@ -258,8 +195,8 @@ def report(summary, number, mode, frontend, backend, artifact, tier):
         print("\n小程序开发版自动上传申请（auto-wechat）。云端复核配对与线上后端兼容性后上传。"
               "请核对云端上传回执和微信公众平台的开发版本。体验版选择、提审和正式发布由管理员手动操作。", file=summary)
     elif tier == "auto":
-        print("\n展示文件自动申请（auto-display）。云端须独立核对线上版本至当前主线的累计差异。"
-              "若云端要求人工审批，仓库所有者请从 Run workflow 选择 main 和上方 MODE，用最新配对编号与完整提交号重新申请。"
+        print("\n后端 PR 自动部署申请（auto-deploy）。云端复核双主线 CI、累计差异和迁移资源后增量部署。"
+              "涉及数据库结构变更时须人工核对并单独安排迁移。其他需补批的情况，仓库所有者请从 Run workflow 选择 main 和上方 MODE，用最新配对编号与完整提交号重新申请。"
               "打开该次运行，点击 Review deployments，勾选 production 并确认 Approve and deploy。", file=summary)
     elif mode != "preflight":
         print("\n请仓库所有者核对版本后点击 Review deployments，勾选 production，再点击 Approve and deploy。", file=summary)
@@ -292,7 +229,7 @@ def main(env, get=api):
         if mode in ("wechat", "combined"):
             print("wechat_source=true", file=output)
         if tier == "auto":
-            print("auto_wechat=true" if mode == "wechat" else "auto_display=true", file=output)
+            print("auto_wechat=true" if mode == "wechat" else "auto_deploy=true", file=output)
         print("approve=false" if mode == "preflight" or tier == "auto" else "approve=true", file=output)
 
 
