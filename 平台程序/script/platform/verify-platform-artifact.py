@@ -34,7 +34,8 @@ def verify(path):
     migrations = []
     versions = {}
     locations_found = set()
-    libraries = set()
+    libraries = []
+    required_found = set()
 
     def inspect(archive, origin, prefix=""):
         for name in archive.namelist():
@@ -72,7 +73,10 @@ def verify(path):
 
     with zipfile.ZipFile(path) as archive:
         manifest = archive.read("META-INF/MANIFEST.MF").decode("utf-8").replace("\r\n", "\n").replace("\n ", "")
-        if f"Start-Class: {START_CLASS}\n" not in manifest + "\n":
+        # Only the main section sets Boot's entry point. Ignore lookalike keys and named sections.
+        start_classes = [line.partition(": ")[2] for line in manifest.split("\n\n", 1)[0].splitlines()
+                         if line.lower().startswith("start-class:")]
+        if start_classes != [START_CLASS]:
             raise ValueError("Not the B executable Start-Class")
         if "BOOT-INF/classes/" + START_CLASS.replace(".", "/") + ".class" not in archive.namelist():
             raise ValueError("Missing B application class")
@@ -96,14 +100,16 @@ def verify(path):
             library = name.rsplit("/", 1)[1]
             if any(library.startswith(artifact + "-") for artifact in FORBIDDEN_ARTIFACTS):
                 raise ValueError(f"Forbidden runtime dependency: {library}")
-            libraries.update(item for item in REQUIRED_ARTIFACTS if library.startswith(item + "-"))
+            libraries.append(library)
+            required_found.update(item for item in REQUIRED_ARTIFACTS if library.startswith(item + "-"))
             with zipfile.ZipFile(io.BytesIO(archive.read(name))) as nested:
                 inspect(nested, library)
-    if libraries != REQUIRED_ARTIFACTS:
-        raise ValueError(f"Missing B runtime dependencies: {sorted(REQUIRED_ARTIFACTS - libraries)}")
+    if required_found != REQUIRED_ARTIFACTS:
+        raise ValueError(f"Missing B runtime dependencies: {sorted(REQUIRED_ARTIFACTS - required_found)}")
     if locations_found != LOCATIONS:
         raise ValueError(f"Missing B migration locations: {sorted(LOCATIONS - locations_found)}")
     return {"artifact": str(path.resolve()), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "startClass": start_classes[0], "libraries": sorted(libraries),
             "migrations": sorted(migrations, key=lambda item: item["resource"])}
 
 
