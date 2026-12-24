@@ -2,16 +2,23 @@ package cn.iocoder.yudao.module.platform.wallet.export;
 
 import cn.iocoder.yudao.framework.common.biz.infra.logger.ApiErrorLogCommonApi;
 import cn.iocoder.yudao.framework.common.biz.system.logger.OperateLogCommonApi;
-import cn.iocoder.yudao.framework.web.core.handler.GlobalExceptionHandler;
+import cn.iocoder.yudao.framework.web.config.YudaoWebAutoConfiguration;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.authz.PostPermissionEvaluator;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
 import cn.iocoder.yudao.module.platform.org.SystemDirectory;
+import cn.iocoder.yudao.module.platform.wallet.controller.admin.FinanceExportController;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.web.client.RestTemplateAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.annotation.AnnotatedElementUtils;
@@ -20,9 +27,11 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 
 import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -33,67 +42,45 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * P0 批3：CSV 导出 POST /franchise/finance/exports 的 HTTP 契约 + B-only 装配负例。
- *
- * <p>装配方式与批2 FinancePageHttpContractTest 一致：ApplicationContextRunner +
- * @EnableMethodSecurity 让 @post.has 真源代理生效；MockMvc standaloneSetup 挂真实
- * GlobalExceptionHandler（L1 生产异常链），所有业务错误按生产形态落 HTTP 200 +
- * CommonResult.code（400 参数/405 方法/403 越权）。
- *
- * <p>导出 Service 在 HTTP 契约层为 Mockito mock（真实 SQL/PG 由 FinanceExportPgIntegrationTest
- * 覆盖，与批2「HTTP 契约 mock Mapper + 真实 PG 集成」分层一致）。Controller 的显式
- * validateFilters 为静态真实方法，故参数校验/5 万上限用例不受 Service mock 影响。
- *
- * <p>红期（已落盘 red-tests.log）测试用反射按类名探测尚不存在的生产类，产生干净断言红
- * （端点 404 / 类不存在）；绿期改为编译期引用，形态演进如实登记于冻结 manifest。
+ * 管理台财务导出的 HTTP 契约与 B-only 装配。使用正式 Web 前缀、方法权限和全局异常处理。
+ * 真实 SQL、5 万行上限和审计分别由 FinanceExportPgIntegrationTest、FinanceExportAuditTest 覆盖。
  */
 class FinanceExportHttpContractTest {
 
+    private static final String PATH = "/admin-api/franchise/finance/exports";
     private static final PostSnapshot FINANCE = new PostSnapshot(21L, 7L, 100L, "store", "finance", null, false, Set.of());
 
     private final CurrentPost currentPost = mock(CurrentPost.class);
     private final SystemDirectory directory = mock(SystemDirectory.class);
-    private final DataSource dataSource = mock(DataSource.class);
-    private final OperateLogCommonApi operateLogApi = mock(OperateLogCommonApi.class);
     private final FinanceExportService exportService = mock(FinanceExportService.class);
 
-    private ApplicationContextRunner context() {
-        return new ApplicationContextRunner()
-                .withPropertyValues("platform.legacy-design-bridge.enabled=false")
-                .withUserConfiguration(Security.class)
+    private WebApplicationContextRunner context() {
+        return new WebApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(WebMvcAutoConfiguration.class,
+                        YudaoWebAutoConfiguration.class, RestTemplateAutoConfiguration.class))
+                .withPropertyValues("platform.legacy-design-bridge.enabled=false",
+                        "spring.application.name=test", "yudao.web.admin-ui.url=http://localhost")
+                .withUserConfiguration(Security.class, ControllerWiring.class)
+                .withBean(ApiErrorLogCommonApi.class, () -> mock(ApiErrorLogCommonApi.class))
+                .withBean(OperateLogCommonApi.class, () -> mock(OperateLogCommonApi.class))
                 .withBean(CurrentPost.class, () -> currentPost)
                 .withBean(SystemDirectory.class, () -> directory)
                 .withBean("post", PostPermissionEvaluator.class, () -> new PostPermissionEvaluator(currentPost, directory))
-                .withBean(DataSource.class, () -> dataSource)
-                .withBean(OperateLogCommonApi.class, () -> operateLogApi)
-                .withBean(FinanceExportService.class, () -> exportService)
-                .withBean(FinanceExportController.class);
+                .withBean(FinanceExportService.class, () -> exportService);
     }
 
-    /** 挂生产 GlobalExceptionHandler：错误统一 HTTP 200 + CommonResult.code。 */
-    private MockMvc mvc(org.springframework.context.ApplicationContext ctx) {
-        return MockMvcBuilders.standaloneSetup(ctx.getBean(FinanceExportController.class))
-                .setControllerAdvice(new GlobalExceptionHandler("test", mock(ApiErrorLogCommonApi.class)))
-                .build();
-    }
-
-    /** 绿 stub：Service 返回 UTF-8 BOM + §8.2 实收表头的 CSV。 */
-    private static byte[] receiptsCsv() {
-        String header = "\"收款单号\",\"项目\",\"客户\",\"来源类型\",\"来源单据\",\"名目\",\"金额（元）\","
-                + "\"状态\",\"业务日期\",\"登记时间\",\"登记人\",\"收款方式\",\"交易号\",\"凭证\","
-                + "\"修订版本\",\"作废原因\",\"作废人\"\r\n";
-        byte[] head = header.getBytes(StandardCharsets.UTF_8);
-        byte[] out = new byte[3 + head.length];
-        out[0] = (byte) 0xEF; out[1] = (byte) 0xBB; out[2] = (byte) 0xBF;
-        System.arraycopy(head, 0, out, 3, head.length);
-        return out;
+    private MockMvc mvc(WebApplicationContext ctx) {
+        return MockMvcBuilders.webAppContextSetup(ctx).build();
     }
 
     @BeforeEach
@@ -103,7 +90,10 @@ class FinanceExportHttpContractTest {
         when(currentPost.find()).thenReturn(Optional.of(FINANCE));
         when(currentPost.require()).thenReturn(FINANCE);
         when(directory.roleHasPermission("finance", "franchise:fin:query")).thenReturn(true);
-        when(exportService.export(any(), any(), eq(100L), eq(7L))).thenReturn(receiptsCsv());
+        when(exportService.export(any(), any(), eq(100L), eq(7L))).thenAnswer(call -> {
+            var columns = FinanceExportService.headerFor(call.getArgument(0));
+            return ("\uFEFF" + FinanceExportService.csvRow(new ArrayList<>(columns))).getBytes(StandardCharsets.UTF_8);
+        });
     }
 
     @AfterEach
@@ -133,7 +123,7 @@ class FinanceExportHttpContractTest {
     @Test
     void exportEndpointReturnsCsvWithUtf8BomAndReceiptsHeader() {
         context().run(ctx -> {
-            byte[] body = mvc(ctx).perform(post("/franchise/finance/exports").param("table", "receipts"))
+            byte[] body = mvc(ctx).perform(post(PATH).param("table", "receipts"))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsByteArray();
             assertThat(body[0]).isEqualTo((byte) 0xEF);
@@ -148,7 +138,7 @@ class FinanceExportHttpContractTest {
 
     @Test
     void exportResponseCarriesCsvHeadersAndNoStore() {
-        context().run(ctx -> mvc(ctx).perform(post("/franchise/finance/exports").param("table", "receipts"))
+        context().run(ctx -> mvc(ctx).perform(post(PATH).param("table", "receipts"))
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
                         .header().string("Content-Type", org.hamcrest.Matchers.containsString("text/csv")))
@@ -162,7 +152,7 @@ class FinanceExportHttpContractTest {
 
     @Test
     void exportIsPostOnlyReturnsBusinessCode405() {
-        context().run(ctx -> mvc(ctx).perform(get("/franchise/finance/exports"))
+        context().run(ctx -> mvc(ctx).perform(get(PATH))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(405)));
     }
@@ -170,21 +160,22 @@ class FinanceExportHttpContractTest {
     @Test
     void readPermissionIsRequiredReturnsBusinessCode403() {
         when(directory.roleHasPermission("finance", "franchise:fin:query")).thenReturn(false);
-        context().run(ctx -> mvc(ctx).perform(post("/franchise/finance/exports").param("table", "receipts"))
+        context().run(ctx -> mvc(ctx).perform(post(PATH).param("table", "receipts"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(403)));
+        verifyNoInteractions(exportService);
     }
 
     @Test
     void illegalTableIsRejectedWithBusinessCode400() {
-        context().run(ctx -> mvc(ctx).perform(post("/franchise/finance/exports").param("table", "unknown"))
+        context().run(ctx -> mvc(ctx).perform(post(PATH).param("table", "unknown"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(400)));
     }
 
     @Test
     void reversedDateRangeIsRejectedWithBusinessCode400() {
-        context().run(ctx -> mvc(ctx).perform(post("/franchise/finance/exports")
+        context().run(ctx -> mvc(ctx).perform(post(PATH)
                         .param("table", "receipts")
                         .param("receivedDateFrom", "2026-11-10").param("receivedDateTo", "2026-11-01"))
                 .andExpect(status().isOk())
@@ -193,27 +184,45 @@ class FinanceExportHttpContractTest {
 
     @Test
     void illegalRefundDirectionIsRejectedWithBusinessCode400() {
-        context().run(ctx -> mvc(ctx).perform(post("/franchise/finance/exports")
+        context().run(ctx -> mvc(ctx).perform(post(PATH)
                         .param("table", "refunds").param("refundDirection", "unknown"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(400)));
     }
 
     // 5 万行上限由 Service 的 count(*) 前置短路在真实 PG 测试中覆盖
-    // （FinanceExportPgIntegrationTest.fiveMillionRowLimitUsesDedicatedGuard）；
+    // （FinanceExportPgIntegrationTest.fiftyThousandRowLimitUsesDedicatedGuard）；
     // HTTP 契约层 Service 为 mock，不做 count 查询，故不在此重复断言。
 
-    // ===== 审计：Controller 以正确 actor/orgId/筛选调用 Service（审计写入在 Service 内，另有单测） =====
+    @ParameterizedTest
+    @CsvSource({
+            "receipts, status, 已登记, 收款单号",
+            "payments, payDateFrom, 2026-11-01, 付款单号",
+            "refunds, refundDirection, client, 退款单号",
+            "payables, projectId, 101, 应付单号",
+            "reconciliation, month, 2026-11, 月份"
+    })
+    void adminExportsUseCurrentPostAndForwardFiltersOnce(String table, String filter, String value, String firstColumn) {
+        context().run(ctx -> {
+            mvc(ctx).perform(post(PATH).param("table", table).param(filter, value)
+                            .param("orgId", "999").param("userId", "999"))
+                    .andExpect(status().isOk())
+                    .andExpect(content().contentTypeCompatibleWith("text/csv"))
+                    .andExpect(header().string("Content-Disposition", "attachment; filename=finance-" + table + ".csv"))
+                    .andExpect(content().string(org.hamcrest.Matchers.startsWith("\uFEFF\"" + firstColumn + "\"")));
+            verify(exportService).export(table, Map.of(filter, value), 100L, 7L);
+        });
+    }
 
     @Test
-    void exportActionPassesActorOrgAndFiltersToService() {
+    void exportsHaveNoBareAppOrDoublePrefixedRoute() {
         context().run(ctx -> {
-            mvc(ctx).perform(post("/franchise/finance/exports").param("table", "receipts")
-                            .param("status", "已登记"))
-                    .andExpect(status().isOk());
-            verify(exportService).export(eq("receipts"),
-                    org.mockito.ArgumentMatchers.argThat(f -> "已登记".equals(f.get("status"))),
-                    eq(100L), eq(7L));
+            MockMvc mvc = mvc(ctx);
+            for (String prefix : List.of("", "/app-api", "/admin-api/admin-api")) {
+                mvc.perform(post(prefix + "/franchise/finance/exports").param("table", "receipts"))
+                        .andExpect(jsonPath("$.code").value(404));
+            }
+            verifyNoInteractions(exportService);
         });
     }
 
@@ -301,7 +310,7 @@ class FinanceExportHttpContractTest {
 
     @Test
     void productionExceptionAdviceReturnsHttp200WithBusinessCode400() {
-        context().run(ctx -> mvc(ctx).perform(post("/franchise/finance/exports").param("table", "illegal"))
+        context().run(ctx -> mvc(ctx).perform(post(PATH).param("table", "illegal"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(400)));
     }
