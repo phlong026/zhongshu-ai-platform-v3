@@ -237,11 +237,14 @@ async function scale() {
     assert.ok(revision);
     if (writes && round) assert.equal(revision, previousRevision);
     if ((cluster || mixed) && round) await wire.get('/franchise/benchmark/gate', { phase: 'step' });
+    let reload = 0;
     if (mixed && round) {
+      const stale = performance.now();
       await page.loadMoreLedger();
       assert.match(page.data.ledgerError, /流水已变化/);
       assert.equal(page.data.journeyCashRows.length, 100);
       await page.loadFinanceFlows({ reset: true, withSummary: true });
+      reload = performance.now() - stale;
       assert.deepEqual(page.data.journeyTotals, total);
       assert.notEqual(page.__financeFlowRevision, revision);
       revision = page.__financeFlowRevision;
@@ -292,7 +295,7 @@ async function scale() {
     clearInterval(page.__bookRefreshTimer);
     clearInterval(page.__financeTodoTimer);
     const ms = n => +n.toFixed(3);
-    return { open: ms(opened - start), next: ms(more - opened), deep: ms(jumped - more),
+    return { open: ms(opened - start), reload: ms(reload), next: ms(more - opened), deep: ms(jumped - more),
       search: ms(searched - jumped), broad: ms(broad - searched), verify: ms(verified - broad), summary: ms(ended - verified),
       chain: ms(ended - start), bytes: wire.bytes(), setBytes, calls: calls.length };
   };
