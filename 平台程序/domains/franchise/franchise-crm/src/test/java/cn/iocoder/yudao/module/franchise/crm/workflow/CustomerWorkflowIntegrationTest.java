@@ -16,6 +16,7 @@ import cn.iocoder.yudao.module.franchise.crm.LeadService;
 import cn.iocoder.yudao.module.franchise.crm.dal.CustomerDO;
 import cn.iocoder.yudao.module.franchise.crm.dal.CustomerMapper;
 import cn.iocoder.yudao.module.franchise.org.FranchiseCommands;
+import cn.iocoder.yudao.module.franchise.test.FixedCurrentPost;
 import cn.iocoder.yudao.module.franchise.test.FranchiseFixture.Store;
 import cn.iocoder.yudao.module.franchise.test.FranchisePgIntegrationTest;
 import cn.iocoder.yudao.module.platform.command.CommandLogImpl;
@@ -28,12 +29,14 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.convention.TestBean;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -66,6 +69,20 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     private Store store;
     private PostSnapshot sales, colleague, teamLead, boss, otherSales, otherTeamSales;
     private long tenant;
+
+    @TestBean(enforceOverride = true)
+    private FixedCurrentPost fixedCurrentPost;
+
+    // 同一测试上下文中的并发请求各自持有岗位，避免一个请求结束时清掉另一个请求的身份。
+    static FixedCurrentPost fixedCurrentPost() {
+        return new FixedCurrentPost() {
+            private final ThreadLocal<PostSnapshot> post = new ThreadLocal<>();
+
+            @Override public void use(PostSnapshot value) { post.set(value); }
+            @Override public void clear() { post.remove(); }
+            @Override public Optional<PostSnapshot> find() { return Optional.ofNullable(post.get()); }
+        };
+    }
 
     @TestConfiguration
     static class Ports {
@@ -304,6 +321,18 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void workerCleanupPreservesOtherRequestPostAndClearsReusedThread() throws Exception {
+        currentPost.use(colleague);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var worker = executor.submit(() -> asSalesWorker(new CountDownLatch(0), currentPost::require));
+            assertThat(worker.get(5, TimeUnit.SECONDS)).isEqualTo(sales);
+            assertThat(currentPost.find()).contains(colleague);
+            assertThat(executor.submit(currentPost::find).get(5, TimeUnit.SECONDS)).isEmpty();
+        } finally { executor.shutdownNow(); }
+    }
+
+    @Test
     void simultaneousCorrectionsOfOneRevisionCommitOnlyOneReplacement() throws Exception {
         long id=customer();
         as(sales, () -> workflow.save(sales,id,"INVITATION",invitation(0),"invite"));
@@ -314,15 +343,13 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
             var attempts=new java.util.ArrayList<Future<Boolean>>();
             for (String reason : List.of("第一次更正","第二次更正")) {
                 attempts.add(pool.submit(() -> {
-                    TenantContextHolder.setTenantId(tenant);
                     try {
-                        assertThat(start.await(5,TimeUnit.SECONDS)).isTrue();
-                        as(sales, () -> workflow.correct(sales,id,"INVITATION",new CorrectCommand(reason,invitation(2),true),reason));
+                        asSalesWorker(start, () -> workflow.correct(sales,id,"INVITATION",new CorrectCommand(reason,invitation(2),true),reason));
                         return true;
                     } catch (ServiceException stale) {
                         assertThat(stale.getCode()).isEqualTo(409);
                         return false;
-                    } finally { currentPost.clear(); TenantContextHolder.clear(); }
+                    }
                 }));
             }
             start.countDown();
@@ -738,15 +765,12 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
 
     @Test
     void concurrentSameKeyFirstSaveCreatesOnlyOneWorkflowAndOneAuditRecord() throws Exception {
-        long id = customer(); currentPost.use(sales);
+        long id = customer();
         var start = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(4);
         try {
-            Callable<View> request = () -> {
-                TenantContextHolder.setTenantId(tenant);
-                try { assertThat(start.await(5, TimeUnit.SECONDS)).isTrue(); return workflow.save(sales, id, "INVITATION", invitation(0), "concurrent"); }
-                finally { TenantContextHolder.clear(); }
-            };
+            Callable<View> request = () -> asSalesWorker(start,
+                    () -> workflow.save(sales, id, "INVITATION", invitation(0), "concurrent"));
             var futures = java.util.stream.IntStream.range(0, 4).mapToObj(i -> executor.submit(request)).toList();
             start.countDown();
             for (var future : futures) assertThat(future.get(20, TimeUnit.SECONDS).revision()).isEqualTo(1);
@@ -834,13 +858,8 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         var start = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
-            Callable<View> request = () -> {
-                TenantContextHolder.setTenantId(tenant);
-                try {
-                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-                    return workflow.skipVisit(sales, id, new SkipVisitCommand(0, "客户已看本村同类工程"), "same-skip");
-                } finally { TenantContextHolder.clear(); }
-            };
+            Callable<View> request = () -> asSalesWorker(start,
+                    () -> workflow.skipVisit(sales, id, new SkipVisitCommand(0, "客户已看本村同类工程"), "same-skip"));
             var first = executor.submit(request);
             var second = executor.submit(request);
             start.countDown();
@@ -1434,6 +1453,17 @@ class CustomerWorkflowIntegrationTest extends FranchisePgIntegrationTest {
         return leads.capture(post, new LeadService.CaptureCommand("陈先生", Long.toString(PHONES.incrementAndGet()), "建房咨询", "到店"), null).customerId();
     }
     private <T> T as(PostSnapshot post, Supplier<T> operation) { currentPost.use(post); return operation.get(); }
+    private <T> T asSalesWorker(CountDownLatch start, Supplier<T> operation) throws InterruptedException {
+        TenantContextHolder.setTenantId(tenant);
+        fixedCurrentPost.use(sales);
+        try {
+            assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+            return operation.get();
+        } finally {
+            fixedCurrentPost.clear();
+            TenantContextHolder.clear();
+        }
+    }
     private void bindTenant(long company, long tenant) {
         jdbc.update("INSERT INTO system_dept(id,name,status,deleted,tenant_id) VALUES(?,'流程测试门店',0,0,?) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id,status=0,deleted=0", company, tenant);
     }
