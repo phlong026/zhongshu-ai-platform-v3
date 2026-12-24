@@ -132,8 +132,8 @@ class GateTest(unittest.TestCase):
                     self.assertIn("不发布正式版", summary)
                     self.assertNotIn("Approve and deploy", summary)
                 else:
-                    self.assertEqual(result, {"approve": "false", "auto_display": "true"})
-                    for field in ("auto-display", "Run workflow", "累计"):
+                    self.assertEqual(result, {"approve": "false", "auto_deploy": "true"})
+                    for field in ("auto-deploy", "Run workflow", "累计"):
                         self.assertIn(field, summary)
                 rerun, message = self.release(GITHUB_RUN_ATTEMPT="2")
                 self.assertEqual(rerun, {"approve": "false"})
@@ -141,6 +141,65 @@ class GateTest(unittest.TestCase):
                 self.assertNotIn("Approve and deploy", message)
                 self.assert_manual(GITHUB_EVENT_NAME="workflow_dispatch", FRONTEND=FRONT,
                                    BACKEND=BACK, MODE=mode)
+
+    def backend_change(self, name, status="modified", old_name=None, patch_text="+return true;"):
+        self.display()
+        old = self.data[f"git/trees/{PREVIOUS}?recursive=1"]["tree"]
+        new = self.data[f"git/trees/{BACK}?recursive=1"]["tree"]
+        old[0]["path"], new[0]["path"] = old_name or name, name
+        change = dict(filename=name, sha=new[0]["sha"], status=status, patch=patch_text)
+        if status == "added":
+            old.clear()
+        elif status == "removed":
+            change["sha"] = old[0]["sha"]
+            new.clear()
+        elif status == "renamed":
+            change["previous_filename"] = old_name
+        self.diff(BACK, change)
+        return change
+
+    def test_merged_business_code_needs_no_approval_but_direct_push_does(self):
+        root = "平台程序/domains/franchise/src/main/java/"
+        for status in ("modified", "added", "removed", "renamed"):
+            with self.subTest(status=status):
+                self.backend_change(root+"Order.java", status, root+"Old.java" if status == "renamed" else None)
+                self.assertEqual(self.release()[0], {"auto_deploy":"true", "approve":"false"})
+                self.data["activity?ref=backend-main&per_page=2"][0]["activity_type"] = "push"
+                self.assert_manual()
+        self.backend_change(STYLE)
+        self.data["activity?ref=backend-main&per_page=2"][0]["activity_type"] = "push"
+        self.assert_manual()
+
+    def test_database_changes_need_approval_even_when_moved_or_mixed_with_business_code(self):
+        root = "平台程序/platform/org/src/main/"
+        for path in ("resources/db/migration/pf/V1.sql", "java/db/migration/pf/V2.java",
+                     "java/db/callback/Before.java", "resources/db/changelog/master.xml",
+                     "resources/schema.SQL", "resources/application-migration.properties"):
+            with self.subTest(path=path):
+                self.backend_change(root+path, "added")
+                self.assert_manual()
+                self.backend_change(root+path, "removed")
+                self.assert_manual()
+                self.backend_change(root+"java/App.java", "renamed", root+path)
+                self.assert_manual()
+                change = self.backend_change(root+"java/App.java")
+                extra = dict(path=root+path, mode="100644", type="blob", size=15, sha="1"*40)
+                self.data[f"git/trees/{BACK}?recursive=1"]["tree"].append(extra)
+                self.diff(BACK, change, dict(filename=extra["path"], status="added", sha=extra["sha"]))
+                self.assert_manual()
+        self.backend_change("平台程序/script/patch.ddl", "added")
+        self.assert_manual()
+        for value in ('+jdbc.execute("ALTER TABLE payments ADD COLUMN seq INT")',
+                      '+CREATE UNIQUE INDEX x ON person(id)', '+spring.flyway.enabled=true',
+                      '+CREATE TEMPORARY TABLE tmp AS SELECT 1', '+ALTER\\n TABLE t ADD x INT',
+                      '+ALTER\n+ TABLE t ADD x INT', None):
+            self.backend_change(root+"java/App.java", patch_text=value)
+            self.assert_manual()
+
+    def test_release_policy_does_not_widen_pr_auto_merge(self):
+        change = self.backend_change("平台程序/yudao-platform-server/src/main/java/Service.java")
+        self.assertEqual(gate.policy.classify("backend-main", [change["filename"]]), "manual")
+        self.assertEqual(self.release()[0]["auto_deploy"], "true")
 
     def test_wechat_includes_code_config_additions_removals_and_renames(self):
         for status, path in (("modified", "miniprogram/app.js"), ("modified", "project.config.json"),
@@ -264,7 +323,7 @@ class GateTest(unittest.TestCase):
                           merge_base_commit=dict(sha=PREVIOUS), commits=[dict(sha=BACK)],
                           files=diff["files"].copy())
         self.data[f"compare/{PREVIOUS}...{BACK}"] = comparison
-        self.assertEqual(self.release()[0].get("auto_display"), "true")
+        self.assertEqual(self.release()[0].get("auto_deploy"), "true")
         comparison["files"].append(dict(filename="平台程序/admin-ui/src/payment.ts"))
         self.assert_manual()
         comparison["files"].pop()
@@ -290,7 +349,7 @@ class GateTest(unittest.TestCase):
         jobs = workflow.split("jobs:\n")[1]
         self.assertIn("  approve:\n    name: approve\n", jobs)
         self.assertEqual(jobs.count("environment: production"), 1)
-        for branch, kind, other in (("backend-main", "display", "wechat"), ("main", "wechat", "display")):
+        for branch, kind, other in (("backend-main", "deploy", "wechat"), ("main", "wechat", "deploy")):
             self.assertIn(f"  auto-{kind}:\n    name: auto-{kind}\n", jobs)
             marker = jobs.split(f"  auto-{kind}:\n")[1].split("\n  auto-")[0].split("\n  approve:")[0]
             self.assertIn("github.event_name == 'workflow_run'", marker)
@@ -305,7 +364,7 @@ class GateTest(unittest.TestCase):
 
     def test_wechat_archive_uses_a_sparse_checkout_and_the_verified_commit(self):
         yml = (Path(__file__).resolve().parents[2] / ".github/workflows/cloud-release.yml").read_text()
-        check = yml.split("  check:\n", 1)[1].split("\n  auto-display:", 1)[0]
+        check = yml.split("  check:\n", 1)[1].split("\n  auto-deploy:", 1)[0]
         before_checkout = check.split("uses: actions/checkout@", 1)[0]
         self.assertIn("git version", before_checkout)
         self.assertIn('printf \'%s\\n\' 2.28.0 "$version" | sort -VC', before_checkout)
