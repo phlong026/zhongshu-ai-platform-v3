@@ -45,10 +45,13 @@
 
 ```bash
 npm ci --no-audit --no-fund
+npm audit --include=dev
 npm run check
 npm run check:role-homes
 npm run check:packages
 ```
+
+安装时需保留 [Jimp 回调适配目录](scripts/jimp-phin-callback/)。旧版 Jimp 通过它使用 `phin 3.7.1` 的回调入口，字体库仍使用默认的 Promise 入口。升级自动化工具时，可用 `npm run check:dependencies` 复核兼容性。
 
 在微信开发者工具中导入**本仓库根目录**，由 `miniprogramRoot` 自动选择 `miniprogram/`。AppID 以项目配置为准，预览和上传需要相应开发权限。根目录 npm 依赖主要服务检查脚本；不要把它们整体复制进小程序包。
 

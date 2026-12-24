@@ -41,7 +41,7 @@ function fixture(role = 'sales', loggedIn = true, io = {}) {
   const nodes=()=>render(pageFile.replace(/\.js$/,'.wxml'),page.data);
   const text=nodes=>nodes.map(node=>(node.text||'')+text(node.children||[])).join('');
   return {page,calls,routes,nodes,text:()=>text(nodes()),reply:fn=>response=fn,login(){loggedIn=true;generation++;},
-    switchPost(){ post = {...post,postId:'94',userId:'95'}; generation++; },
+    switchPost(next = {}){ post = {...post,postId:String(93 + generation),userId:'95',...next}; generation++; },
     async open(options){page.onLoad(options);await page.onShow();}};
 }
 
@@ -178,6 +178,51 @@ async function returningFileFixture(upload, packet) {
   return {h, detail, receivers, pick, ...pick()};
 }
 
+test('旧委托可显式移交本人，接收和退回只在当前工程岗位开放', async () => {
+  const {h,detail,receivers,select} = await returningFileFixture(async () => ({assetId:'901',name:'客户签字.jpg'}));
+  receivers.splice(0, receivers.length,
+    {userId:'92',roleCode:'project-manager',name:'双岗员工'},
+    {userId:'93',roleCode:'engineer',name:'停用员工',active:false},
+    {userId:'94',roleCode:'finance',name:'财务员工'});
+  await h.page.onShow();
+  const flatten = nodes => nodes.flatMap(node => [node,...flatten(node.children || [])]);
+  const picker = flatten(h.nodes()).find(node => node.attrs?.bindchange === 'chooseManager');
+  assert.deepEqual(Array.from(picker.attrs.range, person => person.id), ['', '92']);
+  assert.equal(picker.attrs.value, 0);
+  assert.equal(h.page.data.form.managerUserId, '');
+  await select();
+  h.page.input({currentTarget:{dataset:{key:'confirmationDate'}},detail:{value:'2026-11-25'}});
+  h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'本次交底'}});
+  for (const key of ['received','confirmed']) h.page.check({currentTarget:{dataset:{key}},detail:{value:['yes']}});
+  const commands = () => h.calls.filter(call => call.method === 'POST' && call.url.includes('/commands/packet-'));
+  await h.page.submit();
+  assert.deepEqual(commands(), []);
+  h.page.chooseManager({detail:{value:1}});
+  await h.page.submit();
+  assert.equal(commands()[0].body.managerUserId, '92');
+
+  const pending = {...detail, commission:{...detail.commission,status:'HANDOVER_SUBMITTED',handoverVersion:1},
+    allowedActions:['packet-return','packet-receive'], handovers:[{...fixturePacket(1,'SUBMITTED'),managerUserId:'92',decisionToken:'receive-v1'}]};
+  h.reply(() => pending);
+  await h.open({view:'receive',commissionId:detail.commission.id});
+  assert.equal(h.page.data.primary, '');
+  assert.equal(h.page.data.canReturn, false);
+  h.switchPost({userId:'92',roleCode:'project-manager'});
+  await h.page.onShow();
+  assert.equal(h.page.data.primary, '确认接收');
+  assert.equal(h.page.data.canReturn, true);
+  h.page.setData({'form.checked':true,'form.note':'复核通过'});
+  h.switchPost({userId:'92',roleCode:'sales'});
+  await h.page.submit(); await h.page.returnPacket();
+  assert.equal(commands().length, 1);
+  h.switchPost({userId:'92',roleCode:'project-manager'});
+  await h.page.onShow();
+  h.page.setData({'form.checked':true});
+  await h.page.submit();
+  assert.match(commands()[1].url, /packet-receive$/);
+  assert.equal(commands()[1].body.decisionToken, 'receive-v1');
+});
+
 test('相机返回时先刷新，同一原单确认后仅上传一次',async()=>{
   let uploads=0;
   const {h,detail,receivers,select}=await returningFileFixture(async file=>{
@@ -202,7 +247,7 @@ test('照片先返回仍等待原单核对，同版本的在途验收不覆盖�
     uploadStarted.release();return upload.waiting;
   });
   h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'同版本未保存的交底'}});
-  h.page.chooseManager({detail:{value:'0'}});
+  h.page.chooseManager({detail:{value:'1'}});
   h.page.check({currentTarget:{dataset:{key:'received'}},detail:{value:['yes']}});
   const selected=select();
   await uploadStarted.waiting;
@@ -292,7 +337,7 @@ for (const change of ['下发版本','同下发版本的移交包']) {
       assert.equal(h.page.data.form.confirmationFile.assetId,'902');
       assert.doesNotMatch(h.text(),/核对当前记录后重新选择凭据/);
       h.page.input({currentTarget:{dataset:{key:'note'}},detail:{value:'本次交底'}});
-      h.page.chooseManager({detail:{value:'0'}});
+      h.page.chooseManager({detail:{value:'1'}});
       h.page.check({currentTarget:{dataset:{key:'received'}},detail:{value:['yes']}});
       h.page.check({currentTarget:{dataset:{key:'confirmed'}},detail:{value:['yes']}});
       assert.match(h.text(),/移交给工程/);

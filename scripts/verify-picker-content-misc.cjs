@@ -132,7 +132,7 @@ test('普通与直连工程移交都按接收人编号恢复 value，无效历�
   const normalJs=read('miniprogram/pages/external-handover/index.js');
   const directWxml=read('miniprogram/pages/external-handover/direct.wxml');
   const directJs=read('miniprogram/pages/external-handover/direct.js');
-  assert.match(picker(normalWxml,'bindchange="pickReceiver"'),/value="\{\{receiverIndex\}\}"/);
+  assert.match(picker(normalWxml,'bindchange="pickReceiver"'),/value="\{\{receiverIndex\+1\}\}"/);
   assert.match(normalJs,/receivers\.findIndex\(person => person\.userId === form\.managerUserId\)/);
   assert.match(normalJs,/if \(receiverIndex < 0\) form\.managerUserId = ''/);
   assert.match(picker(directWxml,'bindchange="directPickReceiver"'),/value="\{\{directReceiverIndex\+1\}\}"/);

@@ -8,12 +8,13 @@ const model = require('./model');
 const api = require('./api');
 const message = error => String(error?.msg || error?.message || '操作未完成，请重试');
 const revoked = error => error?.postInvalid || [401, 403, 404, 1110000000, 1110000001, 1112000000].includes(Number(error?.code));
+const receiverOptions = people => ['请选择', ...people.map(person => person.name)];
 
 Page({
   ...require('./files'),
   ...require('./direct'),
   data: { ready: false, loading: false, context: null, source: null, form: null, editing: false, dirty: false, tab: 'current',
-    today: '', receivers: [], receiverIndex: -1, receiverError: '', historyVersion: 0, expandedMaterial: '', expanded: {}, busy: false, uncertain: false, conflict: false,
+    today: '', receivers: [], receiverOptions: [], receiverIndex: -1, receiverError: '', historyVersion: 0, expandedMaterial: '', expanded: {}, busy: false, uncertain: false, conflict: false,
     uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', confirmationTitle: '', error: '' },
   onLoad(options = {}) {
     this.commissionId = model.id(options.commissionId);
@@ -33,7 +34,7 @@ Page({
   clear(error = '') {
     this._read = null; this._preview = null; this._pending = null; this._pendingFile = null; this._localFile = null; this._edit = null;
     this.setData({ ready: false, loading: false, context: null, source: null, form: null, editing: false, dirty: false,
-      receivers: [], receiverIndex: -1, receiverError: '', historyVersion: 0, expandedMaterial: '', expanded: {}, busy: false, uncertain: false, conflict: false,
+      receivers: [], receiverOptions: [], receiverIndex: -1, receiverError: '', historyVersion: 0, expandedMaterial: '', expanded: {}, busy: false, uncertain: false, conflict: false,
       uploading: false, uploadFailed: false, uploadRetryable: false, uploadRestartAllowed: false, uploadName: '', confirmationTitle: '', error });
   },
   apply(context, source = null, receivers = [], receiverError = '') {
@@ -42,7 +43,7 @@ Page({
     this._baseMaterialsVersion = context.submissionTerms?.businessMaterials?.versionToken;
     const form = model.form(context), receiverIndex = receivers.findIndex(person => person.userId === form.managerUserId);
     if (receiverIndex < 0) form.managerUserId = '';
-    this.setData({ ready: true, loading: false, context, source, receivers, receiverError, receiverIndex, expandedMaterial: '', expanded: {},
+    this.setData({ ready: true, loading: false, context, source, receivers, receiverOptions: receiverOptions(receivers), receiverError, receiverIndex, expandedMaterial: '', expanded: {},
       editing: context.canSubmit || context.canReceive || context.canReturn, form, dirty: false,
       confirmationTitle: '', conflict: false, uploadFailed: false, uploadName: '', uploadRestartAllowed: false, error: '' });
   },
@@ -73,12 +74,12 @@ Page({
         if (values[1].error && revoked(values[1].error)) throw values[1].error;
         source = model.source(values[0], context, model.id(post.orgId));
         if (values[1].error) receiverError = message(values[1].error);
-        else receivers = model.receivers(values[1].rows, post);
+        else receivers = model.receivers(values[1].rows);
       }
       const keep = !options.replace && this.data.editing
         && (context.canSubmit && this.data.context?.canSubmit || (context.canReceive || context.canReturn) && (this.data.context?.canReceive || this.data.context?.canReturn));
       if (!keep) this.apply(context, source, receivers, receiverError);
-      else this.setData({ ready: true, loading: false, context, source, receivers, receiverError,
+      else this.setData({ ready: true, loading: false, context, source, receivers, receiverOptions: receiverOptions(receivers), receiverError,
         receiverIndex: receivers.findIndex(person => person.userId === this.data.form.managerUserId), conflict: context.revision !== this._baseRevision
           || context.submissionTerms?.businessMaterials?.versionToken !== this._baseMaterialsVersion });
     } catch (error) {
@@ -104,8 +105,9 @@ Page({
   toggleConfirmed() { if (this.editable()) this.setData({ form: { ...this.data.form, confirmed: !this.data.form.confirmed }, dirty: true, error: '' }); },
   pickReceiver(event) {
     if (!this.editable() || !this.data.context.canSubmit) return;
-    const index = Number(event.detail.value), person = this.data.receivers[index]; if (!person) return;
-    this.setData({ form: { ...this.data.form, managerUserId: person.userId }, receiverIndex: index, dirty: true, error: '' });
+    const index = Number(event.detail.value) - 1, person = this.data.receivers[index];
+    if (index !== -1 && !person) return;
+    this.setData({ form: { ...this.data.form, managerUserId: person?.userId || '' }, receiverIndex: index, dirty: true, error: '' });
   },
   changeTab(event) {
     const tab = event.currentTarget.dataset.tab;
