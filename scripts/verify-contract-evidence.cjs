@@ -35,11 +35,11 @@ function harness(options = {}) {
     '../../utils/platform-crm': { commandKey: prefix => prefix + '-' + ++key }, './api': api, './upload': { run: upload },
     '../../utils/b-asset-download': { downloadTicketFile: options.download || (async () => ({ tempFilePath: '/download.pdf', contentType: 'application/pdf' })) }
   }, { Page: value => definition = value, console, Date: class extends Date { static now() { return clock; } },
-    wx: { showToast: value => h.toasts.push(value), showModal: value => h.modal = value,
+    wx: { pageScrollTo: value => h.scroll = value.selector, showToast: value => h.toasts.push(value), showModal: value => h.modal = value,
       chooseMessageFile: value => h.filePicker = value, chooseMedia: value => h.photoPicker = value,
       openDocument: value => h.previews.push(value), previewImage: value => h.previews.push(value) }
   });
-  h.page = { ...definition, data: copy(definition.data), setData(patch) { Object.assign(this.data, copy(patch)); } };
+  h.page = { ...definition, data: copy(definition.data), setData(patch, done) { Object.assign(this.data, copy(patch)); done?.(); } };
   h.page.onLoad({ contractId: options.contractId || '91' }); h.open = () => h.page.onShow();
   h.callsFor = name => h.calls.filter(call => call.name === name);
   h.fill = async () => { if (!h.page.data.editing) h.page.startEdit(); h.page.input(event('signedDate', '2026-11-24')); await h.page.startUpload({ path: '/signed.pdf', name: '已签合同.pdf', size: 20 }); };
@@ -296,4 +296,20 @@ test('原签约按钮进入综合签约页，不再以仅revision的命令直接
   page.platformContractSign({ currentTarget: { dataset: { id: '91' } } }); assert.deepEqual(navigations, ['/pages/workflow/payment-plan/index?mode=sign&contractId=91']);
   page.data.salesContracts[0].status = 'SIGNED'; page.platformContractSign({ currentTarget: { dataset: { id: '91' } } }); assert.equal(navigations.length, 1);
   page.openContractEvidence({ currentTarget: { dataset: { id: '91' } } }); assert.equal(navigations.length, 2);
+});
+
+test('必填定位覆盖凭证日期、文件与更正原因，不把本地错误当成版本冲突', async () => {
+  const h = harness(); await h.open(); await h.page.submit();
+  assert.equal(h.scroll, '#evidence-signedDate');
+  assert.equal(h.visibleControls().some(n => n.attrs?.bindtap === 'reloadLatest'), false);
+  h.page.input(event('signedDate', '2026-11-24')); await h.page.submit();
+  assert.equal(h.scroll, '#evidence-asset'); assert.equal(h.page.data.form.signedDate, '2026-11-24');
+  const signed = harness({ status: 'SIGNED' }); await signed.open(); await signed.fill(); await signed.page.submit();
+  assert.equal(signed.scroll, '#evidence-reason'); assert.ok(signed.page.data.form.assetId);
+});
+
+test('真实版本冲突仅显示一次载入最新合同', async () => {
+  const h = harness({ api: { sign: async () => { throw { code: 1099000001, msg: '版本变化' }; } } });
+  await h.open(); await h.fill(); await h.page.submit();
+  assert.equal(h.visibleControls().filter(n => n.attrs?.bindtap === 'reloadLatest').length, 1);
 });

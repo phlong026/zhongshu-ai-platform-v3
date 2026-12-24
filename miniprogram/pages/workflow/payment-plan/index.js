@@ -9,12 +9,19 @@ const signature = require('../../../utils/contract-signature');
 const { day } = require('../../../utils/finance-date');
 const clone = value => JSON.parse(JSON.stringify(value));
 const errorText = error => String(error?.msg || error?.message || '操作未完成，请重试');
+function formalAmount(response, customerId, companyId) {
+  if (model.id(response?.customerId) !== customerId || model.id(response?.companyId) !== companyId)
+    throw Error('签约资料与当前客户不匹配');
+  const step = response.steps?.find(row => row.code === 'QUOTATION' && row.status === 'COMPLETED');
+  const amount = step?.fields?.amountCents;
+  return model.money(amount) && Number(amount) > 0 ? amount : null;
+}
 const lockedMessage = '施工合同已签署，付款计划已锁定';
 const revoked = error => error?.postInvalid || [401, 403, 404, 1110000000, 1110000001, 1113000004].includes(Number(error?.code));
 
 Page({
   data: { loading: false, refreshing: false, ready: false, context: null, customerName: '', form: null, summary: null,
-    editing: false, creating: false, drafting: false, draftSource: 0, quoteSource: '', dirty: false, busy: false, uncertain: false, conflict: false, error: '',
+    editing: false, creating: false, drafting: false, draftSource: 0, quoteSource: '', dirty: false, busy: false, uncertain: false, conflict: false, invalidField: '', error: '',
     signing: false, canSign: false, signatureDate: '', signatureAsset: '', signatureName: '', signatureDirty: false,
     uploading: false, uploadFailed: false, originalPreviewError: '', panel: 'signature', stageIndex: 0, triggers: model.TRIGGERS, today: '', showHistory: false, history: [], historyLoading: false, historyError: '', selectedVersion: null },
   onLoad(options = {}) {
@@ -28,7 +35,7 @@ Page({
     this.setData({ signing: options.mode === 'sign' && !this.draftMode, panel: options.focus === 'paymentPlan' ? 'payment' : 'signature' });
     this._invalid = !!options.customerId && !this.customerId || !!options.contractId && !this.contractId || !!options.quoteId && !this.quoteId
       || this.quoteId && (this.draftMode || this.contractId) || this.draftMode && (!!options.contractId || !this.customerId);
-    this._openHistory = options.history === '1'; this._rowNo = 1;
+    this._openHistory = options.history === '1'; this._rowNo = this.data.signing || this.draftMode ? 3 : 1;
     this.setData({ today: require('../../../utils/finance-date').day(Date.now()) });
   },
   onShow() {
@@ -51,11 +58,11 @@ Page({
       && post && String(post.postId) === String(http.currentPostId());
   },
   clear(error = '') {
-    this._signatureCommand = null; this._file = null; this._afterSave = null; this._keepEvidence = false; this._picking = false;
+    this._advance = null; this._signatureCommand = null; this._file = null; this._afterSave = null; this._keepEvidence = false; this._picking = false;
     this._acceptedOriginal = null; this._originalPreview = null;
     this._read = null; this._historyRead = null; this._pending = null;
     this.setData({ ready: false, loading: false, refreshing: false, context: null, customerName: '', form: null, summary: null,
-      editing: false, creating: false, drafting: false, draftSource: 0, quoteSource: '', dirty: false, busy: false, uncertain: false, conflict: false, error,
+      editing: false, creating: false, drafting: false, draftSource: 0, quoteSource: '', dirty: false, busy: false, uncertain: false, conflict: false, invalidField: '', error,
       showHistory: false, chooseContract: false, history: [], historyLoading: false, historyError: '', selectedVersion: null,
       signatureDate: '', signatureAsset: '', signatureName: '', signatureDirty: false, canSign: false, uploading: false, uploadFailed: false, originalPreviewError: '' });
   },
@@ -70,7 +77,7 @@ Page({
     this.setData({ canSign: this.data.signing && signature.canWrite(post) });
     const request = this._read = { scope: currentScope, contractId: this.contractId };
     const current = () => this._visible && this._read === request && this.alive(request.scope);
-    this.setData({ loading: !this.data.ready, refreshing: this.data.ready, error: '' });
+    this.setData({ loading: !this.data.ready, refreshing: this.data.ready, error: '', invalidField: '' });
     try {
       if (this.draftMode) {
         if (!['sales', 'sales-lead', 'boss'].includes(post.roleCode) || post.orgType !== 'store') return this.clear('当前岗位不能办理客户付款草案');
@@ -80,8 +87,27 @@ Page({
         if (this.data.context && context.revision < this.data.context.revision) { this.setData({ loading: false, refreshing: false }); return; }
         const keep = !options.replace && this.data.dirty && context.canEdit;
         const form = keep ? this.data.form : clone(context.form);
+        let quoteSource = keep ? this.data.quoteSource : '', customerName = this.data.customerName;
+        if (!context.revision && !keep) {
+          let response;
+          try { response = await api.workflow(this.customerId); }
+          catch (error) {
+            if (revoked(error)) throw error;
+            if (!current()) return;
+            wx.showToast({ title: '正式报价读取失败，可手动填写', icon: 'none' });
+          }
+          if (!current()) return;
+          if (response) {
+            const amount = formalAmount(response, this.customerId, String(post.orgId));
+            customerName = String(response.customerName || '');
+            if (amount) {
+              form.total = model.money(amount);
+              quoteSource = '第 06 步正式报价 ¥' + form.total;
+            }
+          }
+        }
         if (!keep) this._baseRevision = context.revision;
-        this.setData({ ready: true, loading: false, refreshing: false, context, customerName: '', creating: false, drafting: true,
+        this.setData({ ready: true, loading: false, refreshing: false, context, customerName, quoteSource, creating: false, drafting: true,
           editing: context.canEdit, form, summary: model.preview(form), dirty: keep, conflict: keep && this._baseRevision !== context.revision });
       } else if (this.contractId) {
         const result = await api.get(this.contractId);
@@ -91,7 +117,16 @@ Page({
         if (this.routeCustomer && context.customerId !== this.routeCustomer) return this.clear('合同与当前客户不匹配');
         this.customerId = context.customerId;
         if (this.data.context?.status === 'SIGNED' && context.status === 'WAIT_SIGN') { this.setData({ loading: false, refreshing: false }); return; }
-        this.displayContract(context, !options.replace && (this.data.dirty || this.data.signatureDirty) && context.canEdit);
+        const advance = this._advance;
+        if (advance && context.customerId !== advance.customerId) return this.clear('合同与当前客户不匹配');
+        this._advance = null;
+        if (advance && context.canEdit && (context.revision !== advance.revision || !model.samePlan(this.data.form, context.form))) {
+          this.displayContract(context, true);
+          this.setData({ conflict: true, error: '保存后的付款计划与填写内容不一致，请核对最新合同。' }, this.scrollToNotice);
+          return;
+        }
+        this.displayContract(context, !advance && !options.replace && (this.data.dirty || this.data.signatureDirty) && context.canEdit);
+        if (advance && context.canEdit) this.openSignature();
       } else {
         if (!['sales', 'sales-lead', 'boss'].includes(post.roleCode) || post.orgType !== 'store') return this.clear('当前岗位不能创建合同');
         const result = await api.prepare(this.customerId);
@@ -101,7 +136,9 @@ Page({
         const active = activeRows[0];
         if (active) {
           if (!model.id(active.contract?.id) || model.id(active.contract.customerId) !== this.customerId) throw Error('客户合同响应不匹配');
-          this.contractId = model.id(active.contract.id); return this.load({ replace: true });
+          this.contractId = model.id(active.contract.id);
+          this._baseRevision = null;
+          return this.load(options);
         }
         const latest = result.requirements[0]; this.requirementId = latest ? model.id(latest.id) : '';
         const quote = this.quoteId ? result.quotes.find(row => model.id(row.id) === this.quoteId) : null;
@@ -127,17 +164,15 @@ Page({
           }
           if (!current()) return;
           if (response) {
-            if (model.id(response.customerId) !== this.customerId || model.id(response.companyId) !== String(post.orgId))
-              throw Error('签约资料与当前客户不匹配');
+            const amount = formalAmount(response, this.customerId, String(post.orgId));
             customerName = String(response.customerName || customerName).trim();
-            const formalQuote = response.steps?.find(step => step.code === 'QUOTATION' && step.status === 'COMPLETED');
-            const amount = formalQuote?.fields?.amountCents;
-            if (!quote && !savedDraft && model.money(amount) && Number(amount) > 0) quoteTotal = amount;
+            if (!quote && !savedDraft) quoteTotal = amount;
           }
           if (!customerName) throw Error('客户姓名读取失败，请重新加载');
         }
-        const form = keep ? this.data.form : !quote && savedDraft ? { ...clone(savedDraft.form), reason: '' } : model.initial(quoteTotal);
+        const form = keep ? this.data.form : !quote && savedDraft ? { ...clone(savedDraft.form), reason: '' } : model.initial(quoteTotal, this.data.signing);
         this.setData({ ready: true, loading: false, refreshing: false, context: null, customerName,
+          panel: this.data.signing && !this.data.ready && !this.data.signatureDirty ? 'payment' : this.data.panel,
           creating: true, drafting: false, draftSource: keep ? this.data.draftSource : quote ? 0 : savedDraft?.revision || 0,
           quoteSource: keep ? this.data.quoteSource : quoteTotal ? (quote ? '所选报价 ¥' : '第 06 步正式报价 ¥') + model.money(quoteTotal) : '',
           editing: true, form, summary: model.preview(form), dirty: keep, conflict: false });
@@ -164,12 +199,12 @@ Page({
       signatureName: keepEvidence ? this.data.signatureName : context.assetId ? '已签合同原件' : '',
       signatureDirty: keepEvidence && this.data.signatureDirty, uploadFailed: keepEvidence && this.data.uploadFailed, originalPreviewError: '',
       stageIndex: Math.min(this.data.stageIndex, Math.max(0, form.rows.length - 1)),
-      form, summary: model.preview(form), dirty: keep && this.data.dirty,
+      form, summary: model.preview(form), dirty: keep && this.data.dirty, invalidField: '',
       uncertain: !!this._pending && this.data.uncertain, conflict: keep && this._baseRevision !== context.revision });
   },
   editable() { return this._visible && this.data.ready && this.alive() && this.data.editing && (this.data.creating || this.data.context?.canEdit)
     && !this._picking && !this.data.busy && !this.data.uploading && !this.data.uncertain && !this.data.conflict; },
-  setForm(form) { this.setData({ form, summary: model.preview(form), dirty: true, stageIndex: Math.min(this.data.stageIndex, Math.max(0, form.rows.length - 1)), error: '' }); },
+  setForm(form) { this.setData({ form, summary: model.preview(form), dirty: true, invalidField: '', stageIndex: Math.min(this.data.stageIndex, Math.max(0, form.rows.length - 1)), error: '' }); },
   startEdit() {
     if (!this._visible || !this.data.ready || !this.alive() || !this.data.context?.canEdit || this.data.busy || this.data.uncertain) return;
     this._baseRevision = this.data.context.revision;
@@ -202,9 +237,13 @@ Page({
     const selected = this.data.summary.rows.find(r => r.key === event.currentTarget.dataset.row)?.triggerChoices[Number(event.detail.value)], form = clone(this.data.form);
     const row = form.rows.find(r => r.key === event.currentTarget.dataset.row);
     if (!row || !selected) return;
+    if (row.trigger !== selected.value || row.trigger === 'ON_FINISH' && row.afterDelivery !== (selected.afterDelivery !== false)) {
+      row.label = selected.label;
+      row.dueDate = '';
+    }
     row.trigger = selected.value;
     if (row.trigger !== 'NODE_COMPLETED') row.nodeIndex = '';
-    row.afterDelivery = row.trigger === 'ON_FINISH' || (['DATE', 'MANUAL'].includes(row.trigger) && row.afterDelivery === true);
+    row.afterDelivery = row.trigger === 'ON_FINISH' ? selected.afterDelivery !== false : ['DATE', 'MANUAL'].includes(row.trigger) && row.afterDelivery === true;
     this.setForm(form);
   },
   toggleAfterDelivery(event) {
@@ -217,7 +256,16 @@ Page({
   },
   addRow() {
     if (!this.editable() || this.data.form.rows.length >= 20) return;
-    const form = clone(this.data.form); form.rows.push({ ...model.emptyRow('new-' + ++this._rowNo), label: '第' + (form.rows.length + 1) + '期' }); this.setForm(form); if (this.data.signing) this.setData({ stageIndex: form.rows.length - 1 });
+    const form = clone(this.data.form), next = this.data.summary.next;
+    const standard = this.data.signing || this.draftMode;
+    if (!next && standard) return;
+    const row = model.emptyRow('new-' + ++this._rowNo, next?.value);
+    const rank = trigger => model.TRIGGERS.findIndex(item => item.value === trigger);
+    const before = standard ? form.rows.findIndex(item => rank(item.trigger) > rank(row.trigger)) : -1;
+    const index = before === -1 ? form.rows.length : before;
+    form.rows.splice(index, 0, row);
+    this.setForm(form);
+    if (standard) this.focusField('value-' + index, '请填写' + row.label + (form.mode === 'RATIO' ? '比例，并调整其他期至合计100%' : '金额，并核对各期合计'));
   },
   removeRow(event) {
     if (!this.editable()) return;
@@ -234,6 +282,10 @@ Page({
   },
   switchPanel(e) {
     const panel = e.currentTarget.dataset.panel;
+    if (panel === 'signature' && this.data.panel === 'payment' && this.editable()) {
+      const issue = model.signedPlanIssue(this.data.form, !!this.contractId && !this.data.dirty);
+      if (issue) return this.focusField(issue.field, issue.message);
+    }
     if (['signature', 'payment'].includes(panel)) {
       if (panel !== this.data.panel) this._originalPreview = null;
       this.setData({ panel, showHistory: false });
@@ -243,17 +295,38 @@ Page({
     const index = Number(e.currentTarget.dataset.stage);
     if (Number.isInteger(index) && index >= 0 && index < this.data.form.rows.length) {
       this._originalPreview = null;
-      this.setData({ panel: 'payment', stageIndex: index });
+      this.focusField('value-' + index);
     }
   },
   selectStage(e) {
     const index = Number(e.detail.value);
-    if (Number.isInteger(index) && index >= 0 && index < this.data.form.rows.length) this.setData({ stageIndex: index });
+    if (Number.isInteger(index) && index >= 0 && index < this.data.form.rows.length) this.focusField('value-' + index);
+  },
+  scrollToNotice() { wx.pageScrollTo?.({ scrollTop: 0, duration: 180 }); },
+  focusField(field, message = '') {
+    const panel = ['signedDate', 'asset'].includes(field) ? 'signature' : 'payment';
+    const index = Number(field.split('-')[1]);
+    this.setData({ panel, showHistory: false, ...(Number.isInteger(index) ? { stageIndex: index } : {}),
+      invalidField: message ? field : '', invalidRow: Number.isInteger(index) ? index : -1, error: message }, () => {
+      wx.pageScrollTo?.({ selector: '#plan-' + field, offsetTop: -108, duration: 180 });
+    });
+  },
+  openSignature() {
+    this.setData({ panel: 'signature', invalidField: '', error: '', showHistory: false },
+      this.scrollToNotice);
+  },
+  nextStep() {
+    if (!this.editable() || !this.data.signing || !this.data.canSign) return;
+    const original = !!this.contractId && !this.data.dirty;
+    const issue = model.signedPlanIssue(this.data.form, original);
+    if (issue) return this.focusField(issue.field, issue.message);
+    if (original) return this.openSignature();
+    return this.submit(true);
   },
   setSignatureDate(e) {
     const value = String(e.detail.value || '');
     if (value && this.editable() && this.data.canSign && day(value) === value)
-      this.setData({ signatureDate: value, signatureDirty: true, error: '' });
+      this.setData({ signatureDate: value, signatureDirty: true, invalidField: '', error: '' });
   },
   originalTarget() {
     return { scope: this._scope, customerId: this.customerId, contractId: this.contractId };
@@ -297,7 +370,7 @@ Page({
       this._file = null;
       this._acceptedOriginal = { ...this.originalTarget(), assetId: result.assetId,
         path: pending.file.path || pending.file.tempFilePath, mimeType: result.mimeType };
-      this.setData({ signatureAsset: result.assetId, signatureName: result.fileName, uploading: false, signatureDirty: true });
+      this.setData({ signatureAsset: result.assetId, signatureName: result.fileName, uploading: false, signatureDirty: true, invalidField: '', error: '' });
     } catch (error) {
       if (!current()) return;
       if (revoked(error)) return this.clear(errorText(error));
@@ -373,22 +446,22 @@ Page({
   async submitSignature() {
     if (!this.editable() || !this.data.signing || !this.data.canSign || this._signatureCommand) return;
     try {
-      if (this._file) throw Error('请先完成合同原件上传');
-      const issue = model.signedPlanIssue(this.data.form, !!this.contractId && !this.data.dirty);
-      if (issue) {
-        this.setData({ panel: 'payment', stageIndex: issue.index || 0 });
-        throw Error(issue.message);
-      }
-      if (!this.data.signatureDate || !this.data.signatureAsset) this.setData({ panel: 'signature' });
+      const original = !!this.contractId && !this.data.dirty;
+      const issue = model.signedPlanIssue(this.data.form, original);
+      if (issue) return this.focusField(issue.field, issue.message);
+      const body = original ? null : model.payload(this.data.form, { customerId: this.customerId,
+        contractId: this.contractId, requirementId: this.requirementId, revision: this._baseRevision });
       const evidence = signature.payload({ signedDate: this.data.signatureDate, assetId: this.data.signatureAsset },
         { status: 'WAIT_SIGN', canWrite: signature.canWrite(auth.currentApiPost()), revision: this._baseRevision }, day(Date.now()));
-      if (this.contractId && this.data.dirty && !this.data.form.reason.trim()) this.setData({ panel: 'payment' });
-      const body = !this.contractId || this.data.dirty ? model.payload(this.data.form, { customerId: this.customerId,
-        contractId: this.contractId, requirementId: this.requirementId, revision: this._baseRevision }) : null;
+      if (this._file) return this.focusField('asset', '请先完成合同原件上传');
       this._signatureCommand = { scope: this._scope, planBody: body, replacing: !!this.contractId, contractId: this.contractId,
+        planVersion: !this.contractId ? 1 : this.data.context.planVersion + (body ? 1 : 0),
         planKey: commandKey('sign-plan'), signKey: commandKey('contract-sign'), evidence };
       return this.runSignature();
-    } catch (error) { this.setData({ error: errorText(error) }); }
+    } catch (error) {
+      if (error.field) return this.focusField(error.field, errorText(error));
+      this.setData({ error: errorText(error) });
+    }
   },
   async runSignature() {
     const cmd = this._signatureCommand;
@@ -423,25 +496,44 @@ Page({
         cmd.planPersisted = true;
         this._baseRevision = revision;
       }
+      cmd.sent = true;
       const result = await api.sign(cmd.contractId, cmd.evidence, cmd.signKey);
       if (!current()) return;
-      if (model.id(result?.contractId) !== cmd.contractId || !Number.isSafeInteger(result.revision) || result.revision <= cmd.evidence.revision)
+      if (model.id(result?.contractId) !== cmd.contractId || !Number.isSafeInteger(result.revision))
         throw Error('签约结果尚未确认');
-      if (result.status !== 'SIGNED' || result.signedDate !== cmd.evidence.signedDate || model.id(result.assetId) !== cmd.evidence.assetId)
-        throw { code: 409, msg: '合同状态或凭证已变化，请核对当前合同' };
-      this._signatureCommand = null;
-      this._acceptedOriginal = null;
-      this.setData({ busy: false, dirty: false, signatureDirty: false, ready: false, editing: false });
-      wx.showToast({ title: '签约已登记', icon: 'none' });
-      this._afterSave = 'signed';
-      return this.finishReturn();
+      if (result.status !== 'SIGNED' || result.revision !== cmd.evidence.revision + 1
+          || day(result.signedDate) !== cmd.evidence.signedDate || model.id(result.assetId) !== cmd.evidence.assetId)
+        throw { code: 409, msg: '签约回执与提交内容不一致，请核对当前合同。' };
+      return this.finishSignature();
     } catch (error) {
       if (!current()) return;
       if (revoked(error)) return this.clear(errorText(error));
-      const code = Number(error?.code), uncertain = !Number.isFinite(code) || code === -1 || code === 1099000000 || code >= 500 && code < 600;
+      let code = Number(error?.code);
+      let uncertain = !Number.isFinite(code) || code === -1 || code === 1099000000 || code >= 500 && code < 600;
+      if (cmd.sent && (uncertain || code === 409 || code === 1099000001)) {
+        // 签约可能已经落库。先只读核对相同合同，不用新版本或新幂等键重签。
+        try {
+          const receipt = await api.get(cmd.contractId);
+          if (!current()) return;
+          const detail = model.detail(receipt, cmd.contractId, String(auth.currentApiPost().orgId));
+          if (detail.customerId !== this.customerId) return this.clear('合同与当前客户不匹配');
+          const matches = detail.planVersion === cmd.planVersion && model.samePlan(this.data.form, detail.form);
+          if (matches && detail.status === 'SIGNED' && detail.revision === cmd.evidence.revision + 1
+              && detail.form.signedDate === cmd.evidence.signedDate && detail.assetId === cmd.evidence.assetId)
+            return this.finishSignature();
+          if (!matches || detail.status !== 'WAIT_SIGN' || detail.revision !== cmd.evidence.revision || !detail.canEdit) {
+            uncertain = false;
+            code = 409;
+            error = Error(detail.status === 'SIGNED' ? '合同已签约，签约资料或付款约定与本次提交不一致，请核对。' : '合同或付款约定已有更新，请核对后继续。');
+          }
+        } catch (readError) {
+          if (!current()) return;
+          if (revoked(readError)) return this.clear(errorText(readError));
+        }
+      }
       if (!uncertain) this._signatureCommand = null;
       const conflict = code === 409 || code === 1099000001;
-      this.setData({ busy: false, uncertain, conflict, error: uncertain ? '签约结果待核对，请重试原请求' : errorText(error) });
+      this.setData({ busy: false, uncertain, conflict, invalidField: '', error: uncertain ? '签约结果待核对，请重试原请求' : errorText(error) }, this.scrollToNotice);
       if (!uncertain && code === 1099000002) {
         this._acceptedOriginal = null;
         this.setData({ signatureAsset: '', signatureName: '', signatureDirty: true, panel: 'signature' });
@@ -453,6 +545,14 @@ Page({
       }
     }
   },
+  finishSignature() {
+    this._signatureCommand = null;
+    this._acceptedOriginal = null;
+    this.setData({ busy: false, dirty: false, signatureDirty: false, ready: false, editing: false });
+    wx.showToast({ title: '签约已登记', icon: 'none' });
+    this._afterSave = 'signed';
+    return this.finishReturn();
+  },
   attachOriginalToContract(contractId) {
     if (this.contractId) return;
     const original = this._acceptedOriginal;
@@ -460,14 +560,19 @@ Page({
       original.contractId = contractId;
     if (this.isOriginalTarget(this._file)) this._file.contractId = contractId;
   },
-  async submit() {
+  async submit(advance) {
     if (!this.editable()) return;
+    const issue = this.data.summary.firstIssue;
+    if (issue) return this.focusField(issue.field, issue.message);
     try {
       const body = model.payload(this.data.form, { contractId: this.contractId, customerId: this.customerId,
         draft: this.draftMode, revision: this._baseRevision, requirementId: this.requirementId });
-      this._pending = { scope: this._scope, contractId: this.contractId, customerId: this.customerId, draft: this.draftMode, body, key: commandKey('payment-plan') };
+      this._pending = { scope: this._scope, contractId: this.contractId, customerId: this.customerId, draft: this.draftMode, advance: advance === true, body, key: commandKey('payment-plan') };
       return this.runPending();
-    } catch (error) { this.setData({ error: errorText(error) }); }
+    } catch (error) {
+      if (error.field) return this.focusField(error.field, errorText(error));
+      this.setData({ error: errorText(error) });
+    }
   },
   async runPending() {
     if (this._signatureCommand) return this.runSignature();
@@ -495,6 +600,11 @@ Page({
       if (!contractId || command.contractId && contractId !== command.contractId) throw Error('保存响应未确认，请重试核对');
       this.attachOriginalToContract(contractId);
       this.contractId = contractId; this._pending = null; this._keepEvidence = this.data.signing;
+      if (command.advance) {
+        this._advance = { customerId: command.customerId, revision: command.contractId ? command.body.revision + 1 : 1 };
+        this.setData({ busy: false, uncertain: false, ready: false, creating: false, showHistory: false });
+        return this.load({ replace: true });
+      }
       this.setData({ busy: false, uncertain: false, dirty: false, editing: false, creating: false, form: null, summary: null,
         context: null, ready: false, conflict: false, showHistory: false });
       wx.showToast({ title: command.contractId ? '付款计划已保存' : '待签合同已创建', icon: 'none' });
@@ -510,11 +620,11 @@ Page({
         return this.load({ replace: true });
       }
       this.setData({ busy: false, uncertain, conflict: code === 409 || code === 1099000001,
-        error: uncertain ? '保存结果尚未确认，请用原请求重试核对' : errorText(error) });
+        invalidField: '', error: uncertain ? '保存结果尚未确认，请用原请求重试核对' : errorText(error) }, this.scrollToNotice);
     }
   },
   reloadLatest() {
-    if (this.data.busy || this.data.uploading || this.data.uncertain) return;
+    if (!this.data.conflict || this.data.busy || this.data.uploading || this.data.uncertain) return;
     const refresh = () => {
       this._keepEvidence = this.data.signing && this.data.signatureDirty;
       return this.load({ replace: true });

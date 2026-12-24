@@ -93,16 +93,21 @@ async function completeSalesSteps(address) {
     assert.equal(flow.completedCount,i+1,code);
     if (['HOUSE_SELECTION','QUOTATION'].includes(code)) assert.equal(flow.steps.find(s=>s.code===code).fields.versionLabel,'V1');
   }
-  const paymentModel=require('../miniprogram/pages/workflow/payment-plan/model');
   const signer={...signingPage,data:structuredClone(signingPage.data),setData(patch){Object.assign(this.data,patch);}};
   signer.onLoad({customerId,mode:'sign'});await signer.onShow();
   assert.equal(signer.data.ready,true,signer.data.error);
   assert.equal(signer.data.canSign,true,signer.data.error);
   assert.equal(signer.data.form.total,'1000.00','签约应带入第06步已完成的正式报价金额');
-  const form=structuredClone(signer.data.form);
-  form.rows=[{...paymentModel.emptyRow('first'),label:'开工前',amount:'400.00',trigger:'BEFORE_START'},
-    {...paymentModel.emptyRow('last'),label:'完工',amount:'600.00',trigger:'ON_FINISH'}];
-  signer.setForm(form);
+  assert.deepEqual(signer.data.summary.rows.map(row=>[row.trigger,row.amountCents]),
+    [['ON_SIGN',30000],['ON_TOPPING',40000],['ON_FINISH',30000]]);
+  await signer.nextStep();
+  assert.equal(signer.data.error,'');
+  assert.equal(signer.data.panel,'signature');
+  assert.equal(signer.data.context.status,'WAIT_SIGN');
+  const savedId=signer.contractId;
+  signer.onHide(); await signer.onShow();
+  assert.equal(signer.contractId,savedId);
+  assert.deepEqual(signer.data.form.rows.map(row=>row.label),['合同签约','主体封顶','整房交付']);
   signer.setSignatureDate({detail:{value:today}});
   signer.setData({signatureAsset:fixture.contractAssetId,signatureName:'已签施工合同.pdf',signatureDirty:true});
   await signer.submitSignature();
