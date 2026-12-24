@@ -8,7 +8,7 @@ const { parse, compileScript } = require('vue/compiler-sfc')
 const vue = require('vue')
 
 /**
- * P1 尾批③：/fr/finance 绩效报表导出（纯函数 + 页面级 + API 封装）。
+ * /fr/finance 绩效报表与财务 CSV 导出（纯函数 + 页面级 + API 封装）。
  * 与 fr-bank-flow-page.test.js 同型：typescript 转译 + free-vm 加载，零新依赖。
  */
 function transpile(source) {
@@ -53,7 +53,7 @@ function loadApiModule(calls) {
   return module.exports
 }
 
-function loadPage(roleCode, perfApi) {
+function loadPage(roleCode, perfApi, financeOverrides = {}) {
   const file = path.join(__dirname, '../src/views/fr/finance/index.vue')
   const source = fs.readFileSync(file, 'utf8')
   const { descriptor } = parse(source, { filename: file })
@@ -62,7 +62,7 @@ function loadPage(roleCode, perfApi) {
   const abnormalModel = loadTsModule('views/fr/finance/abnormalModel.ts')
   const bankModel = loadTsModule('views/fr/finance/bankModel.ts')
 
-  const calls = []
+  let generation = 1
   const downloads = []
   const messages = { warning: [], error: [], success: [] }
   const identity = {
@@ -82,7 +82,8 @@ function loadPage(roleCode, perfApi) {
     voidAbnormalFund: async () => true,
     getBankFlows: async () => [],
     getPendingBankReceipts: async () => [],
-    confirmBankFlow: async () => ({ confirmId: '1' })
+    confirmBankFlow: async () => ({ confirmId: '1' }),
+    ...financeOverrides
   }
   const module = { exports: {} }
   vm.runInNewContext(transpile(script), {
@@ -112,7 +113,12 @@ function loadPage(roleCode, perfApi) {
           }
         }
       }
-      if (name === '@/utils/platformIdentity') return { postGeneration: () => 1, isCurrentGeneration: value => value === 1 }
+      if (name === '@/utils/platformIdentity') {
+        return {
+          postGeneration: () => generation,
+          isCurrentGeneration: (value) => value === generation
+        }
+      }
       if (name === '@/store/modules/platformIdentity') {
         return { usePlatformIdentityStore: () => identity }
       }
@@ -131,7 +137,9 @@ function loadPage(roleCode, perfApi) {
   )
   bindings.__messages = messages
   bindings.__downloads = downloads
-  bindings.__calls = calls
+  bindings.__switchPost = () => {
+    generation++
+  }
   return bindings
 }
 
@@ -311,4 +319,79 @@ test('perf export page: hidden roles cannot trigger export', async () => {
   await page.exportPerfCommission()
   assert.deepEqual(api.calls, [])
   assert.deepEqual(page.__messages.error, [])
+})
+
+function loadFinancePage(exportCsv = async () => ({ size: 1 })) {
+  const requests = []
+  const page = loadPage('finance', makePerfApi(), {
+    exportFinanceCsv(params) {
+      requests.push({ ...params })
+      return exportCsv(params)
+    }
+  })
+  page.month.value = '2026-11'
+  return { page, requests }
+}
+
+test('reconciliation export: unchanged month matches the request and filename', async () => {
+  const { page, requests } = loadFinancePage()
+  await page.exportCsv('reconciliation')
+  assert.deepEqual(requests, [{ table: 'reconciliation', month: '2026-11' }])
+  assert.deepEqual(page.__downloads, ['finance-reconciliation-2026-11.csv'])
+  assert.deepEqual(page.__messages.error, [])
+  assert.equal(page.exporting.value, '')
+})
+
+test('reconciliation export: switching month keeps the original filename and blocks repeat clicks', async () => {
+  const response = Promise.withResolvers()
+  const { page, requests } = loadFinancePage(() => response.promise)
+  const pending = page.exportCsv('reconciliation')
+  page.month.value = '2026-12'
+  const second = page.exportCsv('reconciliation')
+  assert.deepEqual(requests, [{ table: 'reconciliation', month: '2026-11' }])
+  response.resolve({ size: 1 })
+  await Promise.all([pending, second])
+  assert.deepEqual(page.__downloads, ['finance-reconciliation-2026-11.csv'])
+  assert.equal(page.month.value, '2026-12')
+  assert.equal(page.exporting.value, '')
+})
+
+test('reconciliation export: failure releases the lock and retry takes the new month', async () => {
+  const { page, requests } = loadFinancePage(async ({ month }) => {
+    if (month === '2026-11') throw new Error('导出超限')
+    return { size: 1 }
+  })
+  await page.exportCsv('reconciliation')
+  assert.deepEqual(page.__downloads, [])
+  assert.equal(page.exporting.value, '')
+  page.month.value = '2026-12'
+  await page.exportCsv('reconciliation')
+  assert.deepEqual(requests.map((request) => request.month), ['2026-11', '2026-12'])
+  assert.deepEqual(page.__downloads, ['finance-reconciliation-2026-12.csv'])
+  assert.deepEqual(page.__messages.error, ['导出超限'])
+})
+
+for (const outcome of ['success', 'failure']) {
+  test(`reconciliation export: ignore late ${outcome} after switching post`, async () => {
+    const response = Promise.withResolvers()
+    const { page, requests } = loadFinancePage(() => response.promise)
+    const pending = page.exportCsv('reconciliation')
+    assert.equal(requests.length, 1)
+    page.__switchPost()
+    if (outcome === 'failure') response.reject(new Error('STALE_POST_RESPONSE'))
+    else response.resolve({ size: 1 })
+    await pending
+    assert.deepEqual(page.__downloads, [])
+    assert.deepEqual(page.__messages.error, [])
+    assert.equal(page.exporting.value, '')
+  })
+}
+
+test('finance export: other tables retain result filenames without a month filter', async () => {
+  const { page, requests } = loadFinancePage()
+  const tables = ['receipts', 'payments', 'refunds', 'payables']
+  for (const table of tables) await page.exportCsv(table)
+  assert.deepEqual(requests.map((request) => request.table), tables)
+  assert.ok(requests.every((request) => !('month' in request)))
+  assert.deepEqual(page.__downloads, tables.map((table) => `finance-${table}-result.csv`))
 })
