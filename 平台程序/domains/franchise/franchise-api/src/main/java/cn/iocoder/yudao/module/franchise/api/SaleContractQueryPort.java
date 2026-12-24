@@ -28,7 +28,7 @@ public interface SaleContractQueryPort {
     static boolean hasAgreedDueCondition(String trigger,Integer nodeIndex,java.time.LocalDate dueDate) {
         if (dueDate!=null) return true;
         return switch (java.util.Objects.toString(trigger,"")) {
-            case "ON_SIGN","BEFORE_START","ON_FINISH","LEGACY_BASE_DONE","LEGACY_TOPPING" -> true;
+            case "ON_SIGN","ON_START","ON_TOPPING","BEFORE_START","ON_FINISH","LEGACY_BASE_DONE","LEGACY_TOPPING" -> true;
             case "NODE_COMPLETED" -> nodeIndex!=null && nodeIndex>0 && nodeIndex<=100;
             default -> false;
         };

@@ -49,6 +49,40 @@ class CustomerPaymentPlanDraftIntegrationTest extends FranchisePgIntegrationTest
         var finance=fixture.post(store.orgId(),"finance",null);
         assertThatThrownBy(()->as(finance,()->drafts.save(finance,customer,cmd,key()))).isInstanceOf(cn.iocoder.yudao.framework.common.exception.ServiceException.class);
     }
+
+    @Test void fourMilestoneDraftPersistsAsTheSignedContractExactly() {
+        var store = fixture.store();
+        var sales = fixture.post(store.orgId(), "sales", store.salesTeamA());
+        tenant(sales);
+        long customer = customer(sales);
+        var plan = List.of(
+                new PaymentPlanRules.Input(null, "合同签约", null, 3000, null, "ON_SIGN", null),
+                new PaymentPlanRules.Input(null, "工程开工", null, 1000, null, "ON_START", null),
+                new PaymentPlanRules.Input(null, "主体封顶", null, 3000, null, "ON_TOPPING", null),
+                new PaymentPlanRules.Input(null, "整房交付", null, 3000, null, "ON_FINISH", null));
+        var draft = as(sales, () -> drafts.save(sales, customer,
+                new CustomerPaymentPlanDraftService.Save(0, 120000, plan, "客户确认四期"), key()));
+        assertThat(as(sales, () -> drafts.read(sales, customer))).isEqualTo(draft);
+        long requirement = IdWorker.getId();
+        jdbc.update("INSERT INTO fr_sale_requirement(id,company_id,customer_id,author_user_id,version) VALUES(?,?,?,?,1)",
+                requirement, store.orgId(), customer, sales.userId());
+        var inherited = draft.stages().stream()
+                .map(s -> new PaymentPlanRules.Input(null, s.label(), null, s.ratioBps(), s.dueDate(),
+                        s.trigger(), s.nodeIndex(), s.afterDelivery())).toList();
+        var contract = as(sales, () -> contracts.create(sales, new SaleContractService.ContractCommand(
+                customer, draft.totalCents(), 0, 0, 0, null, null, requirement, inherited), key()));
+        assertThat(contract.getFirstCents()).isEqualTo(36000);
+        assertThat(contract.getStatus()).isEqualTo("WAIT_SIGN");
+        as(sales, () -> contracts.sign(sales, contract.getId(),
+                new SaleContractService.SignCommand(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")), 9001L),
+                contract.getRevision(), key()));
+        var formal = as(sales, () -> drafts.snapshotForEntrust(sales, customer));
+        assertThat(formal.source()).isEqualTo("CONTRACT");
+        assertThat(formal.contractId()).isEqualTo(contract.getId());
+        assertThat(formal.stages()).isEqualTo(draft.stages());
+        assertThat(formal.stages()).extracting(s -> s.trigger()).containsExactly("ON_SIGN", "ON_START", "ON_TOPPING", "ON_FINISH");
+    }
+
     @Test void retryOfAnOlderDraftIsAConflictAndDoesNotChangeTheLatestVersion() {
         var store=fixture.store();var sales=fixture.post(store.orgId(),"sales",store.salesTeamA());
         tenant(sales);

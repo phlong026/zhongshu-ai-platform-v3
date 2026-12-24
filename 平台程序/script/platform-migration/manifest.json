@@ -2417,6 +2417,14 @@
       "source_sha256": "e90028665a96d73cf2069b8d3176686d3a6709af3ede71cec0e75837ce7f7981",
       "flyway_checksum": null,
       "applied_in_source": "NOT_VERIFIED"
+    },
+    {
+      "path": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261224.1903__contract_payment_milestones.sql",
+      "location": "franchise",
+      "version": "20261224.1903",
+      "source_sha256": "01bc8d2f367569046f4c33f6381e696dd129e9c347e5d93c489de305fb7f9dc8",
+      "flyway_checksum": null,
+      "applied_in_source": "NOT_VERIFIED"
     }
   ],
   "tables": [
@@ -3590,7 +3598,8 @@
       "strategy": "filtered-copy",
       "selector": "company_id IN B_ORG；保留业务父子及 author/operator/user/post 关系，跨组织委托边单列",
       "source_migrations": [
-        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261102.808__fr_sales.sql"
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261102.808__fr_sales.sql",
+        "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261224.1903__contract_payment_milestones.sql"
       ],
       "runtime_verified": false
     },
@@ -6156,6 +6165,19 @@
           }
         ],
         "limitations": "仅尚未产生生产快照与推送回执时准许撤销。已启用须向前修复或关闭定时调度。",
+        "execution_verified": false
+      },
+      {
+        "version": "20261224.1903",
+        "source_migration": "domains/franchise/franchise-sales/src/main/resources/db/migration/franchise/V20261224.1903__contract_payment_milestones.sql",
+        "status": "NOT_VERIFIED",
+        "undo_files": [
+          {
+            "path": "domains/franchise/franchise-sales/src/main/resources/db/migration-undo/franchise/V20261224.1903__undo_contract_payment_milestones.sql",
+            "source_sha256": "a14945c00e43ed2fc0c1a40a4c40b4158a7088154969fdc917a48e9685286e65"
+          }
+        ],
+        "limitations": "仅在当前分期、合同历史和付款草案历史均无工程开工或主体封顶约定时允许撤销。已有新约定时须使用兼容版本修复。",
         "execution_verified": false
       }
     ]

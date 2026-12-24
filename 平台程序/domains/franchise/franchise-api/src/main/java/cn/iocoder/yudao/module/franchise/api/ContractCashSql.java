@@ -146,7 +146,7 @@ public final class ContractCashSql {
         """ + AGREEMENT_RECEIPT_JOIN + """
               WHERE s.company_id=p.company_id AND s.contract_id=p.sale_contract_id AND NOT s.deleted
                 AND CASE WHEN d.node_idx IS NULL THEN NOT s.after_delivery ELSE
-                  s.stage='CAP_DONE' OR s.trigger_type='LEGACY_TOPPING'
+                  s.stage='CAP_DONE' OR s.trigger_type IN ('LEGACY_TOPPING','ON_TOPPING')
                   OR (s.trigger_type='NODE_COMPLETED' AND s.trigger_node_index=d.node_idx) END
                 AND (x.contract_id<>s.contract_id OR r.id IS NULL OR r.received_date IS NULL
                   OR (d.node_idx IS NOT NULL AND r.received_date>d.today AND EXISTS (

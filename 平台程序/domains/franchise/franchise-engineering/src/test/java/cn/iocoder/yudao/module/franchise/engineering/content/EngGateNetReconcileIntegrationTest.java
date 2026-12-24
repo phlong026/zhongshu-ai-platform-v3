@@ -286,6 +286,34 @@ class EngGateNetReconcileIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void namedMilestonesKeepEssentialTemplateAndActualStartDoesNotBlockItsOwnOpening() {
+        var received=receiveUnbuiltContract(java.util.List.of(
+                installment("合同签约",40_000_000L,"ON_SIGN"), installment("工程开工",10_000_000L,"ON_START"),
+                installment("主体封顶",10_000_000L,"ON_TOPPING"), installment("整房交付",8_000_000L,"ON_FINISH")));
+        long project=received.project(), contract=received.contract();
+        var today=LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_plan_node WHERE project_id=?",Integer.class,project)).isEqualTo(12);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_eng_plan_node WHERE project_id=? AND milestone='TOPPING'",Integer.class,project)).isEqualTo(1);
+        jdbc.update("UPDATE fr_eng_project SET payment_plan_version=1 WHERE id=?",project);
+        var balances=as(engineer,()->unifiedStages.stageBalances(engineer,contract));
+        var signing=balances.stream().filter(b->"ON_SIGN".equals(b.trigger())).findFirst().orElseThrow();
+        var start=balances.stream().filter(b->"ON_START".equals(b.trigger())).findFirst().orElseThrow();
+        var roof=balances.stream().filter(b->"ON_TOPPING".equals(b.trigger())).findFirst().orElseThrow();
+        var terms=java.util.List.of(
+                new cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort.Term(start.stageId(),start.stage(),start.trigger(),null,null,1,false),
+                new cn.iocoder.yudao.module.franchise.api.SalePaymentProjectDatesPort.Term(roof.stageId(),roof.stage(),roof.trigger(),null,null,1,false));
+        assertThat(projectDates.dueDates(store.orgId(),contract,terms,today)).isEmpty();
+        assertError(()->asRun(engineer,()->planService.requireStartGate(engineer,project)),GATE_NOT_MET);
+        as(finance,()->contracts.collect(finance,signing.stageId(),
+                new SaleContractService.CollectCommand(signing.expectedCents(),"bank",txn(),today),idem()));
+        asRun(engineer,()->planService.requireStartGate(engineer,project));
+        jdbc.update("UPDATE fr_eng_project SET actual_start_at=?,status='IN_PROGRESS' WHERE id=?",today,project);
+        assertThat(projectDates.dueDates(store.orgId(),contract,terms,today)).containsOnlyKeys(start.stageId()).containsEntry(start.stageId(),today);
+        jdbc.update("UPDATE fr_eng_plan_node SET status='DONE',completed_at=? WHERE project_id=? AND milestone='TOPPING'",today,project);
+        assertThat(projectDates.dueDates(store.orgId(),contract,terms,today)).containsEntry(start.stageId(),today).containsEntry(roof.stageId(),today);
+    }
+
+    @Test
     void alreadySignedUnbuiltContractWithNodePaymentsKeepsOriginalNodeMeanings() {
         var received = receiveUnbuiltContract(java.util.List.of(
                 new cn.iocoder.yudao.module.franchise.sales.PaymentPlanRules.Input(null,"准备完成款",20_000_000L,null,null,"NODE_COMPLETED",2),

@@ -303,6 +303,45 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
   });
  }
 
+ @Test void newMilestoneReceivablesUseActualStartAndUniqueCompletedRoof() {
+  long tenant = FirstReceiptTodos.TENANT;
+  TenantContextHolder.setTenantId(tenant);
+  try {
+   new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+    setupReceivableFixtures();
+    long company=post.orgId();
+    jdbc.update("INSERT INTO system_dept(id,name,tenant_id) VALUES(?,'节点测试门店',?) ON CONFLICT(id) DO UPDATE SET tenant_id=EXCLUDED.tenant_id",company,tenant);
+    tx.setRollbackOnly();
+    jdbc.update("INSERT INTO fr_customer VALUES(1,?,'本店客户')",company);
+    jdbc.update("INSERT INTO fr_sale_contract VALUES(2,?,1,'SIGNED',false,'2026-12-01')",company);
+    jdbc.update("""
+      INSERT INTO fr_sale_payment_stage VALUES
+        (10,?,2,1,1,'工程开工','ON_START','2026-12-02',11100,false,false,'PENDING',1,null),
+        (20,?,2,1,2,'主体封顶','ON_TOPPING','2026-12-03',22200,false,false,'PENDING',1,null)
+      """,company,company);
+    jdbc.update("INSERT INTO fr_eng_project VALUES(7,?,2,1,1,null,'HANDOVER','2026-12-10T08:00:00+08:00',null,'PENDING_START')",company);
+    jdbc.update("INSERT INTO fr_eng_plan_node VALUES(?,7,8,'TOPPING','DONE','2026-12-14')",company);
+    jdbc.update("""
+        INSERT INTO fr_customer_engineering_handover(tenant_id,company_id,customer_id,status,frozen,created_at)
+        VALUES(?,?,1,'PENDING','{"paymentPlan":{"contractId":"2"}}','2026-12-10T08:00:00+08:00')
+        """,tenant,company);
+    var due=receivableAt("2026-12-14T16:00:00Z");
+    assertThat(receivableIds(due)).isEmpty();
+    jdbc.update("UPDATE fr_eng_project SET actual_start_at='2026-12-12',status='IN_PROGRESS' WHERE id=7");
+    assertThat(receivableIds(due)).containsExactly(10L,20L);
+    assertThat(due.list(post)).extracting(t->t.since().toLocalDate()).containsExactly(
+        java.time.LocalDate.of(2026,12,12),java.time.LocalDate.of(2026,12,14));
+    jdbc.update("UPDATE fr_eng_plan_node SET completed_at='2026-12-11' WHERE node_index=8");
+    assertThat(receivableIds(due)).containsExactly(10L);
+    jdbc.update("UPDATE fr_eng_plan_node SET completed_at='2026-12-14' WHERE node_index=8");
+    jdbc.update("INSERT INTO fr_eng_plan_node VALUES(?,7,9,'TOPPING','PENDING',null)",company);
+    assertThat(receivableIds(due)).containsExactly(10L);
+    jdbc.update("UPDATE fr_eng_project SET payment_plan_version=2 WHERE id=7");
+    assertThat(receivableIds(due)).isEmpty();
+   });
+  } finally { TenantContextHolder.clear(); }
+ }
+
  private List<Long> receivableIds(cn.iocoder.yudao.module.franchise.finance.todo.ContractReceivableTodoProvider provider) {
   return provider.list(post).stream().map(t->Long.parseLong(t.key().substring(t.key().lastIndexOf(':')+1))).toList();
  }

@@ -240,7 +240,8 @@ public class SalesController {
     private static Map<String,Object> contractEvidenceResult(SaleContractDO contract) {
         Map<String,Object> result = new java.util.LinkedHashMap<>();
         result.put("contractId", contract.getId().toString()); result.put("status", contract.getStatus());
-        result.put("revision", contract.getRevision()); result.put("signedDate", contract.getSignedDate());
+        result.put("revision", contract.getRevision());
+        result.put("signedDate", contract.getSignedDate() == null ? null : contract.getSignedDate().toString());
         result.put("assetId", contract.getAssetId() == null ? null : contract.getAssetId().toString());
         return result;
     }
