@@ -15,11 +15,16 @@ FRONTEND = {
     src.PAIR: ("100644", "blob", "1dfd15f29f7060ddd73e6203e86e7ee6ab0e3ab2"),
     "scripts/resolve-paired-release.cjs": ("100644", "blob", "6123ebb98ba100c85703c67fe2cf0566d5c89c3f"),
 }
+RESTORE = {
+    "平台程序/deploy/platform/ops.py": ("100644", "blob", "ada31c03fe1c5f8859efb46aae2b30bc83aa1273"),
+    "平台程序/deploy/platform/postgres-policy.sql": ("100644", "blob", "cf94f50ae028687fd49e1ec8aca937ac56a9afdf"),
+}
 BACKEND = {
+    **RESTORE,
     src.PAIR: ("100644", "blob", "db2a97c2ea8932ebdcfa65f10179ccf7ca1eec22"),
     "平台程序/deploy/platform/cloud/pack_modules.py": ("100644", "blob", "31877f7fbd8a874126f9f18898c3b7c00180f78b"),
     ".github/maven-ci-settings.xml": ("100644", "blob", "63fee12a0e99d16b299cb125546c768d9764b227"),
-    "平台程序/script/release-rehearsal": ("040000", "tree", "81fce12f9dc7134188062b08574475c454683d77"),
+    "平台程序/script/release-rehearsal": ("040000", "tree", "2a5356798125fdf4c047df3ec83c24b628b9eb8b"),
 }
 
 

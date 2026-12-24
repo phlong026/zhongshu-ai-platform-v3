@@ -130,6 +130,17 @@ class CloudTest(unittest.TestCase):
         with patch.dict("sys.modules", policy=Mock(**{"classify.return_value":"manual"})):
             self.assertEqual(cloud.classification(self.api,"backend-main",BACK,FRONT),"manual")
 
+    def test_reviewed_restore_tools_and_isolated_tests_do_not_change_the_running_api(self):
+        tools = ["平台程序/script/release-rehearsal/finance_recovery.py", "平台程序/deploy/platform/README.md",
+                 "平台程序/domains/orders/src/test/java/OrderTest.java", "平台程序/deploy/platform/ops.py",
+                 "平台程序/deploy/platform/postgres-policy.sql"]
+        files = [dict(status="modified", filename=name) for name in tools]
+        self.api.get.return_value = dict(status="ahead", files=files)
+        with patch.dict("sys.modules", policy=Mock(**{"classify.return_value":"manual"})):
+            self.assertEqual(cloud.classification(self.api, "backend-main", BACK, FRONT), "control")
+            files.append(dict(status="added", filename="平台程序/domains/orders/src/main/resources/db/migration/V1.sql"))
+            self.assertEqual(cloud.classification(self.api, "backend-main", BACK, FRONT), "manual")
+
     def test_no_key_holds_approved_wechat_and_never_calls_deploy(self):
         cloud.GH.touch()
         self.api.download.side_effect = lambda pkg,path:path.write_bytes(b"verified")
@@ -308,6 +319,23 @@ class ReleaseTierTest(unittest.TestCase):
             policy.backend_release.return_value = "auto"
             merged.return_value = False
             self.assertEqual(risk(), "manual")
+
+    def test_only_pinned_restore_permissions_can_accompany_the_next_business_release(self):
+        path = "平台程序/deploy/platform/postgres-policy.sql"
+        restore = dict(status="modified", filename=path, sha="cf94f50ae028687fd49e1ec8aca937ac56a9afdf")
+        business = dict(status="modified", filename="平台程序/platform/order/src/main/java/Order.java")
+        policy = Mock()
+        policy.backend_release.side_effect = lambda files: "auto" if files == [business] else "manual"
+        policy.verified_files.return_value = True
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "merged_backend", return_value=True):
+            for detail, expected in (({}, "auto"), (dict(sha=BACK), "manual"), (dict(status="removed"), "manual"),
+                                     (dict(filename="db/migration/V2.sql"), "manual"),
+                                     (dict(previous_filename="db/migration/V2.sql"), "manual")):
+                files = [dict(restore, **detail), business]
+                self.api.get.return_value = dict(status="ahead", files=files)
+                self.assertEqual(cloud.classification(self.api, "backend-main", BACK, FRONT,
+                                                      auto_deploy=True), expected)
+            policy.verified_files.assert_called_once_with(BACK, FRONT, [restore, business], self.api.get)
 
     def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_deploy", migration=False, indexed=True):
         target = self.home/"stage"

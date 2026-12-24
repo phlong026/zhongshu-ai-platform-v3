@@ -341,6 +341,13 @@ def intent(api, pair, now, consumed, since=0):
     return None
 
 
+def reviewed_restore(item):
+    # Restore-only permissions are never applied by a deployment. A new revision needs review.
+    pin = trust.RESTORE.get(item["filename"])
+    return (pin is not None and item.get("sha") == pin[2]
+            and item["status"] == "modified" and "previous_filename" not in item)
+
+
 def classification(api, branch, before, after, *, auto_deploy=False):
     if before == after:
         return "none"
@@ -351,7 +358,7 @@ def classification(api, branch, before, after, *, auto_deploy=False):
         import policy
         if (branch != "backend-main" or not files or len(files) >= 300
                 or not src.merged_backend(api, before, after)
-                or policy.backend_release(files) != "auto"
+                or policy.backend_release([item for item in files if not reviewed_restore(item)]) != "auto"
                 or not policy.verified_files(before, after, files, api.get)):
             return "manual"
         return "auto"
@@ -361,8 +368,10 @@ def classification(api, branch, before, after, *, auto_deploy=False):
     paths = {x["filename"] for x in files}
     # First install changes the deployment tools without changing the live API.
     if branch == "backend-main" and paths != {"README.md"} and all(
-            p in ("README.md", ".github/workflows/backend-ci.yml", src.PAIR)
-            or p.startswith("平台程序/deploy/platform/cloud/")
+            p in ("README.md", "平台程序/deploy/platform/README.md", ".github/workflows/backend-ci.yml", src.PAIR)
+            or p in trust.RESTORE
+            or p.startswith(("平台程序/deploy/platform/cloud/", "平台程序/script/release-rehearsal/"))
+            or ("/src/test/java/" in p and p.endswith("Test.java"))
             for p in paths):
         return "control"
     import policy

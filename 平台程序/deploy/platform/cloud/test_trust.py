@@ -67,6 +67,16 @@ class TrustTest(unittest.TestCase):
         with self.assertRaises(src.Block):
             self.verify()
 
+    def test_rehearsal_and_backup_restore_policy_must_match_the_reviewed_files(self):
+        for path in ("平台程序/script/release-rehearsal", "平台程序/deploy/platform/ops.py",
+                     "平台程序/deploy/platform/postgres-policy.sql"):
+            with self.subTest(path=path):
+                row = next(item for item in self.back_tree["tree"] if item["path"] == path)
+                old = row["sha"]
+                row["sha"] = "0"*40
+                self.reject()
+                row["sha"] = old
+
     def test_production_control_includes_the_policy_and_release_gate(self):
         for path in (src.CONTROL, "scripts/team/release_gate.py", "scripts/team/policy.py"):
             self.assertIn(path, trust.CONTROL_FRONT)
