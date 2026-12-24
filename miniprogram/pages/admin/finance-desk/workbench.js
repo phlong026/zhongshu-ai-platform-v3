@@ -229,7 +229,10 @@ module.exports = function (page, api) {
       const result=await http.get('/franchise/sales/stages/'+encodeURIComponent(target)+'/allocation-receipts');
       if(!alive())return;
       if(!result||!Array.isArray(result.items))throw Error('可抵扣收款返回异常，请刷新后重试');
-      const rows=result.items.map(row=>({...row,label:[row.originLabel,row.name||'原收款','可抵 ¥'+BookView.money(row.availableAmountCents),row.receivedDate].filter(Boolean).join(' · ')}));
+      const rows=result.items.map(row=>{
+        if(row.stageId!=null&&String(row.stageId)!==target)throw Error('合同期次信息已变化，请刷新后重试');
+        return {...row,stageId:target,label:[row.originLabel,row.name||'原收款','可抵 ¥'+BookView.money(row.availableAmountCents),row.receivedDate].filter(Boolean).join(' · ')};
+      });
       this.setData({allocationReceipts:rows,allocationReceiptsLoading:false,allocationReceiptsError:'',allocationReceiptHint:result.hint||''});
     }catch(error){
       if(alive())this.setData({allocationReceipts:[],allocationReceiptsLoading:false,allocationReceiptsError:error.message||error.msg||'可抵扣收款加载失败，请重试',allocationReceiptHint:''});

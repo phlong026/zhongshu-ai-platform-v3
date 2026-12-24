@@ -526,6 +526,184 @@ function flowViewport(){
   click(tab){return view.page.segment({currentTarget:{dataset:{tab}}});}
  };
 }
+function pagedTabs(t) {
+ const h=flowViewport(), {page,api,state}=h;
+ const file=path.resolve('miniprogram/pages/admin/finance-desk/journey.js');
+ const real=createRequire(file), mod={exports:{}}, pages=[];
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{module:mod,require:n=>{
+  if(n.endsWith('/api/auth')||n.endsWith('/api/http')||n.endsWith('/api-scope'))return h.req(n);
+  if(n==='./ledger-ui')return ()=>{};
+  if(n==='./receipt-options'||n==='./receipt-directory')return {attach(){}};
+  return real(n);
+ }});
+ mod.exports(page,api);
+ page.syncJourneyForm=()=>{};
+ state.bankFlows=[{id:'73',amountCents:2100,status:'待匹配'}];
+ state.pendingReceipts=[{id:'87',name:'预收',amountCents:2100,status:'待登记'}];
+ api.payables=async()=>{
+  h.requests.push({kind:'payables'});
+  return [{id:'56',name:'人工',totalCents:1200,status:'进行中'}];
+ };
+ api.flows=async query=>{
+  pages.push(query);
+  const {pageNo,pageSize}=query;
+  return {pageNo,pageSize,total:101,revision:'rev-1',list:Array.from({length:pageNo===1?100:1},(_,i)=>({
+   id:String((pageNo-1)*100+i+1),date:'2026-11-10',amountCents:100,sourceKind:'payment',type:'PAYMENT',name:'人工',sign:'−',scope:'company'
+  }))};
+ };
+ api.flowSummary=async()=>({revision:'rev-1',incomingCents:0,outgoingCents:10100,netCents:-10100});
+ real('./finance-flow-page').attach(page,api);
+ page.__financeFlowAttached=true;
+ t.after(()=>page.onUnload());
+ return {...h,pages};
+}
+test('分页流水按需补读待付与银行待匹配，切签保留已加载页、筛选和滚动位置',async t=>{
+ const {page,click,pages,requests,scroll,measure}=pagedTabs(t);
+ page.setData({keyword:'人工',journeyDirection:'out'});
+ page.onShow();await tick();
+ await page.loadMoreLedger();scroll(330);
+ assert.equal(page.data.journeyCashRows.length,101);
+ assert.deepEqual(requests.map(r=>r.kind),['reconciliation']);
+ click('payables');await tick();
+ assert.equal(page.data.journeyPayableLanes?.[0]?.items[0]?.id,'56');
+ assert.equal(requests.some(r=>r.kind==='bankFlows'),false);
+ click('receivables');await tick();
+ assert.equal(page.data.platformFinance.bankFlows[0]?.candidates[0]?.id,'87');
+ click('payables');click('receivables');click('ledger');await tick();
+ for(const kind of ['payables','payments','refunds','bankFlows'])assert.equal(requests.filter(r=>r.kind===kind).length,1,kind);
+ assert.equal(requests.filter(r=>r.kind==='receipts'&&r.args[0]==='待登记').length,1);
+ assert.deepEqual(pages.map(p=>p.pageNo),[1,2]);
+ assert.equal(page.data.ledgerPage,2);
+ assert.equal(page.data.journeyCashRows.length,101);
+ assert.equal(page.ledgerSource.at(-1).id,'p-101');
+ assert.equal(page.data.journeyTotals.net,'-101.00');
+ assert.equal(page.data.keyword,'人工');assert.equal(page.data.journeyDirection,'out');
+ assert.equal(measure().scrollTop,330);
+});
+test('分页流水首屏在切签时仍在途，返回时正常显示，重复切签合并待付请求',async t=>{
+ const {page,click,api,requests}=pagedTabs(t);
+ let resolveLedger,resolvePayables;
+ const flows=api.flows,payables=api.payables;
+ api.flows=query=>new Promise(resolve=>{resolveLedger=()=>resolve(flows(query));});
+ let calls=0;
+ api.payables=()=>new Promise(resolve=>{calls++;resolvePayables=()=>resolve(payables());});
+ page.onShow();await tick();
+ click('payables');click('ledger');click('payables');
+ assert.equal(calls,1);
+ resolveLedger();await tick();
+ resolvePayables();await tick();
+ click('ledger');await tick();
+ assert.equal(page.data.platformFinance.status,'ready');
+ assert.equal(page.data.ledgerLoading,false);
+ assert.equal(page.data.journeyCashRows.length,100);
+ assert.equal(page.data.journeyPayables[0].id,'56');
+ assert.equal(requests.filter(r=>r.kind==='payables').length,1);
+});
+test('按需读取的银行待匹配拒绝旧岗位结果，当前岗位拒绝访问时清空流水',async t=>{
+ const {page,state,api,click}=pagedTabs(t);
+ page.onShow();await tick();
+ let resolveOld;
+ api.bankFlows=()=>new Promise(resolve=>{resolveOld=resolve;});
+ click('receivables');await tick();
+ assert.equal(typeof resolveOld,'function');
+ state.post={...state.post,postId:'new-post',orgId:'other'};
+ resolveOld(state.bankFlows);await tick();
+ assert.equal(page.data.platformFinance?.bankFlows?.length||0,0);
+ page.setData({flowTab:'ledger'});
+ page.onShow();await tick();
+ api.bankFlows=async()=>{throw {code:403,message:'无权限'};};
+ click('receivables');await tick();
+ assert.equal(page.data.platformFinance?.status,'degraded');
+ assert.equal(page.data.journeyCashRows.length,0);
+ assert.equal(page.__financeFacts,null);
+});
+test('待付补读失败不报空，首屏晚到保留失败提示，原签重试不覆盖流水且成功清除错误',async t=>{
+ const {page,click,api,pages}=pagedTabs(t);
+ const flows=api.flows,payables=api.payables;
+ let finish;
+ api.flows=query=>new Promise(resolve=>{finish=()=>resolve(flows(query));});
+ api.payables=async()=>{throw Error('待付暂时不可用');};
+ page.onShow();await tick();
+ click('payables');await tick();
+ assert.equal(page.data.platformFinance.message,'待付暂时不可用');
+ finish();await tick();
+ assert.equal(page.data.platformFinance.message,'待付暂时不可用');
+ assert.equal(page.data.financeRefreshing,false);
+ assert.equal(page.data.journeyPayableLanes,null);
+ api.payables=payables;
+ await page.retryPlatformFinance();await tick();
+ assert.equal(page.data.platformFinance.message,'');
+ assert.equal(page.data.journeyPayables[0]?.id,'56');
+ assert.equal(page.data.journeyCashRows.length,100);
+ assert.equal(pages.length,1);
+});
+test('银行补读晚到失败不污染待付，返回后自动重试，不重复读取其他签',async t=>{
+ const {page,click,api,pages,requests}=pagedTabs(t);
+ const bankFlows=api.bankFlows;
+ let fail;
+ api.bankFlows=()=>new Promise((resolve,reject)=>{fail=reject;});
+ page.onShow();await tick();
+ click('receivables');click('payables');await tick();
+ fail(Error('银行暂时不可用'));await tick();
+ assert.equal(page.data.platformFinance.message,'');
+ assert.equal(page.data.journeyPayables[0]?.id,'56');
+ api.bankFlows=bankFlows;
+ click('receivables');await tick();
+ assert.equal(page.data.platformFinance.message,'');
+ assert.equal(page.data.platformFinance.bankFlows[0]?.candidates[0]?.id,'87');
+ assert.equal(requests.filter(r=>r.kind==='payables').length,1);
+ assert.equal(pages.length,1);
+});
+test('分页流水搜索防抖期间切签，回流水补查原筛选，消息精确原单不混入列表',async t=>{
+ const {page,click,api,pages}=pagedTabs(t);
+ page.onShow();await tick();
+ page.search({detail:{value:'人工'}});
+ click('payables');click('ledger');await tick();
+ assert.equal(pages.length,2);
+ assert.equal(pages[1].keyword,'人工');
+ const original=page.__journeyCash;
+ api.flows=async()=>({list:[{id:'9000',sourceKind:'payment',type:'PAYMENT',amountCents:3100,scope:'contract:1',canVoid:true}],total:1,pageNo:1,pageSize:1,revision:'source'});
+ page.__messageWorkbenchReady=true;
+ page.options={messageType:'fin_payment',messageObject:'9000'};
+ await page.openMessageSource();
+ assert.equal(page.data.bookEntryDetail?.key,'p-9000');
+ assert.equal(page.__journeyCash,original);
+ assert.equal(page.__financeFlowRevision,'rev-1');
+ assert.equal(page.data.journeyCashRows.length,100);
+});
+for(const waiting of ['首屏','原单'])test('消息等待'+waiting+'期间切签，回到流水仅打开一次，过期原单不会覆盖',async t=>{
+ const {page,click,api}=pagedTabs(t);
+ const flows=api.flows,opened=[];
+ let release,targets=0;
+ const target=amountCents=>({list:[{id:'9000',sourceKind:'payment',type:'PAYMENT',amountCents,scope:'contract:1',canVoid:true}]});
+ api.flows=query=>{
+  if(!query.sourceId)return waiting==='首屏'?new Promise(resolve=>{release=()=>resolve(flows(query));}):flows(query);
+  assert.equal(query.sourceId,'9000');
+  assert.equal(query.sourceKind,'payment');
+  if(++targets===1&&waiting==='原单')return new Promise(resolve=>{release=()=>resolve(target(100));});
+  return Promise.resolve(target(3100));
+ };
+ const open=page.openJourneyCash.bind(page);
+ page.openJourneyCash=e=>{opened.push(e.currentTarget.dataset.key);return open(e);};
+ page.onShow();
+ page.options={messageType:'fin_payment',messageObject:'9000'};
+ page.__messageWorkbenchReady=true;
+ await tick();
+ assert.equal(typeof release,'function');
+ click('payables');await tick();
+ if(waiting==='首屏'){release();await tick();}
+ assert.deepEqual(opened,[]);
+ click('ledger');await tick();
+ if(waiting==='原单'){release();await tick();}
+ assert.deepEqual(opened,['p-9000']);
+ assert.equal(page.data.bookEntryDetail.amountCents,3100);
+ page.setData({bookEntryDetail:null});
+ click('payables');click('ledger');await tick();
+ assert.deepEqual(opened,['p-9000']);
+ assert.equal(targets,waiting==='首屏'?1:2);
+ assert.equal(page.data.journeyCashRows.length,100);
+ assert.equal(page.__journeyCash.some(row=>row.id==='9000'),false);
+});
 test('流水和业主收款各自恢复长列表位置',async()=>{
  const {page,scroll,click,measure}=flowViewport();
  page.onShow();await tick();
