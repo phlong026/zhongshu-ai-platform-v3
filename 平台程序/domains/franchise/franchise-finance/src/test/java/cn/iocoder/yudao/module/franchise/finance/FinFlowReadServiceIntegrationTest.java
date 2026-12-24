@@ -678,6 +678,42 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void consecutiveCorrectionsKeepExactAmountsVersionsAndSearchAcrossSummaryOnlyReads() {
+        String month = day.toString().substring(0, 7);
+        seedReceipt(company, base, null, "收款甲", 5000, day, "manual", "r", "客户", "R1");
+        seedReceipt(company, base + 1, null, "收款乙", 6000, day, "manual", "s", "客户", "R2");
+        seedRefund(company, base, base, null, 300, day, "client", "COMPANY", "退款");
+        var direct = new FinFlowReadService(jdbc);
+        var tx = readTransaction();
+        var scans = new ArrayList<String>();
+        var tracked = new FinFlowReadService(new JdbcTemplate(jdbc.getDataSource()) {
+            @Override
+            public Map<String, Object> queryForMap(String sql, Object... args) {
+                scans.add(sql.contains("flow_delta") ? "更正" : "完整");
+                return super.queryForMap(sql, args);
+            }
+        });
+        var before = tx.execute(t -> tracked.page(lead, month, null, "all", null, null, 1, 20, null));
+        for (long id : new long[]{base, base + 1, base}) {
+            jdbc.update("""
+                    UPDATE fr_fin_receipt SET amount_cents=amount_cents+37, name=name||'%_',
+                      category='账户互转', source_ref=CASE WHEN source_ref='fund-movement:1' THEN 'r'
+                        ELSE 'fund-movement:1' END WHERE company_id=? AND id=?
+                    """, company, id);
+            var expected = direct.summary(lead, month);
+            var summary = tx.execute(t -> tracked.summary(lead, month));
+            assertThat(summary).isEqualTo(expected);
+        }
+        assertThatThrownBy(() -> tx.execute(t -> tracked.page(lead, month, null, "all", null, null,
+                2, 20, before.revision()))).isInstanceOf(ServiceException.class).hasMessageContaining("流水已变化");
+        var expected = direct.page(lead, month, "%_", "all", null, null, 1, 20, null);
+        var actual = tx.execute(t -> tracked.page(lead, month, "%_", "all", null, null, 1, 20, null));
+        assertThat(actual).isEqualTo(expected);
+        assertThat(actual.total()).isEqualTo(3);
+        assertThat(scans).containsExactly("完整", "更正", "更正", "更正");
+    }
+
+    @Test
     void aProvenSingleEditPatchesOnlyItsOriginalAndRefunds() {
         String month = day.toString().substring(0, 7);
         seedReceipt(company, base, null, "旧名称", 5000, day.minusMonths(1), "manual", "r", "客户", "R1");
