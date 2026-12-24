@@ -84,7 +84,7 @@ public class CommissionDepartureHandoverPort implements DepartureHandoverPort {
                     + "JOIN fr_commission c ON c.id = h.commission_id WHERE h.id IN (:ids) AND "
                     + CURRENT + " AND h.submitted_by_user_id = :to", params, Long.class);
             if (ownSubmissions > 0) {
-                // 与原始移交相同：兼任工程岗的提交人也不能接收自己提交的包。
+                // 离职批量改派仍禁止把移交包转给原提交人。
                 throw exception(FranchiseCommissionErrorCodes.HANDOVER_TARGET_INVALID);
             }
             // 两行已锁定后重核当前版本；revision 推进使锁前打开的接收表单不能覆盖新责任。

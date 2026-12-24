@@ -25,7 +25,7 @@ public interface FranchiseCommissionErrorCodes {
     ErrorCode PROGRESS_INPUT_INVALID = new ErrorCode(1_111_000_014, "请填写说明与交付清单并勾选确认");
     ErrorCode FEEDBACK_INPUT_INVALID = new ErrorCode(1_111_000_015, "请填写修改意见");
     ErrorCode HANDOVER_INPUT_INVALID = new ErrorCode(1_111_000_016, "请上传四份文件、填写图纸版本与交底说明，客户确认日期不能晚于今天");
-    ErrorCode HANDOVER_TARGET_INVALID = new ErrorCode(1_111_000_017, "接收人须为本门店在岗工程负责人，且不能是提交人本人");
+    ErrorCode HANDOVER_TARGET_INVALID = new ErrorCode(1_111_000_017, "请选择符合本次移交条件的本门店在岗工程人员");
     ErrorCode HANDOVER_NOT_FOUND = new ErrorCode(1_111_000_018, "移交记录不存在或无权处理");
     ErrorCode HANDOVER_DECISION_FORBIDDEN = new ErrorCode(1_111_000_019, "移交由被指定的工程负责人本人核查");
     ErrorCode HANDOVER_RETURN_REASON_REQUIRED = new ErrorCode(1_111_000_020, "退回请填写原因");

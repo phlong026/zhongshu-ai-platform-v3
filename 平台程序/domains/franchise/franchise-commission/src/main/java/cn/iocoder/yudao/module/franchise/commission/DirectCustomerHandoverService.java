@@ -82,7 +82,7 @@ public class DirectCustomerHandoverService implements CustomerHandoverMaterialAc
         if (!CustomerAccess.canWrite(actor,customer(actor,id,false))) throw exception(RESOURCE_FORBIDDEN);
         var ids=List.of(FranchiseRoles.ENGINEER,FranchiseRoles.PROJECT_MANAGER).stream()
                 .flatMap(role->staff.listActivePostsInOrg(actor.orgId(),role).stream()).map(p->p.getUserId())
-                .filter(user->user!=actor.userId()).distinct().toList();
+                .distinct().toList();
         if (ids.isEmpty()) return List.of();
         return directory.usersByIds(ids).stream().filter(SystemDirectory.UserBrief::active)
                 .map(u->new Receiver(Long.toString(u.userId()),u.name())).toList();

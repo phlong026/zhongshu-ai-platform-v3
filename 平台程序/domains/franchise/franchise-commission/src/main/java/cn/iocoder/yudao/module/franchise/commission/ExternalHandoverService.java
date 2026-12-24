@@ -155,6 +155,7 @@ public class ExternalHandoverService {
     public View receive(PostSnapshot post,long commissionId,Decision command,String key) { return decide(post,commissionId,command,key,true); }
 
     private View decide(PostSnapshot post,long commissionId,Decision command,String key,boolean accept) {
+        if (!FranchiseRoles.has(post,FranchiseRoles.ENGINEER)) throw exception(RESOURCE_FORBIDDEN);
         if (command==null || command.revision()==null || command.handoverVersion()<1) throw invalid("请提供移交版本");
         String reason=text(command.reason(),500,!accept,"退回原因");
         if (accept && !command.confirmed()) throw invalid("请核对移交资料并确认接收");
@@ -234,8 +235,8 @@ public class ExternalHandoverService {
                 status,handoverVersion,row.getId(),row.getCompanyId(),row.getRevision())!=1) throw exception(STATE_VERSION_CONFLICT);
     }
     void requireManager(PostSnapshot actor,long target) {
-        if (target==actor.userId() || !eligibleManager(actor.orgId(),target))
-            throw invalid("请选择同公司在岗且非本人的工程接收人");
+        if (!eligibleManager(actor.orgId(),target))
+            throw invalid("请选择同公司在岗的工程接收人");
     }
     boolean eligibleManager(long orgId,long target) {
         boolean active=directory.usersByIds(List.of(target)).stream().anyMatch(u -> u.userId()==target && u.active());
