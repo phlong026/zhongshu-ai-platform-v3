@@ -104,7 +104,29 @@ def local_web(root, row, digest):
     return None
 
 
-def reuse(stream, layout, previous, info, files, docs):
+def cached_jar(cache, length, digest, stream):
+    # An earlier pair may have fetched the new JAR before a migration or approval held it.
+    # Use only those bytes. Never read the old pair's acceptance or select its executor.
+    if cache.is_symlink() or not cache.is_file() or not 0 < cache.stat().st_size <= prepare.MAX_ZIP:
+        return False
+    with cache.open("rb") as source:
+        start = max(0, os.fstat(source.fileno()).st_size - 1024)
+        source.seek(start)
+        pos, size = offsets(source.read(1024), start)["platform.jar"]
+        if size != length:
+            return False
+        source.seek(pos)
+        actual = hashlib.sha256()
+        while size:
+            chunk = source.read(min(size, prepare.MIB))
+            need(chunk, "truncated_jar_cache")
+            actual.update(chunk)
+            stream.write(chunk)
+            size -= len(chunk)
+        return actual.hexdigest() == digest
+
+
+def reuse(stream, layout, previous, info, files, docs, cache):
     kept = []
     for name, data in docs.items():
         pos, length = layout[name]
@@ -115,13 +137,18 @@ def reuse(stream, layout, previous, info, files, docs):
     pos, length = layout["platform.jar"]
     need(info["jar_size"] == length, "index_jar_size_mismatch")
     jar = previous["jar_path"]
-    jar_reused = False
+    jar_source = "download"
     if previous.get("old_jar", files["platform.jar"]) == files["platform.jar"] and regular(jar, length):
         stream.seek(pos)
         with os.fdopen(os.open(jar, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
-            jar_reused = prepare.copy_digest(source, length, stream) == files["platform.jar"]
-        if jar_reused:
-            kept.append((pos, pos + length))
+            if prepare.copy_digest(source, length, stream) == files["platform.jar"]:
+                jar_source = "live"
+    if jar_source == "download":
+        stream.seek(pos)
+        if cached_jar(cache, length, files["platform.jar"], stream):
+            jar_source = "cache"
+    if jar_source != "download":
+        kept.append((pos, pos + length))
 
     pos, length = layout["admin-web.tgz"]
     need(0 < length - sum(row[2] for row in info["web"]) <= 1024, "index_web_size_mismatch")
@@ -134,7 +161,7 @@ def reuse(stream, layout, previous, info, files, docs):
             kept.append((pos, pos + len(member)))
             count += 1
         pos += row[2]
-    return kept, jar_reused, count
+    return kept, jar_source, count
 
 
 def gaps(kept, end):
@@ -147,7 +174,7 @@ def gaps(kept, end):
         yield cursor, end
 
 
-def assemble(api, pkg, archive, previous):
+def assemble(api, pkg, archive, previous, cache):
     index = archive.with_name("index.zip")
     api.download(pkg["index"], index)
     trust.verify(api, {**pkg, **pkg["index"]}, index)
@@ -159,9 +186,10 @@ def assemble(api, pkg, archive, previous):
         received = api.fetch_ranges(pkg, stream, [(start, size)])
         stream.seek(start)
         layout = offsets(stream.read(), start)
-        kept, jar_reused, count = reuse(stream, layout, previous, info, files, docs)
+        kept, jar_source, count = reuse(stream, layout, previous, info, files, docs, cache)
         received += api.fetch_ranges(pkg, stream, list(gaps(kept, start)))
     # cloud.delivery always authenticates the complete reconstructed ZIP before caching.
     return {"transport": "modules", "download_bytes": pkg["index"]["size"] + received,
             "index_bytes": pkg["index"]["size"], "range_bytes": received,
-            "web_files": len(info["web"]), "web_reused": count, "jar_reused": jar_reused}
+            "web_files": len(info["web"]), "web_reused": count,
+            "jar_reused": jar_source != "download", "jar_source": jar_source}

@@ -136,6 +136,52 @@ class Deployment(unittest.TestCase):
         self.assertEqual(self.stats["web_reused"], len(self.fixture.web))
         self.assertTrue(self.jar.stat().st_size <= self.stats["download_bytes"] < len(self.lite))
 
+    def test_blocked_preflight_does_not_redownload_new_jar_without_pair_receipt(self):
+        self.build()
+        self.jar.unlink()
+        self.deliver()
+        self.assertFalse(self.stats["jar_reused"])
+        self.assertTrue((self.root / "last-transfer.json").is_file())
+        self.spans.clear()
+        with tempfile.TemporaryDirectory(dir=self.root) as t, patch.object(cloud.trust, "verify") as verify:
+            cloud.delivery(self, self.pkg, t, None, previous=self.previous, stats=self.stats)
+            verify.assert_called_once_with(self, self.pkg, self.root / "delivery.zip")
+        self.assertEqual(self.downloads, [21])
+        self.assertFalse(self.spans)
+        self.assertEqual(self.stats["download_bytes"], 0)
+
+    def test_same_jar_from_another_pair_is_only_data_not_approval(self):
+        self.build()
+        self.jar.unlink()
+        previous = dict(self.fixture.payload, **{"acceptance.json": b"not an approval"})
+        (self.root / "delivery.zip").write_bytes(bundle(previous))
+        self.assertEqual(self.deliver().read_bytes(), self.lite)
+        self.assertEqual(self.stats["jar_source"], "cache")
+        self.assertLess(self.stats["download_bytes"], len(self.lite) // 10)
+
+    def test_unmatched_cached_jar_does_not_replace_candidate_bytes(self):
+        self.build()
+        self.jar.unlink()
+        wrong = b"x" * self.modules["jar_size"]
+        previous = dict(self.fixture.payload, **{"platform.jar": wrong})
+        (self.root / "delivery.zip").write_bytes(bundle(previous))
+        self.assertEqual(self.deliver().read_bytes(), self.lite)
+        self.assertEqual(self.stats["jar_source"], "download")
+        self.assertGreater(self.stats["download_bytes"], len(wrong))
+
+    def test_migration_denial_is_distinct_and_no_diagnostics_leak(self):
+        import subprocess
+        message = b"Packaged migration differs from live B\n"
+        failure = subprocess.CalledProcessError(1, [], stderr=message)
+        with patch.object(cloud, "command", side_effect=failure):
+            with self.assertRaisesRegex(src.Block, "^migration_change_requires_manual_release$"):
+                cloud.run_executor(self.root, "preflight")
+            with self.assertRaises(subprocess.CalledProcessError):
+                cloud.run_executor(self.root, "deploy")
+            failure.stderr = b"other private error\n"
+            with self.assertRaises(subprocess.CalledProcessError):
+                cloud.run_executor(self.root, "preflight")
+
     def test_bad_index_recovery_or_origin_binding_stops_before_remote_payload(self):
         self.build()
         for field, value in (("artifact_id", 5), ("artifact_digest", "4"*64), ("schema", True),

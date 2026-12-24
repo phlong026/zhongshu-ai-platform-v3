@@ -103,8 +103,13 @@ def stage(pkg, archive, tree, web_tree, previous):
 
 
 def run_executor(root, action):
-    raw = command(["/usr/bin/python3", "-I", "-B", str(root / "release_executor.py"), action],
-                  timeout=900 if action == "deploy" else 420)
+    try:
+        raw = command(["/usr/bin/python3", "-I", "-B", str(root / "release_executor.py"), action],
+                      timeout=900 if action == "deploy" else 420)
+    except subprocess.CalledProcessError as exc:
+        if action == "preflight" and (exc.stderr or b"").strip() == b"Packaged migration differs from live B":
+            raise src.Block("migration_change_requires_manual_release") from None
+        raise
     return json.loads(raw)
 
 
@@ -358,7 +363,11 @@ def poll():
 def delivery(api, pkg, temp, prior, *, previous=None, stats=None):
     # Bound disk use to one cached bundle. Even a cache hit must pass all source checks.
     cache = STATE / "delivery.zip"
+    last = STATE / "last-transfer.json"
     same = prior and prior.get("digest") == pkg["digest"] and prior.get("index") == pkg.get("index")
+    # A transfer is not an approval. A blocked preflight can reuse bytes, but must run again.
+    if not same and "index" in pkg and last.is_file():
+        same = json.loads(last.read_bytes())["package"] == pkg
     # A crash may leave a verified bundle without a pair receipt.
     if not prior and "index" not in pkg and not cache.is_symlink() and cache.is_file() and cache.stat().st_size == pkg["size"]:
         with cache.open("rb") as stream:
@@ -369,12 +378,14 @@ def delivery(api, pkg, temp, prior, *, previous=None, stats=None):
     else:
         archive = Path(temp) / "incoming.zip"
         if "index" in pkg:
-            report = incremental.assemble(api, pkg, archive, previous)
+            report = incremental.assemble(api, pkg, archive, previous, cache)
         else:
             api.download(pkg, archive)
             report = dict(transport="full", download_bytes=pkg["size"])
         trust.verify(api, pkg, archive)
         os.replace(archive, cache)
+        if "index" in pkg:
+            save(last, dict(package=pkg, transfer=report, at=timestamp()))
     if stats is not None:
         stats.clear()
         stats.update(report, full_bytes=pkg["size"])
