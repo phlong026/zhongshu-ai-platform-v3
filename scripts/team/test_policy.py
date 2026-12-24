@@ -1,9 +1,15 @@
 import unittest
 
-from policy import classify
+from policy import backend_release, classify
 
 
 class PolicyTests(unittest.TestCase):
+    def test_missing_patch_blocks_regardless_of_schema_file_order(self):
+        sql = {"filename": "db/migration/V1.sql"}
+        code = {"filename": "平台程序/domains/order/src/main/java/Plan.java"}
+        for files in ([sql, code], [code, sql]):
+            self.assertEqual(backend_release(files), "blocked")
+
     def test_only_reviewed_paths_in_the_correct_tree(self):
         mini = ["miniprogram/pages/creation/index.wxss", "miniprogram/assets/creation-ai-cover.jpg"]
         web = ["平台程序/admin-ui/src/styles/theme.scss", "平台程序/admin-ui/src/assets/imgs/zs-logo.png"]

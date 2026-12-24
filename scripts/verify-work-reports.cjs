@@ -255,6 +255,38 @@ test('主管详情在本期尚未生成时保留本期和所选历史日期，�
   }
 });
 
+test('没有归档列表时，历史周报加载和刷新后日历保留所选日期，同周换日不重复请求', async t => {
+  loginReportPost('sales-lead');
+  t.mock.method(reports, 'periods', async () => []);
+  const detail = t.mock.method(reports, 'detail', async (line, reportType, periodKey) => ({line, reportType, periodKey}));
+  const page = detailPage({line:'BIZ', type:'WEEKLY', period:'2020-W52'});
+  page.onShow();
+  await tick();
+  page.pickDate({detail:{value:'2021-01-01'}});
+  await tick();
+  assert.equal(page.data.periods.length, 0);
+  assert.equal(page.data.detail.periodKey, '2020-W53');
+  assert.equal(page.data.pickerDate, '2021-01-01');
+  page.pickDate({detail:{value:'2021-01-03'}});
+  assert.equal(page.data.pickerDate, '2021-01-03');
+  assert.equal(detail.mock.callCount(), 2);
+  page.retry();
+  await tick();
+  assert.equal(page.data.pickerDate, '2021-01-03');
+  assert.equal(page.data.detail.periodKey, '2020-W53');
+});
+
+test('从历史周报链接进入且归档列表不可用时，日历定位到该周周一', async t => {
+  loginReportPost('sales-lead');
+  t.mock.method(reports, 'periods', async () => { throw Error('列表不可用'); });
+  t.mock.method(reports, 'detail', async (line, reportType, periodKey) => ({line, reportType, periodKey}));
+  const page = detailPage({line:'BIZ', type:'WEEKLY', period:'2020-W01'});
+  page.onShow();
+  await tick();
+  assert.equal(page.data.pickerDate, '2019-12-30');
+  assert.equal(page.data.detail.periodKey, '2020-W01');
+});
+
 test('老板详情刷新补传失败回执，成功后相同版本不重报，切岗不沿用旧快照和周期', async t => {
   loginReportPost('boss');
   const key = WR.defaultPeriodKey('DAILY');

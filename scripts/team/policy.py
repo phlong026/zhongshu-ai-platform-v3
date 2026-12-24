@@ -142,7 +142,7 @@ SCHEMA_CHANGE = re.compile(
 
 def backend_release(files):
     """Review database changes even if a later PR also ships ordinary business code."""
-    application = False
+    application = schema = False
     for change in files:
         for path in (change["filename"], change.get("previous_filename", "")):
             if not path:
@@ -152,12 +152,17 @@ def backend_release(files):
                               "/platformenvironmentpolicy.java", "/postgres-init.sh"))
                     or re.search(r"(?:^|/)(?:db/(?:migration|callback|changelog|schema)|migrations?|"
                                  r"flyway|liquibase|databasechangelog|schema)(?:/|$)", name)):
-                return "manual"
+                schema = True
+                continue
             if not application_path("backend-main", path):
                 continue
             application = True
             if name.endswith((".java", ".kt", ".xml", ".yaml", ".yml", ".properties", ".groovy")):
                 patch = change.get("patch")
-                if not patch or SCHEMA_CHANGE.search(re.sub(r"(?m)^[+-]", "", patch).replace("\\n", " ")):
-                    return "manual"
+                if not patch:
+                    return "blocked"
+                if SCHEMA_CHANGE.search(re.sub(r"(?m)^[+-]", "", patch).replace("\\n", " ")):
+                    schema = True
+    if schema:
+        return "manual"
     return "auto" if application else "none"

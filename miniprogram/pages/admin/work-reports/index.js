@@ -6,9 +6,17 @@ const nav = require('../../../utils/page-navigation');
 const currentPost = () => { try { return http.token() ? require('../../../api/auth').currentApiPost() : null; } catch (_) { return null; } };
 const scopeOf = post => http.sessionGeneration() + ':' + WR.postKeyOf(post);
 
-const pickerDateOf = (type, key) => type === 'MONTHLY'
-  ? (WR.validMonth(key) ? key : WR.todayShanghai().slice(0, 7))
-  : (WR.validDay(key) ? key : WR.todayShanghai());
+function pickerDateOf(type, key) {
+  if (type === 'MONTHLY') return WR.validMonth(key) ? key : WR.todayShanghai().slice(0, 7);
+  if (WR.validDay(key)) return key;
+  const today = WR.todayShanghai();
+  if (type !== 'WEEKLY' || !WR.validWeek(key) || key === WR.weekKeyOf(today)) return today;
+  // 历史链接只有周号。ISO 第一周包含 1 月 4 日，以该周周一为起点。
+  const monday = new Date(key.slice(0, 4) + '-01-04T00:00:00Z');
+  monday.setUTCDate(4 - (monday.getUTCDay() + 6) % 7 + (Number(key.slice(6)) - 1) * 7);
+  const day = monday.toISOString().slice(0, 10);
+  return WR.weekKeyOf(day) === key ? day : today;
+}
 
 Page({
   data: {
@@ -74,7 +82,11 @@ Page({
     const value = String(e.detail.value || '');
     if (!value) return;
     const key = this.data.reportType === 'MONTHLY' ? value.slice(0, 7) : this.data.reportType === 'WEEKLY' ? WR.weekKeyOf(value) : value;
-    if (!key || key === this.data.periodKey) return;
+    if (!key) return;
+    if (key === this.data.periodKey) {
+      if (this.data.reportType === 'WEEKLY') this.setData({ pickerDate: value });
+      return;
+    }
     this.__readId = '';
     this.setData({ periodKey: key, pickerDate: pickerDateOf(this.data.reportType, value), reportId: '', detail: null, versionLabels: [], versionIndex: 0 });
     this.loadReport();
@@ -131,7 +143,7 @@ Page({
       }
       const versionLabels = detail.versions.map(v => v.label + (v.generatedAt ? ' · ' + v.generatedAt : ''));
       const versionIndex = Math.max(0, detail.versions.findIndex(v => v.id === detail.id));
-      this.setData({ status: 'ready', detail, periodKey: detail.periodKey || periodKey, pickerDate: pickerDateOf(reportType, detail.periodKey || periodKey), versionLabels, versionIndex });
+      this.setData({ status: 'ready', detail, versionLabels, versionIndex });
       if (detail.id && WR.canReadOverview(post) && this.__readId !== detail.id) {
         const current = () => this.__gen === gen && scopeOf(currentPost()) === scope;
         reportsApi.markRead(detail.id).then(() => {
