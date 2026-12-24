@@ -92,40 +92,62 @@ public class FinFlowReadService {
         """ + MERGED_REVISION + " FROM version_base b CROSS JOIN receipt_totals r) ";
 
     // 一次只排序原单键。汇总无须工程名称、凭证、可退额等展示数据。
-    private static final String SCOPED = """
-        WITH cfg AS (SELECT ?::bigint org), facts AS (
+    // 退款展示可以引用期外或尚未入账的原单。只过滤已删除原单，visible 决定原单本身是否出现在本期。
+    private static final String SOURCES = """
+        WITH cfg AS (SELECT ?::bigint org,?::date IS NULL all_dates,?::date since,?::date until_date),
+        receipts AS NOT MATERIALIZED (
+          SELECT r.*,r.tableoid rel,r.xmin stamp,r.status='已登记'
+            AND (c.all_dates OR (r.received_date>=c.since AND r.received_date<c.until_date)) visible,
+            COALESCE(r.category='账户互转' AND r.source_ref LIKE 'fund-movement:%',false) internal_transfer
+          FROM fr_fin_receipt r JOIN cfg c ON c.org=r.company_id WHERE NOT r.deleted
+        ), payments AS NOT MATERIALIZED (
+          SELECT m.*,m.tableoid rel,m.xmin stamp,m.status='已核实' AND m.funding_type IS DISTINCT FROM 'EMPLOYEE'
+            AND (c.all_dates OR (m.pay_date>=c.since AND m.pay_date<c.until_date)) visible
+          FROM fr_fin_payment m JOIN cfg c ON c.org=m.company_id WHERE NOT m.deleted
+        ), refunds AS (
+          SELECT f.* FROM fr_fin_refund f JOIN cfg c ON c.org=f.company_id
+          WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
+            AND (f.refund_direction='client' OR f.funding_type IS DISTINCT FROM 'EMPLOYEE')
+            AND (c.all_dates OR (f.date>=c.since AND f.date<c.until_date))
+        )
+        """;
+    private static final String SCOPED = SOURCES + """
+        , scoped AS (
           SELECT r.id,r.received_date business_date,'receipt' source_kind,'+' sign,r.amount_cents,
-            COALESCE(r.category='账户互转' AND r.source_ref LIKE 'fund-movement:%',false) internal_transfer,
-            r.id origin_id,'receipt' origin_kind,r.tableoid rel,r.xmin stamp,NULL::bigint payable_id
-          FROM fr_fin_receipt r JOIN cfg c ON c.org=r.company_id
-          WHERE r.status='已登记' AND NOT r.deleted
+            r.internal_transfer,r.id origin_id,'receipt' origin_kind,r.rel,r.stamp,NULL::bigint payable_id
+          FROM receipts r WHERE r.visible
           UNION ALL
           SELECT m.id,m.pay_date,'payment','−',m.amount_cents,
             CASE WHEN q.category='账户互转' THEN EXISTS (SELECT FROM fr_fin_fund_movement x
               WHERE x.company_id=m.company_id AND x.payment_id=m.id) ELSE false END,m.id,'payment',
-            m.tableoid,m.xmin,m.payable_id
-          FROM fr_fin_payment m JOIN cfg c ON c.org=m.company_id
+            m.rel,m.stamp,m.payable_id
+          FROM payments m
           LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id AND NOT q.deleted
-          WHERE m.status='已核实' AND NOT m.deleted AND m.funding_type IS DISTINCT FROM 'EMPLOYEE'
+          WHERE m.visible
           UNION ALL
           SELECT f.id,f.date,'refund',CASE WHEN f.refund_direction='expense' THEN '+' ELSE '−' END,
             f.amount_cents,false,COALESCE(f.receipt_id,f.payment_id),
             CASE WHEN f.refund_direction='client' THEN 'receipt' ELSE 'payment' END,NULL::oid,NULL::xid,NULL::bigint
-          FROM fr_fin_refund f JOIN cfg c ON c.org=f.company_id
-          WHERE f.status='已核实' AND NOT f.deleted AND f.replaced_by_id IS NULL
-            AND (f.refund_direction='client' OR f.funding_type IS DISTINCT FROM 'EMPLOYEE')
-        ), scoped AS (
-          SELECT * FROM facts WHERE (?::date IS NULL OR (business_date>=?::date AND business_date<?::date))
+          FROM refunds f
         )
         """;
 
-    // 原单只有收、付两类。布尔值避免大批读取时把每类低估为千分之五，逐笔回表。
-    private static final String DETAILS = """
+    // 取页和补丁只关联指定原单。首搜直接从可见原单构建文本，无须先分组再按编号回表。
+    private static final String SELECTED = """
         , originals AS (
           SELECT origin_id id,(origin_kind='receipt') is_receipt,bool_or(source_kind<>'refund') visible,
                  bool_or(internal_transfer) internal_transfer
           FROM wanted GROUP BY origin_id,origin_kind
-        ), contract_projects AS MATERIALIZED (
+        ), receipt_source AS (
+          SELECT r.*,o.visible,o.internal_transfer FROM fr_fin_receipt r JOIN originals o ON o.is_receipt AND o.id=r.id
+          WHERE r.company_id=(SELECT org FROM cfg) AND NOT r.deleted
+        ), payment_source AS (
+          SELECT m.*,o.visible,o.internal_transfer FROM fr_fin_payment m JOIN originals o ON NOT o.is_receipt AND o.id=m.id
+          WHERE m.company_id=(SELECT org FROM cfg) AND NOT m.deleted
+        )
+        """;
+    private static final String ROWS = """
+        , contract_projects AS MATERIALIZED (
           SELECT p.company_id,p.sale_contract_id::text contract_ref,min(p.id) project_id
           FROM fr_eng_project p JOIN cfg d ON d.org=p.company_id
           WHERE p.sale_contract_id IS NOT NULL
@@ -150,22 +172,21 @@ public class FinFlowReadService {
             AND replaced_by_id IS NULL AND refund_direction='expense'
             AND payment_id IN (SELECT id FROM wanted WHERE source_kind='payment')
           GROUP BY payment_id
-        ), receipt_context AS (
+        ), receipt_context AS NOT MATERIALIZED (
           SELECT r.id,r.company_id,r.received_date,r.name,r.counterparty,r.category,r.account_name,r.transaction_no,
             r.voucher_file_id,r.status,r.revision_version,r.source_type,r.source_ref,r.amount_cents,
-            o.visible,o.internal_transfer,b.id routed_book,b.name book_name,
+            r.visible,r.internal_transfer,b.id routed_book,b.name book_name,
             CASE WHEN r.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',2)
                  WHEN r.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',3) END contract_ref,
             COALESCE(r.project_id,CASE WHEN r.book_id IS NULL THEN contract.project_id END) routed_project
-          FROM fr_fin_receipt r JOIN originals o ON o.is_receipt AND o.id=r.id
+          FROM receipt_source r
           LEFT JOIN fr_fin_book b ON b.company_id=r.company_id AND b.id=r.book_id
           LEFT JOIN contract_projects contract ON contract.company_id=r.company_id AND contract.contract_ref=
             CASE WHEN r.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',2)
                  WHEN r.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(r.source_ref,':',3) END
-          WHERE r.company_id=(SELECT org FROM cfg) AND NOT r.deleted
-        ), payment_context AS (
+        ), payment_context AS NOT MATERIALIZED (
           SELECT m.id,m.company_id,m.pay_date,m.account_name,m.transaction_no,m.voucher_file_id,m.status,
-            m.payable_id,m.amount_cents,m.funding_type,o.visible,o.internal_transfer,q.category,q.recipient,q.source_type,
+            m.payable_id,m.amount_cents,m.funding_type,m.visible,m.internal_transfer,q.category,q.recipient,q.source_type,
             n.name engineering_name,
             CASE q.stage
               WHEN 'SIGN_AFTER' THEN '签约款' WHEN 'BASE_DONE' THEN '基础完成款' WHEN 'CAP_DONE' THEN '封顶款'
@@ -177,14 +198,13 @@ public class FinFlowReadService {
                  WHEN q.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',3) END contract_ref,
             COALESCE(q.project_id,CASE WHEN q.id IS NULL THEN m.project_id END,
               CASE WHEN q.book_id IS NULL THEN contract.project_id END) routed_project
-          FROM fr_fin_payment m JOIN originals o ON NOT o.is_receipt AND o.id=m.id
+          FROM payment_source m
           LEFT JOIN fr_fin_payable q ON q.company_id=m.company_id AND q.id=m.payable_id AND NOT q.deleted
           LEFT JOIN fr_fin_book b ON b.company_id=q.company_id AND b.id=q.book_id
           LEFT JOIN engineering_names n ON n.company_id=q.company_id AND n.payable_id=q.id AND n.stage=q.stage
           LEFT JOIN contract_projects contract ON contract.company_id=q.company_id AND contract.contract_ref=
             CASE WHEN q.source_ref ~ '^sale(?:-allocation)?:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',2)
                  WHEN q.source_ref ~ '^perf-commission:contract:[0-9]+(?::|$)' THEN split_part(q.source_ref,':',3) END
-          WHERE m.company_id=(SELECT org FROM cfg) AND NOT m.deleted
         ), flow_rows AS (
           SELECT r.id,r.received_date business_date,'RECEIPT' type,'receipt' source_kind,
             r.name,COALESCE(p.name,r.book_name,CASE WHEN r.contract_ref IS NOT NULL THEN '客户合同款' END,'公司日常账') project_name,
@@ -248,6 +268,7 @@ public class FinFlowReadService {
           LEFT JOIN fr_eng_project p ON p.company_id=f.company_id AND p.id=COALESCE(r.routed_project,m.routed_project)
         )
         """;
+    private static final String DETAILS = SELECTED + ROWS;
     private static final String OUTPUT = """
         SELECT s.total,v.revision,p.id,p.business_date AS "businessDate",p.type,p.source_kind AS "sourceKind",
           p.name,p.project_name AS "projectName",p.counterparty,p.source_label AS "sourceLabel",
@@ -307,7 +328,12 @@ public class FinFlowReadService {
     // 搜索不带原单定位和预分页，命中后才排序。
     private static final String ALL_DETAILS = ", wanted AS MATERIALIZED (SELECT * FROM scoped)" + DETAILS;
     private static final String SEARCH_TEXT = "lower(concat_ws(' ',name,project_name,counterparty,transaction_no))";
-    private static final String SEARCH_KEYS = SCOPED + ALL_DETAILS
+    private static final String SEARCH_KEYS = SOURCES + """
+        , scoped AS (SELECT id,'refund' source_kind FROM refunds),
+          wanted AS MATERIALIZED (SELECT * FROM scoped),
+          receipt_source AS (SELECT * FROM receipts),
+          payment_source AS (SELECT *,false internal_transfer FROM payments)
+        """ + ROWS
             + " SELECT id,source_kind,sign='+'," + SEARCH_TEXT + " FROM flow_rows " + KEY_ORDER;
     // 与全量搜索共用原单、工程及退款的展示口径，只缩小进入关联计算的候选集。
     private static final String PATCH_KEYS = SCOPED + """
