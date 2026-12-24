@@ -81,7 +81,7 @@ module.exports={
       if(previous && (context.revision<previous.revision || staleMaterials)) throw Error('未获取到最新移交资料，请重新读取');
       let receivers=[],receiverError='';
       if (context.canPrepare) {
-        try {receivers=direct.receivers(await api.directReceivers(this.directId),id(post.userId));}
+        try {receivers=direct.receivers(await api.directReceivers(this.directId));}
         catch(error) {if(denied(error))throw error;receiverError=message(error);}
         if(!active())return;
       }
@@ -94,8 +94,8 @@ module.exports={
       const selected = draft?.receiverId || previousReceiver
         || (context.status==='RETURNED' ? context.current?.managerUserId : '');
       let receiverIndex=receivers.findIndex(person=>person.userId===selected);
-      // Only suggest the sole receiver on first selection. Refreshing must not replace a known recipient.
-      if (!selected && receiverIndex<0 && receivers.length===1 && !context.canReplaceReceiver) receiverIndex=0;
+      // 本人接收须主动选择；刷新时保留已有选择。
+      if (!selected && receivers.length===1 && receivers[0].userId!==id(post.userId) && !context.canReplaceReceiver) receiverIndex=0;
       const receiverUnavailable=!!selected && receiverIndex<0 && !receiverError;
       const changed=draft ? draft.revision!==context.revision : !!keep &&
         (this._directRevision!==context.revision || this._directMaterialVersion!==materialVersion);

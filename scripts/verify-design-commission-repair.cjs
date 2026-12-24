@@ -49,7 +49,7 @@ function commissionPage(postSubmit, postCommand) {
   wx:{showToast(){},pageScrollTo(){},removeStorageSync(){}},
   require:id=>({
    '../../../utils/view-container':{makeFormHandlers:()=>({})},
-   '../../../api/franchise/commission':api,'../../../api/http':{sessionGuard:()=>()=>true},
+   '../../../api/franchise/commission':api,'../../../api/http':{sessionGeneration:()=>1,sessionGuard:()=>()=>true},
    './presentation':presentation,'./design-brief':require('../miniprogram/pages/workflow/commission/design-brief')
   }[id]||{})
  });
@@ -73,6 +73,7 @@ test('原负责人转交后，指定接收人可以在原页面确认移交',asy
   return {};
  });
  page.__commission={handover:{decisionToken:'current-packet'}};page.view='receive';page.id='8001';page.action='packet-receive';page.data.form={checked:true};
+ page.post=()=>({postId:'receiver',orgType:'store',roleCode:'engineer'});page.__identity='receiver:1';
  await page.submit();
  assert.equal(page.view,'receive');
  assert.match(page.data.error,/联系现负责人/);

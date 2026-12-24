@@ -1,0 +1,8 @@
+{
+  "name": "jimp-phin-callback",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "phin-client": "npm:phin@3.7.1"
+  }
+}

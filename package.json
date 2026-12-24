@@ -162,11 +162,16 @@
   },
   "devDependencies": {
     "miniprogram-automator": "0.13.0",
+    "phin": "file:scripts/jimp-phin-callback",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "overrides": {
     "miniprogram-automator": {
-      "debug": "4.4.3"
+      "debug": "4.4.3",
+      "ws": "6.2.9"
+    },
+    "@jimp/core@0.6.8": {
+      "phin@^2.9.1": "$phin"
     },
     "follow-redirects": "1.16.3",
     "jpeg-js": "0.4.4",

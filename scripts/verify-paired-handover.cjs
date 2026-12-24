@@ -32,6 +32,8 @@ async function verify() {
   assert.equal(commission.handover.decisionReturnOnly, false);
   Object.assign(page, {
     __commission: commission, id: commissionId, view: 'receive', action: 'packet-receive', options: {}, initialized: true,
+    post: () => ({ postId: 'receiver', userId: engineerId, orgType: 'store', roleCode: 'engineer' }),
+    __identity: 'receiver:' + http.sessionGeneration(),
     actor: () => ({}), refresh() {}, cmdKey: () => receiveKey, dropCmdKey() {},
     setData(update) { Object.assign(this.data, update); }
   });

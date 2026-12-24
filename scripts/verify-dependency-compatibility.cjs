@@ -2,6 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
+const { once } = require('node:events');
+const { createRequire } = require('node:module');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
@@ -20,13 +23,19 @@ function encode(image, mime) {
   return new Promise((resolve, reject) => image.getBuffer(mime, (error, buffer) => error ? reject(error) : resolve(buffer)));
 }
 
+function sampleImage() {
+  return new Promise((resolve, reject) => new Jimp(2, 2, 0xff3366ff, (error, image) => error ? reject(error) : resolve(image)));
+}
+
 test('package 与 lock 精确锁定已验证依赖来源和叶子覆盖', () => {
   assert.deepEqual(packageJson.devDependencies, {
     'miniprogram-automator': '0.13.0',
+    phin: 'file:scripts/jimp-phin-callback',
     xlsx: SHEETJS_URL
   });
   assert.deepEqual(packageJson.overrides, {
-    'miniprogram-automator': { debug: '4.4.3' },
+    'miniprogram-automator': { debug: '4.4.3', ws: '6.2.9' },
+    '@jimp/core@0.6.8': { 'phin@^2.9.1': '$phin' },
     'follow-redirects': '1.16.3',
     'jpeg-js': '0.4.4',
     minimist: '0.2.4'
@@ -37,10 +46,35 @@ test('package 与 lock 精确锁定已验证依赖来源和叶子覆盖', () => 
   assert.equal(lock.packages['node_modules/xlsx'].integrity, SHEETJS_INTEGRITY);
 
   for (const [name, version] of Object.entries({
-    'miniprogram-automator': '0.13.0', debug: '4.4.3', 'follow-redirects': '1.16.3', 'jpeg-js': '0.4.4', minimist: '0.2.4', phin: '2.9.3'
+    'miniprogram-automator': '0.13.0', debug: '4.4.3', 'follow-redirects': '1.16.3', 'jpeg-js': '0.4.4', minimist: '0.2.4',
+    ws: '6.2.9', 'phin-client': '3.7.1'
   })) {
     assert.equal(lock.packages[`node_modules/${name}`].version, version, `${name} lock version`);
   }
+});
+
+test('Jimp 的回调和字体库的 Promise 均使用修复后的 phin', () => {
+  const clients = Object.values(lock.packages).filter(pkg => pkg.resolved?.includes('/phin/-/'));
+  assert.ok(clients.length > 0);
+  for (const client of clients) assert.equal(client.version, '3.7.1');
+  const fromJimp = createRequire(require.resolve('@jimp/core'));
+  const fromFont = createRequire(fromJimp.resolve('load-bmfont'));
+  assert.equal(fromJimp('phin'), require('phin-client').unpromisified);
+  assert.equal(fromFont('phin'), fromFont('phin').promisified);
+});
+
+test('Jimp 通过本地 HTTP 回调读取 PNG 不会挂起', { timeout: 5000 }, async t => {
+  const source = await sampleImage();
+  const png = await encode(source, Jimp.MIME_PNG);
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'Content-Type': 'image/png' });
+    response.end(png);
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const image = await Jimp.read(`http://127.0.0.1:${server.address().port}/test.png`);
+  assert.deepEqual(image.bitmap.data, source.bitmap.data);
 });
 
 test('automator 离线模块保留 connect 与 launch 契约', () => {
@@ -49,7 +83,7 @@ test('automator 离线模块保留 connect 与 launch 契约', () => {
 });
 
 test('Jimp 兼容二维码 Buffer 路径及 PNG/JPEG 编解码', async () => {
-  const source = await new Promise((resolve, reject) => new Jimp(2, 2, 0xff3366ff, (error, image) => error ? reject(error) : resolve(image)));
+  const source = await sampleImage();
   for (const mime of [Jimp.MIME_PNG, Jimp.MIME_JPEG]) {
     const encoded = await encode(source, mime);
     const decoded = await Jimp.read(encoded);

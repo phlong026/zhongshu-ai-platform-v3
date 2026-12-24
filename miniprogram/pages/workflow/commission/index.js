@@ -10,6 +10,7 @@ const Brief=require('./design-brief');
 const { makeFormHandlers } = require('../../../utils/view-container');
 
 const paymentView = order => order?{...order,amountText:order.amountCents==null?'':Money.money(order.amountCents),timeText:require('../../../utils/platform-messages').formatTime(order.paidAt)}:null;
+const engineeringPost = post => post?.orgType === 'store' && ['engineer', 'project-manager'].includes(post.roleCode);
 const handoverVersion = c => JSON.stringify([
   c.commissionId, c.id, c.dispatch?.version, c.handoverVersion, c.handover?.id, c.handover?.status, c.status
 ]);
@@ -62,6 +63,12 @@ Page({
   },
   /** 在线岗位：无 token 或无后端岗位时页面整体进入登录引导错误态 */
   post() { try { return http.token() ? auth.currentApiPost() : null; } catch (e) { return null; } },
+  requireHandoverDecisionPost() {
+    const post = this.post();
+    if (!engineeringPost(post) || this.__identity !== String(post.postId) + ':' + http.sessionGeneration()) {
+      throw Error('请切换到接收工程岗位并重新打开移交记录');
+    }
+  },
   actor() { const post = this.__post; return post ? require('../../../utils/organization').apiContext(post) : null; },
   cmdKey(action) { this.__cmdKeys = this.__cmdKeys || {}; if (!this.__cmdKeys[action]) this.__cmdKeys[action] = commandKey(action); return this.__cmdKeys[action]; },
   dropCmdKey(action) { if (this.__cmdKeys) delete this.__cmdKeys[action]; },
@@ -248,8 +255,8 @@ Page({
     const n = Presentation.stateOf(c);
     const action = Presentation.actionFor(view);
     const receive = view === 'receive';
-    const can = !this.historyOnly && !!action && Presentation.canDo(c, view) && !(receive && c.handover?.decisionReturnOnly);
-    const canReturn = !this.historyOnly && view === 'receive' && c.allowedActions.includes('packet-return');
+    const can = !this.historyOnly && !!action && Presentation.canDo(c, view) && (!receive || engineeringPost(this.__post) && !c.handover?.decisionReturnOnly);
+    const canReturn = !this.historyOnly && receive && engineeringPost(this.__post) && c.allowedActions.includes('packet-return');
     const basis = c.request && c.request.basis;
     const handover = view === 'handover';
     const target = handover ? handoverVersion(c) : receive ? c.handover?.decisionToken || 'missing' : null;
@@ -273,8 +280,9 @@ Page({
       try {
         const staff = await API.commissions.receivers(this.id);
         if (!alive() || this.disposed) return;
-        this.__receivers = staff.filter(p => p.active !== false && ['engineer', 'project-manager'].includes(p.roleCode) && String(p.userId) !== String(this.__post.userId));
-        this.setData({ managerOptions: this.__receivers.map(p => ({ id: String(p.userId), label: p.name || String(p.userId) })) });
+        const options = staff.filter(p => p.active !== false && ['engineer', 'project-manager'].includes(p.roleCode))
+          .map(p => ({ id: String(p.userId), label: p.name || String(p.userId) }));
+        this.setData({ managerOptions: options.length ? [{ id: '', label: '请选择' }, ...options] : [] });
       } catch (e) {
         if (!alive() || this.disposed) return;
         managerError = '工程接收人加载失败：' + Presentation.errorMessage(e);
@@ -283,7 +291,7 @@ Page({
     let form = keepDraft ? this.data.form : Presentation.formInit(c, view);
     if (handover && can) {
       const selected = this.data.managerOptions.find(p => p.id === String(form.managerUserId || ''));
-      form = { ...form, managerUserId: selected?.id || '', managerName: selected?.label || '' };
+      form = { ...form, managerUserId: selected?.id || '', managerName: selected?.id ? selected.label : '' };
     }
     const handoverNotice = receive ? [changed ? '合同、付款计划或移交包已变更，请重新核对' : '',
       c.handover?.decisionHint].filter(Boolean).join('。') : changed ? '下发成果或移交包已更新，请核对当前记录后重新选择凭据'
@@ -326,7 +334,7 @@ Page({
     const key = e.currentTarget.dataset.key, checked = e.detail.value.length > 0;
     this.setData({ ['form.' + key]: checked, error: '' });
   },
-  chooseManager(e) { const managerIndex=Number(e.detail.value),p=(this.data.managerOptions||[])[managerIndex];if(p)this.setData({'form.managerUserId':p.id,'form.managerName':p.label,managerIndex}); },
+  chooseManager(e) { const managerIndex=Number(e.detail.value),p=(this.data.managerOptions||[])[managerIndex];if(p)this.setData({'form.managerUserId':p.id,'form.managerName':p.id?p.label:'',managerIndex}); },
   chooseFile(e) {
     const key = e.currentTarget.dataset.key;
     const canChoose = () => this.__handoverTarget && this.data.platformStatus === 'ready' && this.action === 'packet-submit'
@@ -451,6 +459,7 @@ Page({
     try {
       const action = this.action;
       if (!action) throw Error('当前没有可提交的办理动作');
+      if (action === 'packet-receive') this.requireHandoverDecisionPost();
       const payload = this.commandPayload(action);
       // 幂等键：失败时保留原键以便安全重试，成功后作废取新键
       await API.commissions.command(this.id, action, payload, this.cmdKey(action));
@@ -472,6 +481,7 @@ Page({
     this.setData({ busy: true, error: '' });
     const session = http.sessionGuard(), alive = () => session() && !this.disposed;
     try {
+      this.requireHandoverDecisionPost();
       await API.commissions.command(this.id, action, this.commandPayload(action), this.cmdKey(action));
       if (!alive()) return;
       this.dropCmdKey(action);
