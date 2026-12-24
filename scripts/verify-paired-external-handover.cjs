@@ -92,7 +92,7 @@ async function verify() {
   assert.equal(source.requestVersion, context.request.version); assert.equal(source.resultVersion, context.result.version);
   assert.equal(source.plan.source, 'CONTRACT'); assert.equal(source.plan.rows.length, 2); assert.equal(source.plan.version, formalPlan.version);
   for (const file of source.files) assert.equal(file.assetId, expectedFiles[file.slot]);
-  const receivers = Handover.receivers([{ ...engineer, name: '配对工程接收人', active: true }], sales);
+  const receivers = Handover.receivers([{ ...engineer, name: '配对工程接收人', active: true }]);
   assert.equal(receivers.length, 1);
   const submitBody = Handover.payload('submit', { ...Handover.form(transfer), confirmationDate: fixture.today,
     confirmationAssetId: expectedFiles.CONFIRMATION, managerUserId: Entrust.id(engineer.userId),

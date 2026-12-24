@@ -78,10 +78,10 @@ function source(value, context, companyId) {
   return { resultVersion: record.version, requestVersion: request.version, drawingVersion: String(record.data.drawingVersion || ''),
     deliveredOn: day(record.data.deliveredOn), files, plan: context.submissionTerms?.plan || plan(request.paymentPlan, context.customerId, companyId) };
 }
-function receivers(values, post) {
+function receivers(values) {
   if (!Array.isArray(values)) throw Error('接收人列表无效，请重试');
   const seen = new Set();
-  return values.filter(value => id(value?.userId) && id(value.userId) !== id(post.userId) && ['engineer', 'project-manager'].includes(value.roleCode)
+  return values.filter(value => id(value?.userId) && ['engineer', 'project-manager'].includes(value.roleCode)
     && value.active !== false && !seen.has(id(value.userId)) && seen.add(id(value.userId)))
     .map(value => ({ userId: id(value.userId), name: String(value.name || '工程人员 ' + value.userId) }));
 }

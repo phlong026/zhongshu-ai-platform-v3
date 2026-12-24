@@ -343,7 +343,7 @@ test('名单在提交时才变化，业务员能重新读取并保留原交底',
   let people=[{userId:'8',name:'甲'},{userId:'9',name:'乙'}];
   const h=harness({route:{customerId:'42'},api:{
     directGet:async()=>directState(),directReceivers:async()=>people,
-    directAction:async()=>{throw Object.assign(new Error('请选择同公司在岗且非本人的工程接收人'),{code:400});}
+    directAction:async()=>{throw Object.assign(new Error('请选择同公司在岗的工程接收人'),{code:400});}
   }});
   await h.open();
   h.page.directPickReceiver({currentTarget:{dataset:{placeholder:'1'}},detail:{value:1}});
@@ -769,7 +769,8 @@ function harness(options = {}) {
   };
   h.mount(options.route || { commissionId: '91' }); h.open = () => h.page.onShow(); h.callsFor = name => h.calls.filter(call => call.name === name);
   h.fill = async () => { h.page.input(event('confirmationDate', '2026-11-24')); h.page.input(event('note', '已与客户核对窗位及现场坡差'));
-    h.page.pickReceiver({ detail: { value: 0 } }); h.page.toggleConfirmed(); await h.page.startUpload({ path: '/confirmation.pdf', name: '客户签字.pdf' }); };
+    const receiverIndex = h.page.data.receivers.findIndex(person => person.userId === '8');
+    h.page.pickReceiver({ detail: { value: receiverIndex + 1 } }); h.page.toggleConfirmed(); await h.page.startUpload({ path: '/confirmation.pdf', name: '客户签字.pdf' }); };
   h.switchSession = (next = {}) => { generation++; post = { ...post, postId: String(70 + generation), ...next }; };
   h.logout = () => { token = ''; };
   h.controls = () => { const flat = nodes => nodes.flatMap(node => [node, ...flat(node.children || [])]); return flat(render(path.join(root, 'miniprogram/pages/external-handover/index.wxml'), h.page.data)); };
@@ -835,7 +836,7 @@ for(const kind of ['returned','accepted'])test('外委移交回执丢失后按�
   assert.equal(h.toasts.at(-1).title,h.page.data.context.statusLabel);
   if(kind==='returned'){
     assert.equal(h.page.data.context.currentPacket.decisionNote,'请补充边界确认');
-    assert.equal(h.page.data.source.files.length,3);assert.equal(h.page.data.receivers.length,2);
+    assert.equal(h.page.data.source.files.length,3);assert.equal(h.page.data.receivers.length,3);
     assert.equal(h.page.data.form.managerUserId,'8');
   }else{
     assert.equal(h.page.data.context.projectId,'55');assert.equal(h.page.data.editing,false);
@@ -843,11 +844,76 @@ for(const kind of ['returned','accepted'])test('外委移交回执丢失后按�
 });
 test('first submit shows frozen request plan and three files, then adds confirmation; never creates contract or starts project', async () => {
   const h = harness(); await h.open(); assert.equal(h.callsFor('submit').length, 0); assert.equal(h.page.data.source.files.length, 3);
-  assert.equal(h.page.data.source.plan.rows[1].amountText, '500.01'); assert.deepEqual(h.page.data.receivers.map(row => row.userId), ['8', '9']);
+  assert.equal(h.page.data.source.plan.rows[1].amountText, '500.01'); assert.deepEqual(h.page.data.receivers.map(row => row.userId), ['7', '8', '9']);
   await h.fill(); await h.page.submit(action('submit')); const body = h.callsFor('submit')[0].args[1];
   assert.deepEqual(body, { revision: 2, resultVersion: 1, confirmationAssetId: '103', confirmationDate: '2026-11-24', note: '已与客户核对窗位及现场坡差', managerUserId: '8', confirmed: true });
   assert.equal(h.page.data.context.currentPacket.files.length, 4); assert.equal(h.page.data.context.status, 'HANDOVER_SUBMITTED'); assert.equal(h.page.data.context.projectId, '');
   assert.equal(h.calls.some(call => /contract|start|complete|workflow/.test(call.name)), false); assert.equal(h.navigations.length, 0);
+});
+
+test('直连移交的唯一本人候选须手选，待接收后同账号须切到工程岗位', async () => {
+  let value = directState();
+  const h = harness({ route: { customerId: '42' }, api: {
+    directGet: async () => copy(value), directReceivers: async () => [{ userId: '7', name: '双岗员工' }],
+    directAction: async (_id, command, body) => {
+      const row = command === 'submit' ? { version: 1, status: 'PENDING', managerUserId: body.managerUserId,
+        managerName: '双岗员工', designFiles: value.designFiles, quoteFiles: value.quoteFiles, businessMaterials: value.businessMaterials }
+        : { ...value.currentPacket, status: 'ACCEPTED' };
+      value = { ...value, status: row.status, revision: value.revision + 1, canSubmit: false,
+        canDecide: command === 'submit', projectId: command === 'receive' ? '55' : null, currentPacket: row, packets: [row] };
+      return copy(value);
+    }
+  } });
+  await h.open();
+  const picker = h.controls().find(node => node.attrs?.bindchange === 'directPickReceiver');
+  assert.deepEqual(picker?.attrs.range, ['请选择', '双岗员工']);
+  assert.equal(picker.attrs.value, 0);
+  assert.equal(h.page.data.directReceiverId, '');
+  await h.page.directSubmit(action('submit'));
+  assert.deepEqual(h.callsFor('directAction'), []);
+  h.page.directPickReceiver({ ...fileEvent({ placeholder: picker.attrs['data-placeholder'] }), detail: { value: 1 } });
+  await h.page.directSubmit(action('submit'));
+  assert.equal(h.callsFor('directAction')[0].args[2].managerUserId, '7');
+  assert.equal(h.page.data.direct.status, 'PENDING');
+  assert.equal(h.controls().some(node => node.attrs?.['data-action'] === 'receive'), false);
+  await h.page.directSubmit(action('receive'));
+  assert.equal(h.callsFor('directAction').length, 1);
+  h.switchSession({ roleCode: 'engineer' });
+  await h.open();
+  assert.equal(h.page.data.direct.canDecide, true);
+  h.page.directCheck();
+  await h.page.directSubmit(action('receive'));
+  assert.equal(h.callsFor('directAction')[1].args[2].handoverVersion, 1);
+  assert.equal(h.page.data.direct.status, 'ACCEPTED');
+});
+
+test('外部委托可明确选择本人，同账号在业务岗位不能接收', async () => {
+  const h = harness({ api: { receivers: async () => [{ userId: '7', name: '双岗员工', roleCode: 'project-manager' }] } });
+  await h.open();
+  const picker = h.controls().find(node => node.attrs?.bindchange === 'pickReceiver');
+  assert.deepEqual(picker?.attrs.range, ['请选择', '双岗员工']);
+  assert.equal(picker.attrs.value, 0);
+  assert.equal(h.page.data.form.managerUserId, '');
+  h.page.input(event('confirmationDate', '2026-11-24'));
+  h.page.input(event('note', '交底已核对'));
+  h.page.toggleConfirmed();
+  await h.page.startUpload({ path: '/confirmation.pdf', name: '客户签字.pdf' });
+  await h.page.submit(action('submit'));
+  assert.deepEqual(h.callsFor('submit'), []);
+  h.page.pickReceiver({ detail: { value: 1 } });
+  await h.page.submit(action('submit'));
+  assert.equal(h.callsFor('submit')[0].args[1].managerUserId, '7');
+  assert.equal(h.page.data.context.status, 'HANDOVER_SUBMITTED');
+  assert.equal(h.controls().some(node => node.attrs?.['data-action'] === 'receive'), false);
+  await h.page.submit(action('receive'));
+  assert.deepEqual(h.callsFor('receive'), []);
+  h.switchSession({ roleCode: 'project-manager' });
+  await h.open();
+  assert.equal(h.page.data.context.canReceive, true);
+  h.page.toggleConfirmed();
+  await h.page.submit(action('receive'));
+  assert.equal(h.callsFor('receive')[0].args[1].handoverVersion, 1);
+  assert.equal(h.page.data.context.status, 'ACCEPTED');
 });
 
 test('engineering receiver reads only frozen packet, requires confirmation to receive and opens actual project after success', async () => {
@@ -978,10 +1044,10 @@ test('cross-response request or result changes refuse to mix source and handover
   }
 });
 
-test('failed receiver list can retry without losing selected files or draft; stale inactive/self choices are excluded', async () => {
+test('failed receiver list can retry without losing selected files or draft; inactive and non-engineering choices are excluded', async () => {
   const h = harness({ api: { receivers: async () => { throw Error('network'); } } }); await h.open(); h.page.input(event('note', '保留我的交底'));
   await h.page.startUpload({ path: '/customer.pdf' }); assert.equal(h.page.data.receiverError, 'network'); delete h.overrides.receivers; await h.page.load();
-  assert.equal(h.page.data.form.note, '保留我的交底'); assert.equal(h.page.data.form.confirmationAssetId, '103'); assert.deepEqual(h.page.data.receivers.map(row => row.userId), ['8', '9']);
+  assert.equal(h.page.data.form.note, '保留我的交底'); assert.equal(h.page.data.form.confirmationAssetId, '103'); assert.deepEqual(h.page.data.receivers.map(row => row.userId), ['7', '8', '9']);
 });
 
 test('file chooser return/onShow preserves the original edit, while identity change ignores old chooser and upload', async () => {

@@ -106,12 +106,12 @@ function originalCommission(value, customerId, companyId) {
   if (matches && commissionId && ((['EXTERNAL','LEGACY'].includes(value.mode) && handover) || external || dispatchedLegacy)) return commissionId;
   throw Error('原移交关联待核对，请从客户委托入口核对原单后重试');
 }
-function receivers(rows, userId) {
+function receivers(rows) {
   if (!Array.isArray(rows)) throw Error('接收人列表暂不可用');
   const seen = new Set();
   return rows.flatMap(row=>{
     const id=model.id(row.userId);
-    if (!id || id===userId || seen.has(id) || row.active===false) return [];
+    if (!id || seen.has(id) || row.active===false) return [];
     seen.add(id);
     return [{userId:id,name:String(row.name||'工程接收人')}];
   });
