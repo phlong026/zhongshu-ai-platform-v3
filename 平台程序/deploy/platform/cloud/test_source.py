@@ -88,6 +88,100 @@ class Origin(unittest.TestCase):
                            {"display_title":f"V3 queue 7 {branch} {'e'*40}"}):
                 self.assertIsNone(src.request(dict(row,**change),F,B))
 
+    def test_auto_marker_requires_exact_first_attempt_job_set(self):
+        row = dict(id=77, head_sha=F, run_attempt=1, event="workflow_run")
+        jobs = [dict(name=name, status="completed", conclusion=conclusion, run_id=77, head_sha=F,
+                     run_attempt=1) for name, conclusion in
+                (("check", "success"), ("auto-display", "success"), ("auto-wechat", "skipped"), ("approve", "skipped"))]
+        self.api.listing.side_effect = None
+        self.api.listing.return_value = jobs
+        self.assertTrue(src.auto_job(self.api, row, "deploy"))
+        self.api.listing.assert_called_once_with("actions/runs/77/attempts/1/jobs", "jobs")
+        for change in (dict(run_attempt=2), dict(event="workflow_dispatch")):
+            self.assertFalse(src.auto_job(self.api, dict(row, **change), "deploy"))
+        for change in (dict(run_attempt=2), dict(run_id=23), dict(head_sha=B), dict(status="waiting"),
+                       dict(conclusion="skipped"), dict(name="check")):
+            with self.subTest(change=change):
+                self.api.listing.return_value = [jobs[0], dict(jobs[1], **change), *jobs[2:]]
+                self.assertFalse(src.auto_job(self.api, row, "deploy"))
+        for invalid in (jobs[:2], jobs + jobs[:1], [*jobs[:2], dict(jobs[2], conclusion="success"), jobs[3]],
+                        [dict(jobs[0], conclusion="failure"), *jobs[1:]]):
+            self.api.listing.return_value = invalid
+            self.assertFalse(src.auto_job(self.api, row, "deploy"))
+
+        self.api.listing.return_value = jobs
+        self.assertFalse(src.auto_job(self.api, row, "wechat"))
+        wechat = [jobs[0], dict(jobs[1], conclusion="skipped"), dict(jobs[2], conclusion="success"), jobs[3]]
+        self.api.listing.return_value = wechat
+        self.assertTrue(src.auto_job(self.api, row, "wechat"))
+        self.assertFalse(src.auto_job(self.api, row, "deploy"))
+        self.assertFalse(src.auto_job(self.api, row, "combined"))
+        self.api.listing.return_value = [*wechat[:3], dict(jobs[3], conclusion="success")]
+        self.assertFalse(src.auto_job(self.api, row, "wechat"))
+
+    def test_wechat_artifact_must_belong_to_the_request_and_be_unique(self):
+        item = dict(self.artifact, name="wechat-source", workflow_run={"id":77, "head_sha":F})
+        self.api.listing.side_effect = None
+        self.api.listing.return_value = [item]
+        self.assertEqual(src.wechat_source(self.api, "request-77", F), dict(id=20, size=60, digest="a"*64))
+        self.api.listing.assert_called_once_with("actions/runs/77/artifacts", "artifacts")
+        for invalid in ([], [item]*2, [self.artifact], [dict(item, expired=True)], [dict(item, digest="bad")],
+                        [dict(item, size_in_bytes=100*1024**2)], [dict(item, workflow_run={"id":1,"head_sha":F})],
+                        [dict(item, workflow_run={"id":77,"head_sha":B})]):
+            self.api.listing.return_value = invalid
+            with self.assertRaises(src.Block):
+                src.wechat_source(self.api, "request-77", F)
+
+    def test_manual_wechat_can_reuse_only_an_intact_archive_for_the_exact_main_commit(self):
+        row = dict(run("main", F, "cloud-release", 77), event="workflow_run",
+                   display_title=f"V3 queue 7 main {F}")
+        jobs = [dict(run_id=77, head_sha=F, status="completed", name=name, conclusion=result)
+                for name, result in (("check","success"), ("auto-wechat","success"),
+                                     ("auto-display","skipped"), ("approve","skipped"))]
+        item = dict(self.artifact, name="wechat-source", workflow_run={"id":77, "head_sha":F})
+        artifacts = [item]
+        self.api.get.return_value = {"workflow_runs":[row]}
+        self.api.listing.side_effect = lambda path, field: jobs if field == "jobs" else artifacts
+        self.assertEqual(src.prior_wechat_source(self.api, F, B), dict(id=20, size=60, digest="a"*64))
+        for change in ({"head_sha":B}, {"run_attempt":2}, {"event":"workflow_dispatch"},
+                       {"display_title":f"V3 queue 7 backend-main {B}"}, {"conclusion":"failure"}):
+            self.api.get.return_value = {"workflow_runs":[dict(row, **change)]}
+            self.assertIsNone(src.prior_wechat_source(self.api, F, B))
+        self.api.get.return_value = {"workflow_runs":[row]}
+        for artifacts in ([], [dict(item, expired=True)]):
+            self.assertIsNone(src.prior_wechat_source(self.api, F, B))
+        for artifacts in ([item, item], [dict(item, digest="bad")], [dict(item, workflow_run={"id":77,"head_sha":B})]):
+            with self.assertRaises(src.Block):
+                src.prior_wechat_source(self.api, F, B)
+        jobs[1]["conclusion"] = "skipped"
+        self.assertIsNone(src.prior_wechat_source(self.api, F, B))
+
+    def test_compare_is_cross_checked_against_two_complete_regular_file_trees(self):
+        blob = dict(path="styles.css", mode="100644", type="blob", sha=F, size=1024)
+        changed = dict(blob, sha=B)
+        extra = dict(blob, path="payment.py")
+        before = dict(truncated=False, tree=[blob, extra])
+        after = dict(truncated=False, tree=[changed, extra])
+        files = [dict(filename="styles.css", status="modified", sha=B)]
+
+        def eligible(old=before, new=after, diff=files):
+            self.api.get.side_effect = [old, new]
+            return src.modified_blobs(self.api, F, B, diff)
+
+        self.assertTrue(eligible())
+        for invalid in (dict(after, truncated=True), dict(after, tree=[changed]),
+                        dict(after, tree=[changed, extra, extra]),
+                        dict(after, tree=[changed, dict(extra, sha=B)])):
+            self.assertFalse(eligible(new=invalid))
+        for change in (dict(mode="100755"), dict(mode="120000"), dict(type="commit"), dict(sha="bad id"),
+                       dict(size=2*1024**2+1), dict(size=None)):
+            self.assertFalse(eligible(new=dict(after, tree=[dict(changed, **change), extra])))
+            self.assertFalse(eligible(old=dict(before, tree=[dict(blob, **change), extra])))
+        for item in (dict(status="added"), dict(status="renamed"), dict(previous_filename="a"),
+                     dict(sha=F), dict(filename="unknown")):
+            self.assertFalse(eligible(diff=[dict(files[0], **item)]))
+        self.assertFalse(eligible(diff=files*2))
+
 
 class Metadata(unittest.TestCase):
     def setUp(self):

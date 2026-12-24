@@ -75,6 +75,21 @@ class MiniSourceTest(unittest.TestCase):
         self.assertFalse(self.output.exists())
         self.assertEqual(set(self.folder.iterdir()), {self.archive, self.lite})
 
+    def test_reviewed_single_archive_matches_the_independent_manifest(self):
+        wrapper = self.folder / "artifact.zip"
+        target = self.folder / "source-from-action.tar.gz"
+        with zipfile.ZipFile(wrapper, "w") as bundle:
+            bundle.write(self.archive, "wechat-source.tar.gz")
+        mini_source.unwrap(wrapper, target)
+        self.assertEqual(mini_source.extract(target, self.lite, SHA, self.output), len(self.files))
+        for names in (["../wechat-source.tar.gz"], ["wechat-source.tar.gz", "extra"], []):
+            with zipfile.ZipFile(wrapper, "w") as bundle:
+                for name in names:
+                    bundle.write(self.archive, name)
+            with self.assertRaises(ValueError):
+                mini_source.unwrap(wrapper, self.folder / "refused")
+            self.assertFalse((self.folder / "refused").exists())
+
     def test_only_verified_wechat_files_are_published(self):
         self.assertEqual(self.extract(), len(self.files))
         found = {p.relative_to(self.output).as_posix(): p.read_bytes()

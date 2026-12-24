@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 from pathlib import Path
@@ -174,6 +175,32 @@ class CloudTest(unittest.TestCase):
             with self.assertRaises(src.Block):
                 cloud.delivery(self.api,PKG,self.home,PKG)
 
+    def test_archive_survives_interruption_before_first_receipt_only_after_full_revalidation(self):
+        cache = self.home / "delivery.zip"
+        content = b"original release"
+        pkg = dict(PKG, size=len(content), digest=hashlib.sha256(content).hexdigest())
+        cache.write_bytes(content)
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(content)
+        with patch.object(cloud.trust, "verify") as verify:
+            self.assertEqual(cloud.delivery(self.api, pkg, self.home, None), cache)
+            verify.assert_called_once_with(self.api, pkg, cache)
+            self.api.download.assert_not_called()
+            verify.side_effect = src.Block("pair_run_mismatch")
+            with self.assertRaisesRegex(src.Block, "pair_run_mismatch"):
+                cloud.delivery(self.api, pkg, self.home, None)
+            self.api.download.assert_not_called()
+
+    def test_unrelated_cache_with_same_size_and_no_receipt_is_replaced_after_verification(self):
+        cache = self.home / "delivery.zip"
+        cache.write_bytes(b"old")
+        pkg = dict(PKG, size=3, digest=hashlib.sha256(b"new").hexdigest())
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(b"new")
+        with patch.object(cloud.trust, "verify") as verify:
+            self.assertEqual(cloud.delivery(self.api, pkg, self.home, None), cache)
+            verify.assert_called_once_with(self.api, pkg, self.home / "incoming.zip")
+            self.api.download.assert_called_once()
+            self.assertEqual(cache.read_bytes(), b"new")
+
     def test_restart_accepts_new_pid_only_for_identical_live_artifacts(self):
         folder = cloud.RELEASES/"current"
         folder.mkdir(parents=True)
@@ -193,3 +220,331 @@ class CloudTest(unittest.TestCase):
             ex.digest.return_value = "3"*64
             with self.assertRaisesRegex(src.Block,"production_drift"):
                 cloud.live()
+
+
+class DisplayTierTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.api = Mock()
+        for name, path in (("STATE", self.home), ("GH", self.home/"gh"), ("WX", self.home/"wx"),
+                           ("UPLOAD", self.home/"sdk"), ("RELEASES", self.home)):
+            p = patch.object(cloud, name, path)
+            p.start()
+            self.addCleanup(p.stop)
+        cloud.GH.touch()
+        self.previous = dict(frontend=FRONT, backend="c"*40, old_jar="e"*64)
+        self.pending = dict(head_repository={"id": src.REPO_ID}, head_sha=FRONT, head_branch="main",
+                            path=src.CONTROL, event="workflow_run", status="completed", conclusion="success",
+                            run_attempt=1, id=77, created_at="2026-12-22T12:00:00Z",
+                            display_title=f"V3 queue 333 backend-main {BACK}")
+        self.source = dict(updated_at="2026-12-22T11:59:59Z", head_sha=BACK, head_branch="backend-main",
+                           path=src.PAIR, event="push", id=333, status="completed", conclusion="success",
+                           head_repository={"id":src.REPO_ID}, repository={"id":src.REPO_ID}, run_attempt=1)
+
+    def test_auto_tier_needs_explicit_success_marker_no_approval_and_real_push(self):
+        def select(reviews, source, marker=True):
+            self.api.get.side_effect = [{"workflow_runs": [self.pending]}, reviews, source]
+            with patch.object(src, "auto_job", return_value=marker):
+                return cloud.intent(self.api, PAIR, 1797940810, set())
+        self.assertEqual(select([], self.source), ("auto_deploy", 333, "request-77"))
+        self.assertIsNone(select([], self.source, False))
+        for change in (dict(id=123), dict(event="pull_request"), dict(path=src.CONTROL), dict(run_attempt=2),
+                       dict(head_sha=FRONT), dict(head_repository={"id": 34}),
+                       dict(updated_at="2026-12-22T12:01:00Z")):
+            with self.assertRaises(src.Block):
+                select([], dict(self.source, **change))
+        reviewed = dict(user={"id":src.OWNER}, state="rejected",
+                        environments=[{"id":src.PRODUCTION, "name":"production"}])
+        with self.assertRaisesRegex(src.Block, "owner_approval_missing"):
+            select([reviewed], self.source)
+        self.assertEqual(select([dict(reviewed, state="approved")], self.source),
+                         ("deploy", 333, "request-77"))
+
+    def test_display_classification_needs_complete_evidence_even_for_known_path(self):
+        files = [dict(status="modified", filename="view.css", sha=FRONT)]
+        self.api.get.return_value = dict(status="ahead", files=files)
+        with patch.dict("sys.modules", policy=Mock(**{"classify.return_value":"auto"})), \
+                patch.object(src, "modified_blobs", return_value=False) as check:
+            self.assertEqual(cloud.classification(self.api, "main", BACK, FRONT), "manual")
+            check.assert_called_once_with(self.api, BACK, FRONT, files)
+            check.return_value = True
+            self.assertEqual(cloud.classification(self.api, "main", BACK, FRONT), "auto")
+
+    def test_docs_cannot_ride_along_in_a_cumulative_display_change(self):
+        # The shared policy ignores README.md when it is part of a larger set.
+        policy = Mock()
+        policy.classify.side_effect = lambda branch, paths: "none" if set(paths) == {"README.md"} else "auto"
+        with patch.dict("sys.modules", policy=policy), patch.object(src, "modified_blobs", return_value=True):
+            for branch, path in (("main", "miniprogram/pages/home/index.wxss"),
+                                 ("backend-main", "平台程序/admin-ui/src/styles/theme.scss")):
+                for paths, expected in (([path], "auto"), (["README.md"], "none"),
+                                        ([path, "README.md"], "manual")):
+                    with self.subTest(branch=branch, paths=paths):
+                        files = [dict(status="modified", filename=name, sha=FRONT) for name in paths]
+                        self.api.get.return_value = dict(status="ahead", files=files)
+                        self.assertEqual(cloud.classification(self.api, branch, BACK, FRONT), expected)
+
+    def simulate(self, mini="none", backend="auto", jar="e"*64, mode="auto_deploy"):
+        target = self.home/"stage"
+        target.mkdir()
+        cloud.save(target/"manifest.json", dict(jar_sha256=jar))
+        self.api.download.side_effect = lambda pkg, path: path.write_bytes(b"pinned")
+        order = []
+
+        def execute(root, action):
+            order.append(action)
+            if action == "preflight":
+                return dict(jar_sha256=self.previous["old_jar"])
+            return dict(source=BACK, main_merge_commit=FRONT, health={"readiness": "UP"})
+
+        def current():
+            return dict(self.previous, backend=BACK) if "deploy" in order else self.previous
+
+        with patch.object(src, "heads", return_value=PAIR), patch.object(src, "candidate", return_value=PKG), \
+                patch.object(cloud, "intent", return_value=(mode, 333, "request-77")), \
+                patch.object(cloud.trust, "check_control") as pins, patch.object(cloud.trust, "verify"), \
+                patch.object(cloud, "live", side_effect=current), \
+                patch.object(cloud, "classification", side_effect=[mini, backend]), \
+                patch.object(src, "trees", return_value=("tree","web")), patch.object(cloud, "stage", return_value=target), \
+                patch.object(cloud, "run_executor", side_effect=execute), \
+                patch.object(cloud, "backup", side_effect=lambda root: order.append("backup")):
+            result = cloud.reconcile(self.api)
+            self.assertEqual(cloud.reconcile(self.api), result)
+            self.assertTrue(pins.called)
+            self.api.download.assert_called_once()
+            self.assertFalse((self.home/"inflight.json").exists())
+            return result, order
+
+    def test_auto_deploy_rechecks_predecessor_and_preserves_backup_and_once(self):
+        result, order = self.simulate()
+        self.assertEqual(order, ["preflight", "backup", "deploy"])
+        self.assertTrue((self.home/"request-77.started").is_file())
+        self.assertEqual(result["status"], "deployed")
+        self.assertEqual(result["mode"], "deploy")
+        self.assertEqual(result["authorization"], "auto-display")
+
+    def test_drift_during_backup_or_wrong_frontend_after_switch_is_detected(self):
+        cloud.save(self.home/"manifest.json", dict(jar_sha256=self.previous["old_jar"]))
+        before = dict(jar_sha256=self.previous["old_jar"])
+        after = dict(source=BACK, main_merge_commit=FRONT, health={"readiness": "UP"})
+        with patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "backup"), \
+                patch.object(cloud, "confirm"), patch.object(cloud, "live") as current, \
+                patch.object(cloud, "run_executor", side_effect=[before, before, after]) as run:
+            current.return_value = dict(self.previous, backend="3"*40)
+            with self.assertRaisesRegex(src.Block, "predecessor_changed"):
+                cloud.activate(self.api, PKG, self.home, "request-77", "auto_deploy", self.previous)
+            self.assertFalse((self.home/"request-77.started").exists())
+            run.assert_called_once_with(self.home, "preflight")
+            current.side_effect = [self.previous, dict(frontend="4"*40, backend=BACK)]
+            with self.assertRaisesRegex(src.Block, "runtime_mismatch"):
+                cloud.activate(self.api, PKG, self.home, "request-77", "deploy", self.previous)
+            self.assertTrue((self.home/"inflight.json").exists())
+
+    def test_cumulative_risk_or_jar_change_only_preflights_once_and_requests_manual_release(self):
+        for change in (dict(mini="manual"), dict(backend="control"), dict(backend="manual"), dict(jar="8"*64)):
+            with self.subTest(change=change):
+                self.api.reset_mock()
+                result, order = self.simulate(**change)
+                self.assertEqual(order, ["preflight"])
+                self.assertFalse((self.home/"request-77.started").exists())
+                self.assertEqual(result["status"], "manual_release_required")
+                self.assertEqual(result["reason"], "candidate_jar_changed" if "jar" in change
+                                 else "cumulative_changes_require_approval")
+                for path in self.home.glob("*.json"):
+                    path.unlink()
+
+    def test_low_memory_blocks_before_attempt_and_never_claims_upload(self):
+        with self.assertRaisesRegex(src.Block, "wechat_memory_low"):
+            self.auto_upload({}, available=8*1024**2)
+        self.assertFalse((self.home/"inflight.json").exists())
+        self.assertFalse((self.home/"request-77-wechat.started").exists())
+
+    def test_auto_upload_is_bound_to_main_and_can_never_approve_backend(self):
+        row = dict(self.pending, display_title=f"V3 queue 333 main {FRONT}")
+        push = dict(self.source, head_sha=FRONT, head_branch="main")
+        self.api.get.side_effect = [{"workflow_runs":[row]}, [], push]
+        with patch.object(src, "auto_job", return_value=True) as check:
+            self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()), ("auto_wechat",333,"request-77"))
+            check.assert_called_once_with(self.api, row, "wechat")
+
+    def test_auto_wechat_non_display_stays_pending_without_credentials_and_never_deploys(self):
+        for expected in ("wechat_credentials_missing", "isolated_sdk_review_required"):
+            self.api.reset_mock()
+            result, order = self.simulate(mini="manual", backend="control", mode="auto_wechat")
+            self.assertEqual(result["reason"], expected)
+            self.assertEqual(result["status"], "wechat_pending")
+            self.assertEqual(result["authorization"], "auto-wechat")
+            self.assertEqual(order, ["preflight"])
+            self.api.copy.assert_not_called()
+            for path in self.home.glob("*.json"):
+                path.unlink()
+            cloud.WX.touch()
+
+    def test_auto_wechat_requires_a_compatible_live_backend(self):
+        cloud.WX.touch()
+        cloud.UPLOAD.touch()
+        result, order = self.simulate("manual", "manual", mode="auto_wechat")
+        self.assertEqual(result["reason"], "wechat_backend_mismatch")
+        self.assertEqual(order, ["preflight"])
+        self.api.copy.assert_not_called()
+
+    def auto_upload(self, response, second_risk="control", available=10*1024**2):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        def project(archive, lite, sha, target):
+            target.mkdir()
+            return 1279
+        def worker(args, **opts):
+            last = json.loads((self.home/"inflight.json").read_bytes())
+            self.assertEqual((last["version"], last["robot"], last["frontend"]), (args[-1], 1, FRONT))
+            self.assertIn("--property=DynamicUser=yes", args)
+            self.assertIn("--property=PrivateTmp=yes", args)
+            self.assertIn("--property=MemoryMax=6G", args)
+            self.assertIn("--property=MemorySwapMax=0", args)
+            self.assertIn("--property=PrivateDevices=yes", args)
+            self.assertIn("--property=RuntimeMaxSec=660", args)
+            self.assertEqual(opts["timeout"], 690)
+            return json.dumps(dict(dict(status="uploaded", frontend=FRONT, version=args[-1], robot=1,
+                                         total_bytes=203, main_bytes=100, package_count=18), **response))
+        with patch.object(cloud, "classification", return_value=second_risk), \
+                patch.object(cloud, "live", return_value={"backend":BACK}), \
+                patch.object(src, "wechat_source", return_value={"id":8, "digest":"f"*64}), \
+                patch.object(cloud.mini_source, "unwrap"), patch.object(cloud.mini_source, "extract", side_effect=project), \
+                patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "confirm") as confirm, \
+                patch.object(cloud, "available_kib", return_value=available), \
+                patch.object(cloud, "command", side_effect=worker):
+            result = cloud.upload(self.api, PKG, self.home/"lite", "request-77", "auto_wechat", "control")
+            confirm.assert_called_once_with(self.api, PKG, "request-77", "auto_wechat")
+            return result
+
+    def test_manual_archive_still_needs_current_manifest_and_approval(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        source = {"id":8, "digest":"f"*64, "size":160}
+        with patch.object(src, "prior_wechat_source", return_value=source), \
+                patch.object(cloud.mini_source, "unwrap"), patch.object(cloud.mini_source, "extract") as extract, \
+                patch.object(cloud, "classification", return_value="control"), patch.object(src, "heads", return_value=PAIR), \
+                patch.object(cloud, "live", return_value={"backend":BACK}), patch.object(cloud, "run_upload") as worker, \
+                patch.object(cloud, "confirm", side_effect=src.Block("owner_approval_missing")) as confirm:
+            extract.side_effect = ValueError("inventory mismatch")
+            with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                cloud.upload(self.api, PKG, self.home/"lite", "request-78")
+            self.api.copy.assert_not_called()
+            self.assertEqual(extract.call_args.args[1:3], (self.home/"lite", FRONT))
+            extract.side_effect = lambda archive, lite, sha, dest: dest.mkdir()
+            with self.assertRaisesRegex(src.Block, "owner_approval_missing"):
+                cloud.upload(self.api, PKG, self.home/"lite", "request-78")
+            confirm.assert_called_once_with(self.api, PKG, "request-78", "wechat")
+            worker.assert_not_called()
+            self.assertFalse((self.home/"inflight.json").exists())
+            self.assertFalse((self.home/"request-78-wechat.started").exists())
+
+    def test_manual_without_an_archive_keeps_the_pinned_source_download(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        self.api.get.return_value = {"workflow_runs":[]}
+        with patch.object(cloud.mini_source, "extract", side_effect=ValueError("unverified")):
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                cloud.upload(self.api, PKG, self.home/"lite", "request-78")
+        self.assertEqual(self.api.copy.call_args.args[0], f"https://codeload.github.com/{src.REPO}/tar.gz/{FRONT}")
+        self.api.download.assert_not_called()
+
+    def test_first_upload_accepts_control_only_difference_and_deduplicates_next_request(self):
+        result = self.auto_upload({})
+        baseline = json.loads((self.home/"wechat-last-upload.json").read_bytes())
+        self.assertEqual(result["status"], "wechat_uploaded")
+        self.assertEqual(baseline["frontend"], FRONT)
+        self.assertEqual(baseline["request"], "request-77")
+        self.assertEqual(result["total_bytes"], 203)
+        self.api.copy.assert_not_called()
+        repeated = cloud.upload(self.api, PKG, self.home/"lite", "request-78", "auto_wechat", "none")
+        self.assertEqual(repeated["status"], "wechat_already_uploaded")
+        self.api.download.assert_called_once()
+
+    def test_ambiguous_upload_has_only_safe_timing_and_no_retry(self):
+        import subprocess
+        raw = json.dumps(dict(status="failed", reason="upload_timeout", stage="transfer",
+                              compile_ms=68405, elapsed_ms=600010, detail="untrusted")).encode()
+        with patch.object(cloud, "command", side_effect=subprocess.CalledProcessError(1, [], output=raw)):
+            with self.assertRaisesRegex(src.Block, "wechat_upload_timeout"):
+                cloud.run_upload(self.home, FRONT, "1.0.20261223.152950", "request-88")
+        data = json.loads((self.home/"request-88-wechat-diagnostic.json").read_bytes())
+        self.assertEqual(data["stage"], "transfer")
+        self.assertEqual(data["compile_ms"], 68405)
+        self.assertEqual(data["elapsed_ms"], 600010)
+        self.assertNotIn("untrusted", str(data))
+        self.assertFalse((self.home/"wechat-last-upload.json").exists())
+
+    def test_controller_timeout_preserves_lock_and_discards_partial_output(self):
+        import subprocess
+        cloud.once("request-89-wechat", frontend=FRONT, version="1.0.20261224.090000", robot=1)
+        error = subprocess.TimeoutExpired(["untrusted"], 690,
+                                          output=b'{"status":"uploaded","stage":"receipt"}', stderr=b"private")
+        with patch.object(cloud, "command", side_effect=error) as worker:
+            with self.assertRaisesRegex(src.Block, "wechat_upload_timeout"):
+                cloud.run_upload(self.home, FRONT, "1.0.20261224.090000", "request-89")
+            with self.assertRaisesRegex(src.Block, "manual_reconciliation_required"):
+                cloud.reconcile(self.api)
+            worker.assert_called_once()
+        data = json.loads((self.home/"request-89-wechat-diagnostic.json").read_bytes())
+        self.assertEqual(set(data), {"at", "reason"})
+        self.assertEqual(data["reason"], "wechat_upload_timeout")
+        self.assertTrue((self.home/"request-89-wechat.started").exists())
+        self.assertFalse((self.home/"wechat-last-upload.json").exists())
+
+    def test_malformed_worker_failure_does_not_persist_arbitrary_errors(self):
+        import subprocess
+        for raw in (b"untrusted", b'{"status":"uploaded","stage":"secret","reason":"upload_timeout"}',
+                    b'{"status":"failed","stage":"secret","elapsed_ms":true,"compile_ms":-1}'):
+            with patch.object(cloud, "command", side_effect=subprocess.CalledProcessError(1, [], output=raw)):
+                with self.assertRaisesRegex(src.Block, "wechat_unconfirmed"):
+                    cloud.run_upload(self.home, FRONT, "1.0.20261223.152950", "request-90")
+            saved = (self.home/"request-90-wechat-diagnostic.json").read_text()
+            for field in ("secret", "untrusted", "elapsed_ms", "compile_ms"):
+                self.assertNotIn(field, saved)
+
+    def test_pre_upgrade_receipt_without_robot_suppresses_replay_including_combined(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        old = dict(status="wechat_uploaded", frontend=FRONT, request="request-10", version="1.0.20261222.215847")
+        cloud.save(self.home/"wechat-last-upload.json", old)
+        with patch.object(cloud, "command") as worker:
+            for mode in ("auto_wechat", "wechat", "combined"):
+                receipt = cloud.upload(self.api, PKG, self.home/"lite", "request-78", mode, "none")
+                self.assertEqual(receipt, dict(status="wechat_already_uploaded", version=old["version"]))
+            worker.assert_not_called()
+        self.api.copy.assert_not_called()
+        self.api.download.assert_not_called()
+        self.assertEqual(json.loads((self.home/"wechat-last-upload.json").read_bytes()), old)
+
+    def test_incompatible_runtime_before_start_or_uncertain_result_blocks_replay(self):
+        with self.assertRaisesRegex(src.Block, "wechat_backend_mismatch"):
+            self.auto_upload({}, "manual")
+        self.assertFalse((self.home/"inflight.json").exists())
+        for invalid in (dict(version="other"), dict(frontend=BACK), dict(status="failed"), dict(robot=True),
+                        dict(main_bytes=0), dict(total_bytes=75), dict(package_count=0)):
+            with self.assertRaisesRegex(src.Block, "wechat_unconfirmed"):
+                self.auto_upload(invalid)
+            self.assertFalse((self.home/"wechat-last-upload.json").exists())
+            with self.assertRaisesRegex(src.Block, "manual_reconciliation_required"):
+                cloud.reconcile(self.api)
+            (self.home/"inflight.json").unlink()
+            (self.home/"request-77-wechat.started").unlink()
+
+    def test_stage_copies_trusted_bridge_and_extends_only_switch_timeout(self):
+        ex = self.home/"release_executor.py"
+        ex.write_text("fixture")
+        (self.home/"bridge.py").write_text("bridge")
+        before = dict(self.previous, old_web="f"*64, flyway="fixture")
+        with patch.object(cloud, "EXECUTOR", ex), patch.object(cloud, "BASE", self.home), \
+                patch.object(cloud.shutil, "disk_usage", return_value=Mock(free=8*1024**3)), \
+                patch.object(cloud.prepare, "prepare", side_effect=lambda args: args.output.mkdir()):
+            root = cloud.stage(PKG, self.home/"lite.zip", "tree", "web", before)
+            self.assertEqual((root/"bridge.py").read_text(), "bridge")
+        with patch.object(cloud, "command", return_value=b"{}") as execute:
+            cloud.run_executor(root, "deploy")
+            self.assertEqual(execute.call_args.kwargs["timeout"], 900)
+            cloud.run_executor(root, "preflight")
+            self.assertEqual(execute.call_args.kwargs["timeout"], 420)

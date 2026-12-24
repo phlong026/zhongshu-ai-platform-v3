@@ -1,4 +1,4 @@
-"""Copy only manifest-pinned WeChat files from the frozen GitHub codeload tar."""
+"""Copy only manifest-pinned WeChat files from an archive of the frozen GitHub commit."""
 import gzip
 import hashlib
 import json
@@ -103,6 +103,22 @@ def copy_project(raw, frontend, expected, stage):
                 "Unexpected data following source tar")
     require(copied == expected.keys(), "Missing verified WeChat files")
     return len(copied)
+
+
+def unwrap(wrapper: Path, output: Path):
+    """Read one fixed filename, without interpreting paths or permissions from the ZIP."""
+    with zipfile.ZipFile(wrapper) as bundle:
+        entries = bundle.infolist()
+        require(len(entries) == 1, "Unexpected source artifact contents")
+        item = entries[0]
+        require(item.orig_filename == "wechat-source.tar.gz" and 0 < item.file_size <= 80 * MIB
+                and stat.S_IFMT(item.external_attr >> 16) in (0, stat.S_IFREG),
+                "Invalid source archive entry")
+        with bundle.open(item) as source, output.open("xb") as target:
+            while block := source.read(MIB):
+                require(target.tell() + len(block) <= item.file_size, "Excessive source archive")
+                target.write(block)
+            require(target.tell() == item.file_size, "Incomplete source archive")
 
 
 def extract(archive: Path, lite: Path, frontend: str, output: Path) -> int:

@@ -209,6 +209,80 @@ def approved(history):
     return env.get("id") == PRODUCTION and row["state"] == "approved" and row["user"]["id"] == OWNER
 
 
+def auto_job(api, row, mode):
+    """The two first-attempt permissions are mutually exclusive and bound to the source branch."""
+    if mode not in ("deploy", "wechat") or row["event"] != "workflow_run" or row["run_attempt"] != 1:
+        return False
+    jobs = api.listing("actions/runs/%d/attempts/1/jobs" % row["id"], "jobs")
+    expected = {"check": "success", "auto-display": "skipped", "auto-wechat": "skipped", "approve": "skipped"}
+    expected["auto-wechat" if mode == "wechat" else "auto-display"] = "success"
+    # The attempt-specific endpoint also covers skipped jobs which can omit run_attempt.
+    return (len(jobs) == len(expected)
+            and all(job["run_id"] == row["id"] and job.get("run_attempt", 1) == 1
+                    and job["head_sha"] == row["head_sha"] and job["status"] == "completed" for job in jobs)
+            and {job["name"]: job["conclusion"] for job in jobs} == expected)
+
+
+def prior_wechat_source(api, frontend, backend):
+    """Find source bytes only. An old run never authorizes a new upload."""
+    rows = api.get("actions/runs?branch=main&event=workflow_run&head_sha=" + frontend + "&per_page=50")
+    for row in sorted(rows["workflow_runs"], key=lambda r: r["id"], reverse=True):
+        if row["event"] != "workflow_run" or row["path"] != CONTROL:
+            continue
+        selection = request(row, frontend, backend)
+        if selection and selection[0] == "wechat" and auto_job(api, row, "wechat"):
+            return wechat_source(api, "request-" + str(row["id"]), frontend, optional=True)
+    return None
+
+
+def wechat_source(api, key, frontend, *, optional=False):
+    need(re.fullmatch(r"request-[1-9][0-9]{0,17}", key), "invalid_wechat_request")
+    run = int(key.removeprefix("request-"))
+    artifacts = api.listing(f"actions/runs/{run}/artifacts", "artifacts")
+    items = [item for item in artifacts if item["name"] == "wechat-source"]
+    if optional and (not items or (len(items) == 1 and items[0]["expired"] is True)):
+        return None
+    need(len(items) == 1, "missing_wechat_source")
+    item = items[0]
+    source = item["workflow_run"]
+    need(source["id"] == run and source["head_sha"] == frontend and item["expired"] is False
+         and type(item["id"]) is int and item["id"] > 0
+         and type(item["size_in_bytes"]) is int and 0 < item["size_in_bytes"] <= 80 * 1024**2
+         and re.fullmatch("sha256:[0-9a-f]{64}", item["digest"] or ""), "invalid_wechat_source")
+    return dict(id=item["id"], size=item["size_in_bytes"], digest=item["digest"][7:])
+
+
+def modified_blobs(api, before, after, files):
+    """Verify GitHub's capped comparison against both complete inventories, including modes."""
+    if not files or len(files) >= 300 or any(
+            f["status"] != "modified" or "previous_filename" in f for f in files):
+        return False
+    paths = {f["filename"] for f in files}
+    if len(paths) != len(files):
+        return False
+    inventories = []
+    for revision in (before, after):
+        tree = api.get("git/trees/" + revision + "?recursive=1")
+        if tree.get("truncated") is not False:
+            return False
+        leaves = {}
+        for item in tree["tree"]:
+            if item["type"] == "tree":
+                continue
+            path = item["path"]
+            if path in leaves:
+                return False
+            if path in paths and not (item["mode"] == "100644" and item["type"] == "blob"
+                                      and isinstance(item.get("sha"), str) and re.fullmatch("[a-f0-9]{40}", item["sha"])
+                                      and type(item.get("size")) is int and 0 < item["size"] <= 2 * 1024**2):
+                return False
+            leaves[path] = item["mode"], item["type"], item["sha"]
+        inventories.append(leaves)
+    old, new = inventories
+    return (old.keys() == new.keys() and {p for p in old if old[p] != new[p]} == paths
+            and all(new[f["filename"]][2] == f.get("sha") for f in files))
+
+
 def request(row, frontend, backend):
     if not (row["head_branch"] == "main" and row["status"] == "completed"
             and row["conclusion"] == "success" and row["run_attempt"] == 1

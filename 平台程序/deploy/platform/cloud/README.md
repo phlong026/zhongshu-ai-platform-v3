@@ -6,9 +6,21 @@
 
 1. 在 [Actions](https://github.com/phlong026/zhongshu-ai-platform-v3/actions) 查看对应主线的检查与配对结果。服务器只接受两条主线当前完整提交号、同一次成功 push 的唯一有效 `delivery-lite`，并核对包内配对、验收记录、审核过的工作流与工具版本。单独一个绿色 PR 不能作为生产依据。
 2. [V3 cloud release request](https://github.com/phlong026/zhongshu-ai-platform-v3/actions/workflows/cloud-release.yml) 对小程序应用变更自动申请微信开发版上传，对后端业务或管理台变更申请 API 和管理台部署。纯工具和文档变更跳过生产申请。触发提交未覆盖的批量变更、联合发布或申请过期时，由仓库所有者从 main 手动选择运行编号和两个完整 SHA。
-3. 仓库所有者在 GitHub 核对申请范围、两条主线、配对运行和制品摘要，再批准 `production`。手动 `preflight` 仅预检，无需审批。`deploy` 切换服务与管理台，`wechat` 只上传开发版，`combined` 先验证后端部署，再尝试上传。缺密钥或未经审核的上传工具会停在待上传。任何样式或图片白名单均不授予生产权限。
+3. 需要审批的生产变更由所有者在有效登录会话中打开 Waiting 的运行，核对范围、两条主线、配对运行和摘要，点击 **Review deployments**，选中 **production**，再点 **Approve and deploy**。手动 `preflight` 仅预检，无需审批。`deploy` 切换服务与管理台，`wechat` 只上传开发版，`combined` 先验证后端部署，再尝试上传。缺密钥或未经审核的上传工具会停在待上传。受保护主线首次运行的纯展示改动走下述双重检查。
 4. 云端只处理最近的匹配申请。申请必须在当前 GitHub 凭据录入后创建，且创建时间在两小时内。拒绝重复运行、替换制品、审批不明、主线前进的申请。检查时最多看当前 main 提交最近 50 次运行，不翻找更早的审批。服务器在备份后、上传前重新核对申请。补齐凭据后重新申请，已完成后端部署时只选 `wechat`。
-5. 查看服务器回执。Actions 的审批任务成功只能证明申请已完成。生产机下载、预检、备份和执行各有自己的结果。未批准时服务器最多执行自动预检。数据库迁移资源必须与线上相同，涉及迁移的版本需独立演练及人工安排。
+5. 查看服务器回执。Actions 的审批任务成功只能证明申请已完成。生产机下载、预检、备份和执行各有自己的结果。人工申请获批前服务器最多预检。数据库迁移资源必须与线上相同，涉及迁移的版本需独立演练及人工安排。
+
+## 微信开发版自动上传
+
+受保护的 `main` 合入 `miniprogram/` 或 `project.config.json` 的变更（包括业务逻辑），主线和配对检查通过，云端核实首次运行的 `check` 和 `auto-wechat` 成功、`auto-display` 和 `approve` 均跳过，才允许自动上传。纯工具和文档变更跳过。线上后端须与配对版本一致或只差部署控制文件。该任务只跑后端预检，不切换生产，不选择体验版，不提审、不发布正式版。
+
+云端从申请运行下载唯一的 `wechat-source`，检查来源、大小和摘要，逐个比对配对运行的 `delivery-lite` 清单与源码。首次上传不要求历史记录，成功后保存 `wechat-last-upload.json`。同一前端提交的后续申请返回 `wechat_already_uploaded`。若上传结果不确定，请用 `inflight.json` 中的版本和机器人核对公众平台。详见[微信上传说明](WECHAT.md)。
+
+## 管理台展示文件自动发布
+
+只有 GitHub 可信工作流中 `check` 与 `auto-display` 成功、`auto-wechat` 和 `approve` 均跳过的首次运行具备自动发布资格。服务器独立核对受保护主线和配对来源，比较线上基准与候选的完整文件树及累计差异。只允许逐个修改 `scripts/team/policy.py` 中已有的普通展示文件。混入文档、改名、新增、可执行文件或其他类型变更无法自动发布。后台应用还要与线上 JAR 的完整 SHA-256 一致。父 POM 固定归档时间，配对环境或依赖漂移造成摘要差异时保留人工核验。
+
+`manual_release_required` 表示没有切换。先核对原因及未决状态，再在上述工作流选 **Run workflow**，以 `main` 新建申请，填写最新配对编号、两个完整 SHA 和相应模式。不要重跑旧申请。微信还须核对后台版本，缺密钥或未启用隔离 SDK 时只记录待上传。任何流程都不会自动提审或正式发布微信版本。
 
 ## 传输和复核
 
@@ -19,7 +31,8 @@ GitHub 元数据优先使用 gzip，对解压后的响应设上限。服务器�
 ## 主机维护
 
 - 前置环境沿用 [B 发布执行器](../RELEASE_EXECUTOR.md)，要求 systemd、Docker、Python 3.12 以上和独立的 B 发布目录。服务器环境、仓库 ID、所有者、审批环境 ID 和 Git 对象固定在已审核的程序中。主线 workflow、配对工具或环境重建时，先对照 [trust.py](trust.py) 和 [github_source.py](github_source.py) 复审更新。程序不会从构建包更新自己。
-- 从已审核的提交取本目录中的 `cloud.py`、`enroll.py`、`github_source.py`、`mini_source.py`、`prepare.py`、`rehearse.py`、`trust.py`、`wx_worker.py`、`wechat.cjs`，另取上级的 `release_executor.py` 和小程序主线的 `scripts/team/policy.py`。核对文件清单与独立计算的 SHA-256 后，放到 `/opt/zhongshu-v3-cloud`。目录及父目录由 root 管理，权限 0755，文件 root 所有、单链接普通文件、0644，禁止符号链接或其他用户写入。每次升级停计时器、等待服务退出、保留原版本、重新校验再切换。
+- 从已审核的提交取本目录中的 `bridge.py`、`cloud.py`、`enroll.py`、`github_source.py`、`mini_source.py`、`prepare.py`、`rehearse.py`、`trust.py`、`wx_worker.py`、`wechat.cjs`，另取上级的 `release_executor.py` 和小程序主线的 `scripts/team/policy.py`。核对文件清单与独立计算的 SHA-256 后，放到 `/opt/zhongshu-v3-cloud`。目录及父目录由 root 管理，权限 0755，文件 root 所有、单链接普通文件、0644，禁止符号链接或其他用户写入。每次升级停计时器、等待服务退出、保留原版本、重新校验再切换。
+- 在主机创建仅 root 可访问的空目录，使用已审核的 `python3 -I -B install_bridge.py <目录>` 从当前服务和站点生成临时单元及路由。主单元和生成内容均可能含敏感参数，禁止输出或带离主机。保存原配置，确认端口 48082 未用、无未决路由、补充组和上传目录权限一致。临时服务不设开机启动，安装到 `/etc/systemd/system/zhongshu-v3-standby.service`。站点仍默认指向 48081，临时覆盖仅存在于 `/run/zhongshu-v3-route/`。执行 `systemd-analyze verify` 和 `nginx -t` 后平滑重载，检查本机 HTTPS 上游标记和公网无此标记。失败则恢复备份并复核旧服务。
 - 将本目录的 service 和 timer 安装到 `/etc/systemd/system/`。预先核对可写路径、状态目录权限和真实服务名。状态保存在 `/var/lib/zhongshu-v3-cloud`，仅 root 可读写。按[凭据说明](ENROLL.md)单独录入单仓只读凭据。服务端不接收 GitHub 管理员凭据、SSH 私钥或来自请求的 shell 命令。
 - 微信上传以独立动态用户运行。先完成[微信工具审查](WECHAT.md)、固定出口与白名单验证，才允许在安装目录部署锁定 SDK 并由 root 创建 `allow-wechat`。不得在生产服务中在线安装依赖。未配置时不影响后端申请。上传开发版不包含选体验版、提交审核或正式发布。
 
@@ -30,6 +43,12 @@ sudo systemctl enable --now zhongshu-v3-cloud.timer
 sudo systemctl start zhongshu-v3-cloud.service
 sudo cat /var/lib/zhongshu-v3-cloud/status.json
 ```
+
+## 无中断切换与限制
+
+后端候选先在本机 48082 启动，停用定时器、Quartz、WebSocket 和 Flyway。验证就绪、登录策略、匿名鉴权及本次启动的调度隔离日志后，Nginx 平滑切入。等原工作进程退出再重启 48081，直连验证主进程，原子切换管理台并保留旧散列资源。回切 48081 后再次等待旧连接结束才停临时进程，并复核主进程身份和代理接口。回执 `handover` 记录临时 PID 及两次排空时间。
+
+这条路径覆盖单机发布期间兼容的 HTTP 请求。定时任务短暂停顿，进程内分片上传和长连接可能需要重试，不覆盖整机故障。超过 135 秒的工作进程排空、进程标识异常或入口不健康都会中止切换或保留服务供核对，禁止强杀仍在服务的进程。数据库迁移独立安排。
 
 ## 核验与恢复
 
