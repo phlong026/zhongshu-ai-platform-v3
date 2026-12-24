@@ -15,11 +15,16 @@ FRONTEND = {
     src.PAIR: ("100644", "blob", "1dfd15f29f7060ddd73e6203e86e7ee6ab0e3ab2"),
     "scripts/resolve-paired-release.cjs": ("100644", "blob", "6123ebb98ba100c85703c67fe2cf0566d5c89c3f"),
 }
+RESTORE = {
+    "平台程序/deploy/platform/ops.py": ("100644", "blob", "ada31c03fe1c5f8859efb46aae2b30bc83aa1273"),
+    "平台程序/deploy/platform/postgres-policy.sql": ("100644", "blob", "cf94f50ae028687fd49e1ec8aca937ac56a9afdf"),
+}
 BACKEND = {
+    **RESTORE,
     src.PAIR: ("100644", "blob", "db2a97c2ea8932ebdcfa65f10179ccf7ca1eec22"),
     "平台程序/deploy/platform/cloud/pack_modules.py": ("100644", "blob", "31877f7fbd8a874126f9f18898c3b7c00180f78b"),
     ".github/maven-ci-settings.xml": ("100644", "blob", "63fee12a0e99d16b299cb125546c768d9764b227"),
-    "平台程序/script/release-rehearsal": ("040000", "tree", "81fce12f9dc7134188062b08574475c454683d77"),
+    "平台程序/script/release-rehearsal": ("040000", "tree", "2a5356798125fdf4c047df3ec83c24b628b9eb8b"),
 }
 
 
@@ -106,9 +111,9 @@ def verify(api, pkg, zip_path):
 # Only privileged operations require the installed control protocol. Offline rehearsal
 # and automatic preflight can also inspect a package built before this service existed.
 CONTROL_FRONT = {
-    src.CONTROL: ("100644", "blob", "fbde6f7b0722ab64f2137b7834fb8412a5e30257"),
-    "scripts/team/release_gate.py": ("100644", "blob", "3ec6bb4c2f7a2e853dbcefbf09f19027e8bda1e8"),
-    "scripts/team/policy.py": ("100644", "blob", "929a7d90c131eaee05f7f00f191ce8ba852d4c9f"),
+    src.CONTROL: ("100644", "blob", "df8f0e24bb042dc2244d7bbcf76b730a070dfec3"),
+    "scripts/team/release_gate.py": ("100644", "blob", "f5fd5d0c34a5c9f9fa676f0f888ae7fa50308b37"),
+    "scripts/team/policy.py": ("100644", "blob", "74446323f9187475ba5d3400d80ddd1e39cbc759"),
     ".github/workflows/frontend-ci.yml": ("100644", "blob", "60eaf6ff9c98bfeb55eb86327974da56e1791271"),
 }
 CONTROL_BACK = {
