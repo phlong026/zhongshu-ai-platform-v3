@@ -86,6 +86,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/paired-executor-tools"
           cp .pair-executor/平台程序/script/release-rehearsal/select_pair.py .pair-executor/平台程序/script/release-rehearsal/freeze_pair.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/平台程序/script/release-rehearsal/verify_r01.py "$RUNNER_TEMP/paired-executor-tools/"
+          cp .pair-executor/平台程序/deploy/platform/cloud/pack_modules.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/.github/maven-ci-settings.xml "$RUNNER_TEMP/paired-executor-tools/"
           printf 'MAVEN_ARGS=%s\n' "-ntp --global-settings $RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -316,17 +317,31 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/delivery-lite"
           tar -xzf "$RUNNER_TEMP/delivery/zhongshu-paired-release.tar.gz" -C "$RUNNER_TEMP/delivery-lite" platform.jar web manifest.json
-          tar -czf "$RUNNER_TEMP/delivery-lite/admin-web.tgz" -C "$RUNNER_TEMP/delivery-lite/web/admin" .
+          python3 -I "$RUNNER_TEMP/paired-executor-tools/pack_modules.py" pack
           rm -rf "$RUNNER_TEMP/delivery-lite/web"
           cp "$RUNNER_TEMP"/delivery/SHA256SUMS "$RUNNER_TEMP"/delivery/*.json "$RUNNER_TEMP/delivery-lite/"
           test -s "$RUNNER_TEMP/delivery-lite/platform.jar"
           test -s "$RUNNER_TEMP/delivery-lite/admin-web.tgz"
           test -s "$RUNNER_TEMP/delivery-lite/manifest.json"
       - name: Upload slim delivery
+        id: slim
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
           name: delivery-lite
           path: ${{ runner.temp }}/delivery-lite/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+      - name: Bind the module index to the uploaded slim delivery
+        env:
+          LITE_ID: ${{ steps.slim.outputs.artifact-id }}
+          LITE_DIGEST: ${{ steps.slim.outputs.artifact-digest }}
+        run: python3 -I "$RUNNER_TEMP/paired-executor-tools/pack_modules.py" bind
+      - name: Upload the module index and acceptance evidence
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: delivery-index
+          path: ${{ runner.temp }}/delivery-index/
           retention-days: 7
           compression-level: 0
           if-no-files-found: error
