@@ -2,6 +2,7 @@ package cn.iocoder.yudao.platformserver;
 
 import cn.iocoder.yudao.platformmigration.PlatformMigrationConfiguration;
 import cn.iocoder.yudao.module.franchise.design.publiccase.PublicCaseAccessService;
+import cn.iocoder.yudao.module.platform.wallet.controller.admin.FinanceExportController;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -14,6 +15,8 @@ import org.springframework.boot.web.servlet.context.ServletWebServerApplicationC
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.data.redis.stream.StreamMessageListenerContainer;
 import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -145,6 +148,13 @@ class PlatformBootIntegrationTest {
                 assertThat(context.containsBean("contentTaskJob")).isTrue();
                 assertThat(context.containsBean("saleContractService")).isTrue();
                 assertThat(context.containsBean("finReceiptService")).isTrue();
+                var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
+                assertThat(mappings.getHandlerMethods().entrySet())
+                        .filteredOn(entry -> FinanceExportController.class.isAssignableFrom(entry.getValue().getBeanType()))
+                        .singleElement().satisfies(entry -> {
+                            assertThat(entry.getKey().getPatternValues()).containsExactly("/admin-api/franchise/finance/exports");
+                            assertThat(entry.getKey().getMethodsCondition().getMethods()).containsExactly(RequestMethod.POST);
+                        });
                 assertThat(context.containsBean("engPlanService")).isTrue();
                 assertThat(context.getBean(PublicCaseAccessService.class)).isNotNull();
                 assertThat(context.getBean(org.quartz.Scheduler.class).isStarted()).isFalse();
