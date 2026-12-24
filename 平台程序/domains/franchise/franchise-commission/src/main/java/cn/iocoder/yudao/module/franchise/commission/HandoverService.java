@@ -75,7 +75,7 @@ public class HandoverService {
         var posts=new java.util.ArrayList<>(staffPostService.listActivePostsInOrg(commission.getCompanyId(),FranchiseRoles.ENGINEER));
         posts.addAll(staffPostService.listActivePostsInOrg(commission.getCompanyId(),FranchiseRoles.PROJECT_MANAGER));
         var users=directory.usersByIds(posts.stream().map(StaffPostDO::getUserId).distinct().toList());
-        return users.stream().filter(u->u.active() && u.userId()!=actor.userId()).map(u->new Receiver(u.userId(),u.name(),
+        return users.stream().filter(u->u.active()).map(u->new Receiver(u.userId(),u.name(),
                 posts.stream().filter(p->p.getUserId()==u.userId()).findFirst().orElseThrow().getRoleCode())).toList();
     }
 
@@ -117,7 +117,7 @@ public class HandoverService {
         var manifest=manifests.require(commissionId,input.dispatchSeq());
         if(input.confirmationAssetId()==null) throw exception(HANDOVER_INPUT_INVALID);
         manifests.validate(post,commission.getCompanyId(),input.confirmationAssetId(),"CONTRACT_ATTACHMENT");
-        StaffPostDO manager = requireManager(post, commission.getCompanyId(), input.managerUserId());
+        StaffPostDO manager = requireManager(commission.getCompanyId(), input.managerUserId());
         // 历史内部委托首次移交、退回重提均须先签约；持有共享行锁至提交，避免并发作废。
         var signed = InternalHandoverBasis.current(jdbc, commission, true);
         if (signed.contractId() == null) {
@@ -176,6 +176,8 @@ public class HandoverService {
             throw exception(COMMISSION_NOT_FOUND);
         }
         if (ExternalCommissionService.external(commission)) throw exception(COMMISSION_STATE_INVALID);
+        // 幂等键按用户隔离，兼岗人员切回业务岗后不能重放工程操作。
+        if (!FranchiseRoles.has(post, FranchiseRoles.ENGINEER)) throw exception(HANDOVER_DECISION_FORBIDDEN);
         // 幂等重放前置（阶段 2）：重放不适用状态门——首次办理后状态已流转（如 ACCEPTED），
         // 同键重放应直接返回首次结果（AC3 重复回调幂等依赖此顺序）。
         if (replayed(post,idempotencyKey,command,commissionId,commandName)) {
@@ -259,16 +261,13 @@ public class HandoverService {
                 handover.getNote(), basis.contractId(), handover.getFrozenSchemeVersion(),basis.planVersion());
     }
 
-    /** 接收人：同组织有效工程线任职（engineer / project-manager，sales-flow.js:106），且不是提交人本人 */
-    private StaffPostDO requireManager(PostSnapshot post, long storeOrgId, long targetUserId) {
-        if (targetUserId == post.userId()) {
-            throw exception(HANDOVER_TARGET_INVALID);
-        }
+    private StaffPostDO requireManager(long storeOrgId, long targetUserId) {
         List<StaffPostDO> engineers = staffPostService.listActivePostsInOrg(storeOrgId, FranchiseRoles.ENGINEER);
         List<StaffPostDO> managers = staffPostService.listActivePostsInOrg(storeOrgId, FranchiseRoles.PROJECT_MANAGER);
         StaffPostDO match = engineers.stream().filter(p -> p.getUserId() == targetUserId).findFirst()
                 .orElse(managers.stream().filter(p -> p.getUserId() == targetUserId).findFirst().orElse(null));
-        if (match == null) {
+        if (match == null || directory.usersByIds(List.of(targetUserId)).stream()
+                .noneMatch(user -> user.userId() == targetUserId && user.active())) {
             throw exception(HANDOVER_TARGET_INVALID);
         }
         return match;

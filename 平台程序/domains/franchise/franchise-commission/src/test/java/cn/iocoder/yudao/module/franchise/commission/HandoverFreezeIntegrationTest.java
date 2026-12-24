@@ -90,6 +90,25 @@ class HandoverFreezeIntegrationTest extends CommissionPgIntegrationTest {
     }
 
     @Test
+    void crossRoleLegacyHandoverRequiresEngineeringPostEvenOnReplay() {
+        long customerId = customerWithDispatchedDesign("P1/B1/F1");
+        insertSignedContract(customerId);
+        long id = commissionIdOf(customerId);
+        var manager = fixture.postFor(salesA1.userId(), store.orgId(), PROJECT_MANAGER, store.engineeringTeam());
+        assertThat(as(salesA1, () -> handovers.receivers(salesA1, id)))
+                .extracting(HandoverService.Receiver::userId).containsOnlyOnce(salesA1.userId());
+        as(salesA1, () -> handovers.submit(salesA1, id, packet(1, "P1/B1/F1", manager.userId()), idem()));
+        var decision = as(manager, () -> LegacyCommissionFixtures.reviewed(commissions, manager, id, "", true));
+        String key = idem();
+        assertError(() -> as(salesA1, () -> handovers.receive(salesA1, id, decision, key)),
+                FranchiseCommissionErrorCodes.HANDOVER_DECISION_FORBIDDEN);
+        assertThat(as(manager, () -> handovers.receive(manager, id, decision, key)).commission().getStatus())
+                .isEqualTo(CommissionDO.STATUS_ACCEPTED);
+        assertError(() -> as(salesA1, () -> handovers.receive(salesA1, id, decision, key)),
+                FranchiseCommissionErrorCodes.HANDOVER_DECISION_FORBIDDEN);
+    }
+
+    @Test
     void receiveCreatesSingleProjectLinkedToSaleContract() {
         long customerId = customerWithDispatchedDesign("P1/B1/F1");
         long contractId = insertSignedContract(customerId);
