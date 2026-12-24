@@ -132,6 +132,30 @@ class Origin(unittest.TestCase):
             with self.assertRaises(src.Block):
                 src.wechat_source(self.api, "request-77", F)
 
+    def test_manual_wechat_can_reuse_only_an_intact_archive_for_the_exact_main_commit(self):
+        row = dict(run("main", F, "cloud-release", 77), event="workflow_run",
+                   display_title=f"V3 queue 7 main {F}")
+        jobs = [dict(run_id=77, head_sha=F, status="completed", name=name, conclusion=result)
+                for name, result in (("check","success"), ("auto-wechat","success"),
+                                     ("auto-display","skipped"), ("approve","skipped"))]
+        item = dict(self.artifact, name="wechat-source", workflow_run={"id":77, "head_sha":F})
+        artifacts = [item]
+        self.api.get.return_value = {"workflow_runs":[row]}
+        self.api.listing.side_effect = lambda path, field: jobs if field == "jobs" else artifacts
+        self.assertEqual(src.prior_wechat_source(self.api, F, B), dict(id=20, size=60, digest="a"*64))
+        for change in ({"head_sha":B}, {"run_attempt":2}, {"event":"workflow_dispatch"},
+                       {"display_title":f"V3 queue 7 backend-main {B}"}, {"conclusion":"failure"}):
+            self.api.get.return_value = {"workflow_runs":[dict(row, **change)]}
+            self.assertIsNone(src.prior_wechat_source(self.api, F, B))
+        self.api.get.return_value = {"workflow_runs":[row]}
+        for artifacts in ([], [dict(item, expired=True)]):
+            self.assertIsNone(src.prior_wechat_source(self.api, F, B))
+        for artifacts in ([item, item], [dict(item, digest="bad")], [dict(item, workflow_run={"id":77,"head_sha":B})]):
+            with self.assertRaises(src.Block):
+                src.prior_wechat_source(self.api, F, B)
+        jobs[1]["conclusion"] = "skipped"
+        self.assertIsNone(src.prior_wechat_source(self.api, F, B))
+
     def test_compare_is_cross_checked_against_two_complete_regular_file_trees(self):
         blob = dict(path="styles.css", mode="100644", type="blob", sha=F, size=1024)
         changed = dict(blob, sha=B)

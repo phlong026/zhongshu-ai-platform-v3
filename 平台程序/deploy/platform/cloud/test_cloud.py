@@ -404,6 +404,8 @@ class DisplayTierTest(unittest.TestCase):
             self.assertIn("--property=MemoryMax=6G", args)
             self.assertIn("--property=MemorySwapMax=0", args)
             self.assertIn("--property=PrivateDevices=yes", args)
+            self.assertIn("--property=RuntimeMaxSec=660", args)
+            self.assertEqual(opts["timeout"], 690)
             return json.dumps(dict(dict(status="uploaded", frontend=FRONT, version=args[-1], robot=1,
                                          total_bytes=203, main_bytes=100, package_count=18), **response))
         with patch.object(cloud, "classification", return_value=second_risk), \
@@ -417,6 +419,38 @@ class DisplayTierTest(unittest.TestCase):
             confirm.assert_called_once_with(self.api, PKG, "request-77", "auto_wechat")
             return result
 
+    def test_manual_archive_still_needs_current_manifest_and_approval(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        source = {"id":8, "digest":"f"*64, "size":160}
+        with patch.object(src, "prior_wechat_source", return_value=source), \
+                patch.object(cloud.mini_source, "unwrap"), patch.object(cloud.mini_source, "extract") as extract, \
+                patch.object(cloud, "classification", return_value="control"), patch.object(src, "heads", return_value=PAIR), \
+                patch.object(cloud, "live", return_value={"backend":BACK}), patch.object(cloud, "run_upload") as worker, \
+                patch.object(cloud, "confirm", side_effect=src.Block("owner_approval_missing")) as confirm:
+            extract.side_effect = ValueError("inventory mismatch")
+            with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                cloud.upload(self.api, PKG, self.home/"lite", "request-78")
+            self.api.copy.assert_not_called()
+            self.assertEqual(extract.call_args.args[1:3], (self.home/"lite", FRONT))
+            extract.side_effect = lambda archive, lite, sha, dest: dest.mkdir()
+            with self.assertRaisesRegex(src.Block, "owner_approval_missing"):
+                cloud.upload(self.api, PKG, self.home/"lite", "request-78")
+            confirm.assert_called_once_with(self.api, PKG, "request-78", "wechat")
+            worker.assert_not_called()
+            self.assertFalse((self.home/"inflight.json").exists())
+            self.assertFalse((self.home/"request-78-wechat.started").exists())
+
+    def test_manual_without_an_archive_keeps_the_pinned_source_download(self):
+        cloud.UPLOAD.touch()
+        cloud.WX.touch()
+        self.api.get.return_value = {"workflow_runs":[]}
+        with patch.object(cloud.mini_source, "extract", side_effect=ValueError("unverified")):
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                cloud.upload(self.api, PKG, self.home/"lite", "request-78")
+        self.assertEqual(self.api.copy.call_args.args[0], f"https://codeload.github.com/{src.REPO}/tar.gz/{FRONT}")
+        self.api.download.assert_not_called()
+
     def test_first_upload_accepts_control_only_difference_and_deduplicates_next_request(self):
         result = self.auto_upload({})
         baseline = json.loads((self.home/"wechat-last-upload.json").read_bytes())
@@ -428,6 +462,48 @@ class DisplayTierTest(unittest.TestCase):
         repeated = cloud.upload(self.api, PKG, self.home/"lite", "request-78", "auto_wechat", "none")
         self.assertEqual(repeated["status"], "wechat_already_uploaded")
         self.api.download.assert_called_once()
+
+    def test_ambiguous_upload_has_only_safe_timing_and_no_retry(self):
+        import subprocess
+        raw = json.dumps(dict(status="failed", reason="upload_timeout", stage="transfer",
+                              compile_ms=68405, elapsed_ms=600010, detail="untrusted")).encode()
+        with patch.object(cloud, "command", side_effect=subprocess.CalledProcessError(1, [], output=raw)):
+            with self.assertRaisesRegex(src.Block, "wechat_upload_timeout"):
+                cloud.run_upload(self.home, FRONT, "1.0.20261223.152950", "request-88")
+        data = json.loads((self.home/"request-88-wechat-diagnostic.json").read_bytes())
+        self.assertEqual(data["stage"], "transfer")
+        self.assertEqual(data["compile_ms"], 68405)
+        self.assertEqual(data["elapsed_ms"], 600010)
+        self.assertNotIn("untrusted", str(data))
+        self.assertFalse((self.home/"wechat-last-upload.json").exists())
+
+    def test_controller_timeout_preserves_lock_and_discards_partial_output(self):
+        import subprocess
+        cloud.once("request-89-wechat", frontend=FRONT, version="1.0.20261224.090000", robot=1)
+        error = subprocess.TimeoutExpired(["untrusted"], 690,
+                                          output=b'{"status":"uploaded","stage":"receipt"}', stderr=b"private")
+        with patch.object(cloud, "command", side_effect=error) as worker:
+            with self.assertRaisesRegex(src.Block, "wechat_upload_timeout"):
+                cloud.run_upload(self.home, FRONT, "1.0.20261224.090000", "request-89")
+            with self.assertRaisesRegex(src.Block, "manual_reconciliation_required"):
+                cloud.reconcile(self.api)
+            worker.assert_called_once()
+        data = json.loads((self.home/"request-89-wechat-diagnostic.json").read_bytes())
+        self.assertEqual(set(data), {"at", "reason"})
+        self.assertEqual(data["reason"], "wechat_upload_timeout")
+        self.assertTrue((self.home/"request-89-wechat.started").exists())
+        self.assertFalse((self.home/"wechat-last-upload.json").exists())
+
+    def test_malformed_worker_failure_does_not_persist_arbitrary_errors(self):
+        import subprocess
+        for raw in (b"untrusted", b'{"status":"uploaded","stage":"secret","reason":"upload_timeout"}',
+                    b'{"status":"failed","stage":"secret","elapsed_ms":true,"compile_ms":-1}'):
+            with patch.object(cloud, "command", side_effect=subprocess.CalledProcessError(1, [], output=raw)):
+                with self.assertRaisesRegex(src.Block, "wechat_unconfirmed"):
+                    cloud.run_upload(self.home, FRONT, "1.0.20261223.152950", "request-90")
+            saved = (self.home/"request-90-wechat-diagnostic.json").read_text()
+            for field in ("secret", "untrusted", "elapsed_ms", "compile_ms"):
+                self.assertNotIn(field, saved)
 
     def test_pre_upgrade_receipt_without_robot_suppresses_replay_including_combined(self):
         cloud.UPLOAD.touch()
