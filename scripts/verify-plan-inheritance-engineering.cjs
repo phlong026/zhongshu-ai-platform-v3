@@ -318,6 +318,7 @@ test('并行计划仍保留原节点编号，半对日期及倒置日期不得�
 test('未约定开工前期款不强造首款门槛，付款计划变更必须重新准备，混合版本不能提交', () => {
   const h = harness('start'); h.payment.paymentPlan.stages.forEach(r => r.trigger = 'ON_FINISH');
   assert.equal(h.view().actions[0].action, 'start');
+  assert.match(h.view().startPayment, /没有“合同签约”或“开工前”付款节点/);
   h.payment.needsRefresh = true; h.payment.preparedVersion = 2;
   let data = h.view(); assert.equal(data.actions.length, 0); assert.match(data.next.url, /prepare$/);
   h.payment.needsRefresh = false; h.bundle.collections.stages[0].planVersion = 2;
@@ -824,4 +825,20 @@ test('B03 开工办理仍保留实际改动，恢复到新原值或同值已写�
     const body = h.calls.find(c => c[0] === 'prepare')[2];
     assert.equal('workers' in body || 'clearWorkers' in body, false);
   }
+});
+
+test('工程端继承四个付款节点的统一名称', () => {
+  const h = harness();
+  for (const [trigger, name] of Object.entries({ ON_SIGN: '合同签约', ON_START: '工程开工', ON_TOPPING: '主体封顶', ON_FINISH: '整房交付' })) {
+    h.payment.paymentPlan.stages[0].trigger = trigger;
+    assert.equal(h.Payments.parse(h.payment).rows[0].condition, name);
+  }
+});
+
+test('工程端按原合同区分工程完工和整房交付', () => {
+  const h=harness(), tail=h.payment.paymentPlan.stages[2];
+  tail.afterDelivery=false;
+  assert.equal(h.Payments.parse(h.payment).rows[2].condition,'工程完工（原约定）');
+  tail.afterDelivery=true;
+  assert.equal(h.Payments.parse(h.payment).rows[2].condition,'整房交付');
 });

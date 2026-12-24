@@ -1,3 +1,5 @@
+const { milestoneLabel } = require('../../utils/payment-milestones');
+const paymentTriggers = { BEFORE_START: '开工前', DATE: '约定日期', MANUAL: '手动确认', LEGACY_BASE_DONE: '基础完工', LEGACY_TOPPING: '封顶' };
 const api = require('./api');
 const { money } = require('../../utils/money');
 const SECTIONS = [{ key: 'overview', label: '概览' }, { key: 'customers', label: '客户' }, { key: 'projects', label: '工程' }, { key: 'books', label: '账本' }, { key: 'finance', label: '财务' }];
@@ -133,7 +135,7 @@ function project(row, register) {
     stages: (row.paymentStages || []).map((stage, index) => ({ id: api.id(stage.stageId), name: stage.label || ({ first: '签约款', foundation: '基础完工款', topping: '封顶款' }[stage.stage]) || '第 ' + (stage.sequence || index + 1) + ' 期', amount: money(stage.amountCents),
       received: money(stage.collectedCents), refunded: money(stage.refundedCents), balance: money(stage.balanceCents), dueDate: stage.dueDate || '',
       ratio: stage.ratioBps == null ? '' : (Number(stage.ratioBps) / 100) + '%',
-      trigger: stage.trigger === 'NODE_COMPLETED' ? '工程节点 ' + stage.nodeIndex + ' 完成' : ({ ON_SIGN: '合同签约', BEFORE_START: '开工前', ON_FINISH: '工程完工', DATE: '约定日期', MANUAL: '手动确认', LEGACY_BASE_DONE: '基础完工', LEGACY_TOPPING: '封顶' }[stage.trigger]) || stage.trigger || '' })),
+      trigger: stage.trigger === 'NODE_COMPLETED' ? '工程节点 ' + stage.nodeIndex + ' 完成' : milestoneLabel(stage) || paymentTriggers[stage.trigger] || stage.trigger || '' })),
     closureFields: fields(closure, { deliveredAt: '交付日期', recipient: '签收人', deliverNote: '交付说明', settledAt: '结算日期', settleNote: '结算说明', archivedAt: '归档时间' }), files
   };
 }

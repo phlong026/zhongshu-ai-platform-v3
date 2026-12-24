@@ -94,6 +94,10 @@ function form(step = {}, currentNextFollowOn) {
   const def = definition(step.code), source = step.fields || {}, fields = {};
   for (const row of def ? def.fields : []) fields[row.key] = row.type === 'boolean' ? source[row.key] === true
     : row.type === 'money' ? fromCents(source[row.key]) : String(source[row.key] == null ? '' : source[row.key]);
+  if (step.code==='HOUSE_SELECTION'&&step.canWrite&&!houseSelection.isCustom({fields})) {
+    if (['待客户确认','需要调整方案'].includes(fields.selectionResult)) fields.confirmed=false;
+    if (!fields.confirmed&&fields.selectionResult==='客户已确认方案') fields.selectionResult='待客户确认';
+  }
   const appointment = ['PENDING','DECLINED'].includes(source.invitationResult) ? '' : String(source.appointmentAt || '');
   // 升级前第 1 步的“下次联系”不再是表单项；已保存的值原样带回，不因本版的一次保存而丢失。
   const legacyNextContactOn = step.code === 'INVITATION' && /^\d{4}-\d{2}-\d{2}$/.test(String(source.nextContactOn || ''))
@@ -144,8 +148,9 @@ function completionIssues(code, form, workflow) {
   if (!requiredKeys[code]) return [];
   const def=definition(code), f=form.fields, issues=[];
   const add=(key,label,valid)=>{if (!valid) issues.push({key,label});};
-  add('occurredOn',def.dateLabel,form.occurredOn && form.occurredOn<=today());
-  if (form.nextFollowOn) add('nextFollowOn','下次跟进日期',form.nextFollowOn>=today());
+  if (code==='HOUSE_SELECTION'&&!houseSelection.isCustom(form)) add('attachments','方案文件或参考户型',f.referenceCaseId||form.attachments.length);
+  if (code==='MEASUREMENT') add('attachments','测量原件',form.attachments.length);
+  if (code!=='QUOTATION') add('occurredOn',def.dateLabel,form.occurredOn && form.occurredOn<=today());
   if (code==='INVITATION') {
     add('contactMethod','邀约方式',f.contactMethod);
     add('invitationResult','客户确认邀约',f.invitationResult==='CONFIRMED');
@@ -158,17 +163,19 @@ function completionIssues(code, form, workflow) {
     add('amountCents','报价金额',Number(f.amountCents)>0);
     if (f.quoteId || !workflow?.supportsAutomaticDocumentVersions) add('versionLabel','报价版本',String(f.versionLabel||'').trim());
     if (!f.quoteId) add('scope','报价范围',String(f.scope||'').trim());
+    add('occurredOn',def.dateLabel,form.occurredOn && form.occurredOn<=today());
+    if (form.nextFollowOn) add('nextFollowOn','下次跟进日期',form.nextFollowOn>=today());
     add('result','沟通结果',String(f.result||'').trim());
     add('communicated','已向客户说明报价',f.communicated);
   } else {
     for (const row of houseSelection.fields(def,form)) {
       if (!requiredKeys[code].includes(row.key)) continue;
       const value=f[row.key];
-      add(row.key,row.label,row.type==='boolean' ? value : row.type==='number' ? Number(value)>0 : String(value||'').trim());
+      const contradictsConfirmation=code==='HOUSE_SELECTION'&&row.key==='confirmed'&&!houseSelection.isCustom(form)&&['待客户确认','需要调整方案'].includes(f.selectionResult);
+      add(row.key,row.label,row.type==='boolean' ? value&&!contradictsConfirmation : row.type==='number' ? Number(value)>0 : String(value||'').trim());
     }
-    if (code==='HOUSE_SELECTION'&&!houseSelection.isCustom(form)) add('attachments','方案文件或参考户型',f.referenceCaseId||form.attachments.length);
-    if (code==='MEASUREMENT') add('attachments','测量原件',form.attachments.length);
   }
+  if (code!=='QUOTATION'&&form.nextFollowOn) add('nextFollowOn','下次跟进日期',form.nextFollowOn>=today());
   return issues;
 }
 function readyToFinish(code, form, workflow) {

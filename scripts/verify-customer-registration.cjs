@@ -87,6 +87,27 @@ test('registration requires address before making a request and submits a full t
   assert.equal(page.destination.id,'77');
 });
 
+test('登记客户可点击保存并依页面顺序定位首个缺项',()=>{
+  const {page,requests}=pageHarness();page.openModal('register');
+  const save=flatten(render(workflowTemplate,page.data)).find(node=>node.attrs?.bindtap==='saveModal');
+  assert.equal(Boolean(save.attrs.disabled),false);
+  for(const [field,value,target] of [['name','','name'],['name','罗先生','phone'],['phone','13800000000','source'],['source','朋友介绍','address']]){
+    page.data.form[field]=value;page.platformSubmitRegister();
+    assert.equal(page.data.sheetFocusTarget,'customer-'+target+'-field');
+    assert.equal(requests.length,0);
+  }
+  Object.assign(page.data.form,address);page.platformSubmitRegister();
+  assert.equal(page.data.sheetFocusTarget,'customer-summary-field');assert.equal(requests.length,0);
+});
+
+test('登记地址逐级定位到首个缺失的地区控件',()=>{
+  const {page,requests}=pageHarness();page.openModal('register');
+  Object.assign(page.data.form,{name:'罗先生',phone:'13800000000',source:'朋友介绍',province:'湖北省',city:'武汉市'});
+  page.selectComponent=()=>({measureRequiredField(key,callback){assert.equal(key,'district');callback({top:380});}});
+  page.createSelectorQuery=()=>({select(){return this;},fields(options,callback){assert.ok(options.scrollOffset);callback({top:100,scrollTop:20});return this;},exec(){}});
+  page.platformSubmitRegister();assert.equal(page.data.sheetScrollTop,288);assert.equal(page.data.invalidAddressKey,'district');assert.equal(requests.length,0);
+});
+
 test('details and edit preserve all address levels, and village keywords remain searchable',()=>{
   const model=CRM.detailView({customer:{id:'42',name:'客户',...address},follows:[],schemes:[]},{canWrite:true});
   assert.match(model.customer.address,/纸坊街道 某社区 一组12号/);
@@ -315,7 +336,7 @@ test('registration retries invalid region data and saves and rereads the same is
     const picker=controls.find(node=>node.tag==='picker'&&node.attrs['data-level']===level);
     assert.equal(picker.attrs.disabled,false);
     assert.equal(picker.attrs['range-key'],'name');
-    assert.ok(picker.children.some(node=>node.attrs?.class==='address-row'));
+    assert.ok(picker.children.some(node=>node.attrs?.class?.split(' ').includes('address-row')));
     component[picker.attrs.bindchange]({currentTarget:{dataset:{level}},detail:{value}});
     await pending;
   };

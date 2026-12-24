@@ -209,15 +209,29 @@ Page({
  },
  platformSubmitRegister(){
   if(this.__customerWrite)return this.runCustomerWrite(this.__customerWrite);
-  const f=this.data.form,fail=msg=>this.setData({error:msg,busy:false});
+  const f=this.data.form,fail=(msg,field)=>{
+   const addressKey=field==='address'?['province','city','district','town','village'].find(key=>!String(f[key]||'').trim())||'town':'';
+   this.setData({error:msg,busy:false,sheetFocusTarget:'',invalidFormField:field,invalidAddressKey:addressKey},()=>{
+    const addressControl=addressKey&&this.selectComponent?.('#customer-address');
+    if(!addressControl?.measureRequiredField)return this.setData({sheetFocusTarget:'customer-'+field+'-field'});
+    addressControl.measureRequiredField(addressKey,rect=>{
+     if(this.data.invalidFormField!==field||this.data.invalidAddressKey!==addressKey)return;
+     if(!rect)return this.setData({sheetFocusTarget:'customer-address-field'});
+     this.createSelectorQuery().select('.sheet-fields').fields({rect:true,scrollOffset:true},view=>{
+      if(view&&this.data.invalidFormField===field&&this.data.invalidAddressKey===addressKey)this.setData({sheetScrollTop:Math.max(0,view.scrollTop+rect.top-view.top-12)});
+     }).exec();
+    });
+   });
+   wx.showToast({title:msg,icon:'none'});
+  };
   const name=String(f.name||'').trim();
-  if(!name||name.length>64)return fail('请填写客户姓名（64字以内）');
-  if(!PF.validPhone(f.phone))return fail('请输入11位有效手机号');
+  if(!name||name.length>64)return fail('请填写客户姓名（64字以内）','name');
+  if(!PF.validPhone(f.phone))return fail('请输入11位有效手机号','phone');
   const summary=String(f.summary||'').trim();
-  if(!summary||summary.length>500)return fail('请填写需求摘要（500字以内）');
   const source=String(f.source||'').trim();
-  if(!source||source.length>64)return fail('请选择获客来源');
-  const addressError=PF.addressError(f,true);if(addressError)return fail(addressError);
+  if(!source||source.length>64)return fail('请选择获客来源','source');
+  const addressError=PF.addressError(f,true);if(addressError)return fail(addressError,'address');
+  if(!summary||summary.length>500)return fail('请填写需求摘要（500字以内）','summary');
   return this.startCustomerWrite('capture',PF.capturePayload(f));
  },
  platformSubmitEdit(){
@@ -770,7 +784,7 @@ Page({
   this.__formWindowHeight=info.windowHeight;
   this.__formTopInset=info.statusBarHeight?info.statusBarHeight+44:12;
   this.__focusedFormField='';
-  this.setData({keyboardInset:0,formStatusHeight:info.statusBarHeight||20,sheetHeight:Math.round(info.windowHeight*.9),sheetFocusTarget:'',sheetScrollTop:0});
+  this.setData({keyboardInset:0,formStatusHeight:info.statusBarHeight||20,sheetHeight:Math.round(info.windowHeight*.9),sheetFocusTarget:'',sheetScrollTop:0,invalidFormField:''});
  },
  formKeyboardChanged(event){
   if(!this.data.modal)return;
@@ -803,13 +817,13 @@ Page({
  sheetScrolled(event){this.__sheetScrollTop=event.detail.scrollTop;},
  customerAddressChanged(event){
   if(this.data.busy||this.data.customerRetry)return;
-  const values={error:''};Object.entries(PF.addressPayload(event.detail.value)).forEach(([key,value])=>{values['form.'+key]=value;});
+  const values={error:'',invalidFormField:''};Object.entries(PF.addressPayload(event.detail.value)).forEach(([key,value])=>{values['form.'+key]=value;});
   this.setData(values);this.saveDraft();
  },
  modal(e){this.openModal(e.currentTarget.dataset.modal);},
  closeModal(){if(this.data.busy)return;const registration=this.data.modal==='register'&&this.data.view==='customers';this.__customerWrite=null;this.setData({customerRetry:''});if(wx.hideKeyboard)wx.hideKeyboard();this.setData({modal:'',error:'',keyboardInset:0,sheetFocusTarget:''});if(registration)return this.returnToCustomers();},
  noop(){},
- input(e){if(this.__customerWrite)return;const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:e.detail.value,error:''});this.saveDraft();},
+ input(e){if(this.__customerWrite)return;const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:e.detail.value,error:'',invalidFormField:''});this.saveDraft();},
  pickTransferOwner(e){
   if(this.__customerWrite)return;
   const index=Number(e.detail.value),candidate=Number.isInteger(index)&&(this.__transferCandidates||[])[index];
@@ -818,7 +832,7 @@ Page({
    error:candidate&&candidate.ambiguous?'接手人姓名和部门相同，请核对员工资料后再选':''});
   this.saveDraft();
  },
- pick(e){if(this.__customerWrite)return;const {key,options}=e.currentTarget.dataset;const values=e.currentTarget.dataset.values||this.data[options];this.setData({['form.'+key]:values?values[Number(e.detail.value)]:e.detail.value,error:''});this.saveDraft();},
+ pick(e){if(this.__customerWrite)return;const {key,options}=e.currentTarget.dataset;const values=e.currentTarget.dataset.values||this.data[options];this.setData({['form.'+key]:values?values[Number(e.detail.value)]:e.detail.value,error:'',invalidFormField:''});this.saveDraft();},
  toggle(e){const key=e.currentTarget.dataset.key;this.setData({['form.'+key]:!this.data.form[key],error:''});this.saveDraft();},
  saveDraft(){// API 态：草稿不落本地存储；表单变更即作废命令快照/标记上次报价
   this.__formEditGen=(this.__formEditGen||0)+1;this.__cmdKeys={};if(this.data.view==='budget'&&this.data.budgetResult&&!this.data.budgetResult.stale)this.setData({'budgetResult.stale':true});},

@@ -6,7 +6,8 @@ const id = value => typeof value === 'number' && !Number.isSafeInteger(value) ? 
 const amount = value => (typeof value === 'number' || typeof value === 'string' && /^\d+$/.test(value))
   && Number.isSafeInteger(Number(value)) && Number(value) >= 0 ? Number(value) : null;
 const money = value => amount(value) == null ? '—' : (Number(value) / 100).toFixed(2);
-const label = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', ON_FINISH: '工程完工', DATE: '指定日期', MANUAL: '手动确认', LEGACY_BASE_DONE: '基础完工（原约定）', LEGACY_TOPPING: '主体封顶（原约定）' };
+const { milestoneLabel } = require('../../utils/payment-milestones');
+const label = { BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', DATE: '指定日期', MANUAL: '手动确认', LEGACY_BASE_DONE: '基础完工（原约定）', LEGACY_TOPPING: '主体封顶（原约定）' };
 const field = (key, name, type = 'text') => ({ key, label: name, type, ...(type === 'textarea' ? { maxLength: 1000 } : {}) });
 const collectionMethods = [
   { label: '请选择', value: '' },
@@ -61,7 +62,7 @@ function parse(response) {
     if (!id(row.id) || !String(row.key || '') || amount(row.amountCents) == null) throw Error('正式付款节点数据不完整，请重新加载');
     return { ...row, id: id(row.id), key: String(row.key), label: String(row.label || row.key),
       amountText: money(row.amountCents), ratioText: row.ratioBps == null ? '' : (Number(row.ratioBps) / 100).toFixed(2) + '%',
-      condition: (label[row.trigger] || '原合同约定') + (row.trigger === 'NODE_COMPLETED' ? ' · 第' + row.nodeIndex + '节点' : ''), dueDate: day(row.dueDate) };
+      condition: (milestoneLabel(row) || label[row.trigger] || '原合同约定') + (row.trigger === 'NODE_COMPLETED' ? ' · 第' + row.nodeIndex + '节点' : ''), dueDate: day(row.dueDate) };
   }).sort((a, b) => a.sequence - b.sequence);
   if (new Set(rows.map(r => r.id)).size !== rows.length || new Set(rows.map(r => r.key)).size !== rows.length
       || rows.reduce((sum, r) => sum + Number(r.amountCents), 0) !== Number(plan.totalCents)) throw Error('正式付款计划汇总不一致，请重新加载');
@@ -264,7 +265,7 @@ function apply(data, bundle, response, options = {}) {
     } else if (verified) {
       data.startPaymentState = unpaid.length ? '待收齐' : early.length ? '已核实收齐' : '无开工前约定款';
       data.startPayment = unpaid.length ? '未满足 · 待财务核实收齐 ' + unpaid.map(row=>row.label).join('、')
-        : early.length ? '当前版本的开工前各期款项已核实收齐。' : '当前确认版本无签约时或开工前付款期次。';
+        : early.length ? '当前版本的开工前各期款项已核实收齐。' : '当前确认版本没有“合同签约”或“开工前”付款节点。';
     }
     const scheduled = startPlanReady(data.p.plan.nodes);
     data.paymentConflict = mixed;

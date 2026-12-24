@@ -6,7 +6,8 @@ const statusLabels = { NOT_REGISTERED: '待登记委托', EXTERNAL_PENDING: '等
   HANDOVER_SUBMITTED: '待工程接收', HANDOVER_RETURNED: '工程退回补充', ACCEPTED: '工程已接收',
   FEE_PENDING: '历史费用待审批', FEE_RETURNED: '历史费用已退回', DESIGNING: '历史设计中', DESIGN_COMPLETED: '历史设计完成', DISPATCHED: '历史成果已下发' };
 const sourceLabels = { NONE: '尚未约定', DRAFT: '客户付款草案', CONTRACT: '正式合同' };
-const triggerLabels = { ON_SIGN: '签约时', BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', ON_FINISH: '完工时', DATE: '约定日期', MANUAL: '手动登记', LEGACY_BASE_DONE: '原基础完工', LEGACY_TOPPING: '原封顶' };
+const { milestoneLabel } = require('../../utils/payment-milestones');
+const triggerLabels = { BEFORE_START: '开工前', NODE_COMPLETED: '工程节点完成', DATE: '约定日期', MANUAL: '手动登记', LEGACY_BASE_DONE: '原基础完工', LEGACY_TOPPING: '原封顶' };
 const slots = [{ key: 'resultAssetId', label: '外部设计成果' }, { key: 'drawingAssetId', label: '施工图文件' }, { key: 'reviewAssetId', label: '专业审核依据' }];
 const requestFields = [
   { key: 'providerName', label: '外部服务方', max: 100, placeholder: '选填，填写设计公司或服务方名称' },
@@ -38,7 +39,7 @@ function plan(value, customerId, companyId) {
   const rows = value.stages.map((row, index) => {
     const cents = Number(row.amountCents); if (!Number.isSafeInteger(cents) || cents < 0) throw Error('付款节点金额无效'); sum += cents;
     return { label: String(row.label || '第' + (index + 1) + '期'), amountText: (cents / 100).toFixed(2), sequence: row.sequence ?? index + 1,
-      condition: (triggerLabels[row.trigger] || '待核对条件') + (row.trigger === 'NODE_COMPLETED' && row.nodeIndex != null ? ' · 节点 ' + row.nodeIndex : ''),
+      condition: (milestoneLabel(row) || triggerLabels[row.trigger] || '待核对条件') + (row.trigger === 'NODE_COMPLETED' && row.nodeIndex != null ? ' · 节点 ' + row.nodeIndex : ''),
       dueDate: day(row.dueDate), ratioText: row.ratioBps == null ? '' : (Number(row.ratioBps) / 100).toFixed(2).replace(/\.00$/, '') + '%' };
   });
   if (sum !== total) throw Error('付款节点合计与总额不一致');
