@@ -49,6 +49,8 @@ final class MaterialProcurementTodoProjectionFixture {
             CREATE TEMP TABLE fr_eng_material_movement(id bigint PRIMARY KEY,company_id bigint,project_id bigint,
                 material_id bigint,kind text,settlement_status text)
             """);
+        // 池化连接上已有的查询可能仍指向同名常规表，建好临时表后重新解析。
+        jdbc.execute("DISCARD PLANS");
         jdbc.update("INSERT INTO fr_eng_project VALUES (?,?,'南山项目','IN_PROGRESS')", PROJECT, ORG);
         jdbc.update("INSERT INTO fr_eng_material VALUES (?,?,?,?,'水泥',1000,'SUBMITTED')", MATERIAL, ORG, PROJECT, PLAN);
         jdbc.update("""

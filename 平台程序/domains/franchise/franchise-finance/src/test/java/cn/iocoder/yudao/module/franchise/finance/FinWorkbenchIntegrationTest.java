@@ -321,6 +321,8 @@ class FinWorkbenchIntegrationTest extends FranchisePgIntegrationTest {
      CREATE TEMP TABLE fr_eng_closure(company_id bigint,project_id bigint,delivered_at date,delivered_by bigint,file_asset_id bigint,recipient text) ON COMMIT DROP;
      CREATE TEMP TABLE fr_fin_refund(receipt_id bigint,company_id bigint,status text,replaced_by_id bigint,deleted boolean,amount_cents bigint) ON COMMIT DROP;
      """);
+   // 池化连接上已有的查询可能仍指向同名常规表，建好临时表后重新解析。
+   jdbc.execute("DISCARD PLANS");
  }
 
  @Nested @org.springframework.transaction.annotation.Transactional
