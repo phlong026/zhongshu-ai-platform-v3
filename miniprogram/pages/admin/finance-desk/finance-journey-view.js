@@ -14,9 +14,10 @@ function context(row,books,stages=[]){
  const fallback=stage?stage.customer_name+' · 合同款':scope.startsWith('contract:')?'客户合同款':scope==='company'?'公司日常账':'待补充归属';
  return {scope,projectName:book?.name||projectName||fallback};
 }
-function payableRows(facts,books,stages,reimbursements=[]){
+function payableRows(facts,books,stages,reimbursements=[],summary){
  const byId=new Map(reimbursements.map(row=>[String(row.id),row]));
- return PF.payableProgress(facts.payables||[],facts.payments||[],facts.refunds||[],facts.receipts).map(q=>{
+ const rows=facts?PF.payableProgress(facts.payables||[],facts.payments||[],facts.refunds||[],facts.receipts):summary||[];
+ return rows.map(q=>{
   const original=q.sourceType==='reimbursement'?byId.get(String(q.id)):null;
   const authoritative=original&&Number.isSafeInteger(Number(original.remaining));
   const remaining=authoritative?Math.max(0,Number(original.remaining)):q.remainingCents;
@@ -30,17 +31,22 @@ function payableRows(facts,books,stages,reimbursements=[]){
  });
 }
 const { isFundMovement } = PF;
+// 同一天会比较大量原单。旧版小程序没有 Intl 时沿用系统排序。
+const compareId=typeof Intl!=='undefined'&&typeof Intl.Collator==='function'
+ ? new Intl.Collator(undefined,{numeric:true}).compare
+ : (a,b)=>a.localeCompare(b,undefined,{numeric:true});
 function cashRows(facts,books,stages,role){
  const qs=new Map((facts.payables||[]).map(q=>[String(q.id),q]));
  const rs=new Map((facts.receipts||[]).map(r=>[String(r.id),r]));
  const ps=new Map((facts.payments||[]).map(p=>[String(p.id),p]));
+ const totals=facts.refundTotals||PF.refundTotals(facts.refunds);
  const rows=[];
  const add=(raw,type,sourceKind,date,sign,name,source)=>{
   const q=source||{},key=({receipt:'r-',payment:'p-',refund:'f-'})[sourceKind]+raw.id;
   const refundDir=sourceKind==='refund'?(raw.refundDirection==='expense'?'expense':'client'):'';
   const recovery=sourceKind==='receipt'&&PF.isEmployeeRecovery(q);
   const employeeRecoveryRefund=refundDir==='client'&&PF.isEmployeeRecovery(q);
-  const returned=(facts.refunds||[]).filter(f=>PF.isActiveRefund(f)&&String(sourceKind==='receipt'?f.receiptId:f.paymentId)===String(raw.id)&&(sourceKind==='receipt'?f.refundDirection!=='expense':f.refundDirection==='expense')).reduce((n,f)=>n+Number(f.amountCents),0);
+  const returned=(sourceKind==='receipt'?totals.receipts:totals.payments).get(String(raw.id))??0;
   const movement = sourceKind==='payment' && typeof raw.fundMovementLeg==='boolean' ? raw.fundMovementLeg : isFundMovement(q);
   const receiptRefund=recovery&&returned>0?'净归还 ¥'+V.money(Number(raw.amountCents)-returned):sourceKind==='receipt'&&returned>0
    ? (returned===Number(raw.amountCents)?'全额已退':'已退')+' ¥'+V.money(returned) : '';
@@ -61,7 +67,20 @@ function cashRows(facts,books,stages,role){
   const q=expense?(qs.get(String(origin&&origin.payableId))||origin):origin;
   add(f,expense?'EXPENSE_REFUND':'REFUND','refund',f.date,expense?'+':'−',(expense?'支出退回 · ':PF.isEmployeeRecovery(q)?'员工归还退款 · ':'客户退款 · ')+(q&&q.name||q&&stageName(q.stage)||origin&&origin.name||'原收付款'),q||f);
  }
- return rows.sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id,undefined,{numeric:true}));
+ return rows.sort((a,b)=>b.date.localeCompare(a.date)||compareId(b.id,a.id));
+}
+function presentFlow(raw){
+ const amount=Number(raw.amountCents),refundable=raw.refundableCents==null?amount:Number(raw.refundableCents);
+ if(!Number.isSafeInteger(amount)||!Number.isSafeInteger(refundable))throw new Error('流水金额无效，请刷新重试');
+ const returned=Math.max(0,amount-refundable),receipt=raw.sourceKind==='receipt';
+ const statusText=raw.statusText||(receipt&&raw.employeeRecovery&&returned>0?'净归还 ¥'+V.money(refundable)
+  :receipt&&returned>0?(returned===amount?'全额已退':'已退')+' ¥'+V.money(returned):'已登记');
+ const label=raw.label||(raw.employeeRecoveryRefund?'员工归还退款':raw.type==='RECEIPT'?'收款':raw.type==='PAYMENT'?'付款':raw.type==='EXPENSE_REFUND'?'支出退回':'客户退款');
+ const category=raw.category||(raw.type==='RECEIPT'?'收款':raw.type==='PAYMENT'?'付款':raw.type==='EXPENSE_REFUND'?'支出退回':'退款');
+ return {...raw,id:String(raw.id),amountCents:amount,amount_cents:amount,refundableCents:refundable,
+  date:day(raw.date||raw.businessDate),label,category,statusText,tone:raw.sign==='+'?'income':'expense',amount:V.money(amount),
+  account_name:raw.accountName||'',transaction_no:raw.transactionNo||'',voucher_file_id:raw.voucherFileId,
+  source_type:raw.sourceType,funding_type:raw.fundingType||'COMPANY',payable_id:raw.payableId==null?'':String(raw.payableId)};
 }
 function filterCash(rows,{month='',keyword='',direction='all',scope=''}={}){const word=keyword.trim().toLowerCase();return rows.filter(r=>(!month||r.date.slice(0,7)===month)&&(!scope||r.scope===scope)&&(direction==='all'||(direction==='in'?r.sign==='+':r.sign!=='+' ))&&(!word||[r.name,r.projectName,r.counterparty,r.transaction_no].join(' ').toLowerCase().includes(word)));}
 function refundOptions(sources,cashRows,sourceKind) {
@@ -98,4 +117,4 @@ function reimbursementPresentation(records){
   .filter((group,index)=>index<3||group.rows.length)
   .map(group=>({state:group.state,count:group.rows.length}))};
 }
-module.exports={isFundMovement,stageName,scopeOf,context,payableRows,cashRows,filterCash,refundOptions,reimbursementPresentation};
+module.exports={isFundMovement,stageName,scopeOf,context,payableRows,cashRows,presentFlow,filterCash,refundOptions,reimbursementPresentation};

@@ -489,6 +489,21 @@ test('刷新权限期间切岗时丢弃旧响应，归档项目不会出现普�
  }
 });
 
+test('收支原单与流水只共享同次显示的相同请求，重进和刷新重新读取', async t=>{
+ const env=await realLedger('finance');
+ t.after(()=>env.page.onHide());
+ for(const tab of ['payables','receivables']){
+  env.page.onLoad({view:'flows',tab});
+  env.requests.length=0;
+  for(const n of [1,2]){
+   env.page.onShow();await flush();
+   const count=(name,status)=>env.requests.filter(({route,request})=>route==='/franchise/finance/'+name&&request.data?.status===status).length;
+   for(const name of ['payables','payments','refunds','receipts'])assert.equal(count(name),n,name);
+   assert.equal(count('receipts','待登记'),n);
+  }
+ }
+});
+
 test('runtime-16: 工作台与账本仅同轮共读，无条件收款不吞待登记、刷新和换岗另读',async()=>{
  const env=await realLedger('finance',undefined,projectId);
  const reads=()=>env.requests.filter(x=>x.route==='/franchise/finance/receipts');

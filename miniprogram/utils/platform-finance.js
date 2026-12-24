@@ -44,6 +44,18 @@ function isEmployeeRecovery(row) {
 function isActiveRefund(row) {
   return row?.status === '已核实' && !row.deleted && row.replacedById == null && row.replaced_by_id == null;
 }
+// 收款和付款可能使用相同编号，两类原单必须分别累计。
+function refundTotals(refunds) {
+  const receipts = new Map(), payments = new Map();
+  for (const refund of refunds || []) {
+    if (!isActiveRefund(refund)) continue;
+    const expense = refund.refundDirection === 'expense';
+    const totals = expense ? payments : receipts;
+    const id = String(expense ? refund.paymentId : refund.receiptId);
+    totals.set(id, (totals.get(id) ?? 0) + Number(refund.amountCents));
+  }
+  return { receipts, payments };
+}
 function ledgerRows(receipts, payments, refunds, month) {
   const recoveries = new Set((receipts || []).filter(isEmployeeRecovery).map(r => String(r.id)));
   const monthOf = r => financeDay(r.receivedDate || r.payDate || r.date).slice(0, 7);
@@ -115,21 +127,24 @@ function payableProgress(payables, payments, refunds, receipts = []) {
     }
     return number;
   };
-  const allPayments = new Map();
-  const activePayments = new Map();
+  const paymentsById = new Map();
   const paidByPayable = new Map();
   for (const payment of payments) {
     if (!payment || payment.id == null) throw new Error('付款数据缺少编号，请刷新重试');
     const paymentId = String(payment.id);
-    if (allPayments.has(paymentId)) throw new Error('付款数据重复，请刷新重试');
-    allPayments.set(paymentId, payment);
-    if (payment.status !== '已核实' || payment.deleted) continue;
+    if (paymentsById.has(paymentId)) throw new Error('付款数据重复，请刷新重试');
+    // 退回引用已作废付款时跳过，原付款缺失时仍须阻止登记。
+    if (payment.status !== '已核实' || payment.deleted) {
+      paymentsById.set(paymentId, null);
+      continue;
+    }
     if (payment.payableId == null) throw new Error('付款数据缺少应付编号，请刷新重试');
     const amount = cents(payment.amountCents, '付款', false);
     const pending = payment.pendingLinkCents == null ? 0 : cents(payment.pendingLinkCents, '待关联', true);
     if (pending > amount) throw new Error('付款待关联金额超过付款金额，请刷新重试');
     const payableId = String(payment.payableId);
-    activePayments.set(paymentId, { payableId, pendingRemaining:pending });
+    paymentsById.set(paymentId, { payableId, pendingRemaining: pending,
+      employeeCents: payment.fundingType === 'EMPLOYEE' ? amount : null });
     paidByPayable.set(payableId, (paidByPayable.get(payableId) || 0) + amount - pending);
   }
   const returnedByReceipt = new Map();
@@ -141,11 +156,11 @@ function payableProgress(payables, payments, refunds, receipts = []) {
       continue;
     }
     if (refund.paymentId == null) throw new Error('支出退回缺少付款编号，请刷新重试');
-    const paymentId = String(refund.paymentId);
-    if (!allPayments.has(paymentId)) throw new Error('支出退回对应付款不存在，请刷新重试');
-    const payment = activePayments.get(paymentId);
+    const payment = paymentsById.get(String(refund.paymentId));
+    if (payment === undefined) throw new Error('支出退回对应付款不存在，请刷新重试');
     if (!payment) continue;
     const amount = cents(refund.amountCents, '支出退回', false);
+    if (payment.employeeCents != null && refund.fundingType === 'EMPLOYEE') payment.employeeCents -= amount;
     const returnedUnallocated=Math.min(amount,payment.pendingRemaining);
     payment.pendingRemaining-=returnedUnallocated;
     paidByPayable.set(payment.payableId, (paidByPayable.get(payment.payableId) || 0) - (amount-returnedUnallocated));
@@ -163,11 +178,9 @@ function payableProgress(payables, payments, refunds, receipts = []) {
     const reimbursement = payable.sourceType === 'reimbursement';
     let recoveredCents = 0;
     if (reimbursement) {
-      const origin = allPayments.get(String(payable.sourceRef));
-      const valid = origin?.status === '已核实' && !origin.deleted && origin.fundingType === 'EMPLOYEE'
-        && !payable.deleted && payable.status !== '已作废';
-      totalCents = valid ? origin.amountCents - refunds.filter(r => isActiveRefund(r) && r.refundDirection === 'expense'
-        && r.fundingType === 'EMPLOYEE' && String(r.paymentId) === String(origin.id)).reduce((n,r) => n+r.amountCents,0) : 0;
+      const advance = paymentsById.get(String(payable.sourceRef))?.employeeCents;
+      const valid = advance != null && !payable.deleted && payable.status !== '已作废';
+      totalCents = valid ? advance : 0;
       if (valid) recoveredCents = recoveries.get(String(payable.id)) || 0;
     }
     const paidCents = paidByPayable.get(String(payable.id)) || 0;
@@ -243,6 +256,6 @@ function voidNoticeText(row) {
 
 module.exports = {
   pageMode, registrationIssue, yuan, toCents, ledgerRows, metrics, payableProgress, canAssignPayable, shortcuts, filterSealedEntries, errorMessage,
-  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, isEmployeeRecovery, isActiveRefund, canVoidPayment, voidReasonError, voidNoticeText,
+  PAYMENT_VOID_ROLE, VOID_REASON_MAX, isFundMovement, isInternalTransfer, isEmployeeRecovery, isActiveRefund, refundTotals, canVoidPayment, voidReasonError, voidNoticeText,
   SEALED
 };

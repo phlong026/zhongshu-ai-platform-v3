@@ -40,6 +40,14 @@ function refunds() {
   return http.get('/franchise/finance/refunds');
 }
 
+function flows(params) {
+  return http.get('/franchise/finance/workbench/flows', params);
+}
+
+function flowSummary(params) {
+  return http.get('/franchise/finance/workbench/flow-summary', params);
+}
+
 /** 登记实收（manual 来源；sourceType/designCommissionId/designStage 走 design 门禁） */
 function registerReceipt(body, idemKey) {
   return http.post('/franchise/finance/receipts', body, { 'Idempotency-Key': idemKey || genIdemKey('receipt') });
@@ -337,6 +345,6 @@ module.exports = {
   registerReceipt, registerPayment, registerRefund, registerExpenseRefund, registerPayable,
   voidRefund, reconciliation,
   voidPayment,
-  confirmBank, bankFlows, designFees, originalDesignFees, projectLedger, projects,
+  confirmBank, bankFlows, flows, flowSummary, designFees, originalDesignFees, projectLedger, projects,
   uploadVoucher, reviseReceipt, revisions, contractReceiptCorrection, correctContractReceipt, sha256Hex, readFileBase64, guessMime, sniffMime, voucherMime, voucherRejectText
 };

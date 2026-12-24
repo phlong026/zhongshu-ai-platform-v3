@@ -8,7 +8,6 @@ const date = () => require('../../../utils/account').localDate();
 const yuan = n => (Number(n || 0) / 100).toFixed(2);
 const base = '/franchise/finance/workbench';
 const Accounting = require('../accounting/model');
-const AllocationCandidates = require('./allocation-candidates');
 function withinPayrollBalance(cents, unpaid) {
   const balance = Number(unpaid);
   return typeof unpaid === 'string' && /^\d+$/.test(unpaid) && Number.isSafeInteger(balance) &&
@@ -21,7 +20,7 @@ module.exports = function (page, api) {
     const alive = this.financeReadGuard?this.financeReadGuard('fin-workbench'):http.requestGuard('fin-workbench');
     this.setData({ workbenchError: this.__homePayableRouteError ? this.data.workbenchError : '', bookEmployeeFactsLoading:true });
     try {
-      const [books, reimbursements, staff, declarations, stages, receipts,commission] = await Promise.all([round?.books?.()||http.get(base + '/books'), http.get(base + '/reimbursements'), http.get(base + '/staff'),http.get('/franchise/sales/collection-declarations'),http.get('/franchise/sales/financial-stages'),round?.receipts?.()||api.receipts(),http.get('/franchise/performance/commission/rows',{includeContract:true}).catch(()=>null)]);
+      const [books, reimbursements, staff, declarations, stages, commission] = await Promise.all([round?.books?.()||http.get(base + '/books'), http.get(base + '/reimbursements'), http.get(base + '/staff'),http.get('/franchise/sales/collection-declarations'),http.get('/franchise/sales/financial-stages'),http.get('/franchise/performance/commission/rows',{includeContract:true}).catch(()=>null)]);
       if (!alive() || this.__disposed) return;
       const rows = reimbursements.map(r => ({ ...r, pay_date:financeDay(r.pay_date), id: r.payable_id, remaining: Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0),
         absoluteAmount:yuan(Math.abs(Number(r.eligible_cents)-Number(r.reimbursed_cents)+Number(r.recovered_cents||0))),amount: yuan(Number(r.eligible_cents) - Number(r.reimbursed_cents) + Number(r.recovered_cents||0)), paidText: yuan(r.reimbursed_cents) }));
@@ -227,10 +226,9 @@ module.exports = function (page, api) {
     const alive=()=>session()&&!this.__disposed&&!this.__financeHidden&&(this.__financeReadEpoch||0)===epoch&&this.__allocationCandidateRequest===request&&this.data.wbForm?.type==='allocation'&&String(this.data.wbForm.stageId)===target;
     this.setData({allocationReceipts:[],allocationReceiptsLoading:true,allocationReceiptsError:'',allocationReceiptHint:''});
     try{
-      const [receipts,refunds]=await Promise.all([api.receipts(),api.refunds()]);
+      const result=await http.get('/franchise/sales/stages/'+encodeURIComponent(target)+'/allocation-receipts');
       if(!alive())return;
-      if(!Array.isArray(receipts)||!Array.isArray(refunds))throw Error('收款或退款记录返回异常，请刷新后重试');
-      const result=AllocationCandidates.candidates({stageId:target,stages:this.data.financialStages||[],receipts,refunds,books:this.data.workbenchBooks||[]});
+      if(!result||!Array.isArray(result.items))throw Error('可抵扣收款返回异常，请刷新后重试');
       const rows=result.items.map(row=>({...row,label:[row.originLabel,row.name||'原收款','可抵 ¥'+BookView.money(row.availableAmountCents),row.receivedDate].filter(Boolean).join(' · ')}));
       this.setData({allocationReceipts:rows,allocationReceiptsLoading:false,allocationReceiptsError:'',allocationReceiptHint:result.hint||''});
     }catch(error){

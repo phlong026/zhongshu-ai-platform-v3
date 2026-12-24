@@ -1,5 +1,5 @@
 'use strict';
-const { finance:stageMoney } = require('../../../utils/contract-stage-money');
+const { finance:stageMoney } = require('../miniprogram/utils/contract-stage-money');
 
 function id(value) {
   if (value === null || value === undefined || value === '') return '';
@@ -86,9 +86,15 @@ function candidates(input) {
   }
 
   const booksById = new Map();
+  const projectCommissions = new Set();
   books.forEach(row => {
     const bookId = id(field(row, 'bookId', 'book_id'));
     if (bookId) booksById.set(bookId, row);
+    // 没有目标工程时，所有已有工程的委托都属于其他合同。
+    if (!targetProject && isProject(row)) {
+      const commissionId = id(field(row, 'commissionId', 'commission_id'));
+      if (commissionId) projectCommissions.add(commissionId);
+    }
   });
 
   // A preliminary book that already supplied another contract is not a source for this contract.
@@ -143,12 +149,7 @@ function candidates(input) {
       if (commissionId) {
         if (targetProject) {
           if (id(field(targetProject, 'commissionId', 'commission_id')) !== commissionId) return;
-        } else {
-          const commissionUsedByAnotherProject = books.some(row => isProject(row) &&
-            id(field(row, 'commissionId', 'commission_id')) === commissionId &&
-            id(field(row, 'saleContractId', 'sale_contract_id')) !== contractId);
-          if (commissionUsedByAnotherProject) return;
-        }
+        } else if (projectCommissions.has(commissionId)) return;
       }
     }
 
