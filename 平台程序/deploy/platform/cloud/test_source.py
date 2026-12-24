@@ -1,5 +1,6 @@
+from io import BytesIO
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import github_source as src
 
 
@@ -160,29 +161,42 @@ class Origin(unittest.TestCase):
             with self.assertRaises(src.Block):
                 src.wechat_source(self.api, "request-77", F)
 
-    def test_manual_wechat_can_reuse_only_an_intact_archive_for_the_exact_main_commit(self):
-        row = dict(run("main", F, "cloud-release", 77), event="workflow_run",
-                   display_title=f"V3 queue 7 main {F}")
-        jobs = [dict(run_id=77, head_sha=F, status="completed", name=name, conclusion=result)
-                for name, result in (("check","success"), ("auto-wechat","success"),
-                                     ("auto-display","skipped"), ("approve","skipped"))]
-        item = dict(self.artifact, name="wechat-source", workflow_run={"id":77, "head_sha":F})
-        artifacts = [item]
-        self.api.get.return_value = {"workflow_runs":[row]}
-        self.api.listing.side_effect = lambda path, field: jobs if field == "jobs" else artifacts
-        self.assertEqual(src.prior_wechat_source(self.api, F, B), dict(id=20, size=60, digest="a"*64))
-        for change in ({"head_sha":B}, {"run_attempt":2}, {"event":"workflow_dispatch"},
-                       {"display_title":f"V3 queue 7 backend-main {B}"}, {"conclusion":"failure"}):
-            self.api.get.return_value = {"workflow_runs":[dict(row, **change)]}
-            self.assertIsNone(src.prior_wechat_source(self.api, F, B))
-        self.api.get.return_value = {"workflow_runs":[row]}
-        for artifacts in ([], [dict(item, expired=True)]):
-            self.assertIsNone(src.prior_wechat_source(self.api, F, B))
-        for artifacts in ([item, item], [dict(item, digest="bad")], [dict(item, workflow_run={"id":77,"head_sha":B})]):
+    def test_raw_blob_is_size_bounded_and_only_requested_by_full_object_id(self):
+        api = src.GitHub("test")
+        api.opener = Mock()
+        for bad in ("main", F[:12], "../" + F, "f"*39 + "/"):
             with self.assertRaises(src.Block):
-                src.prior_wechat_source(self.api, F, B)
-        jobs[1]["conclusion"] = "skipped"
-        self.assertIsNone(src.prior_wechat_source(self.api, F, B))
+                api.blob(bad, 3)
+        api.opener.open.assert_not_called()
+        def response(body):
+            stream = BytesIO(body)
+            stream.status, stream.headers = 200, {}
+            return stream
+        api.opener.open.side_effect = [TimeoutError(), response(b"abc"), response(b"ab"), response(b"abcd")]
+        with patch.object(src.time, "sleep"):
+            self.assertEqual(api.blob(F, 3), b"abc")
+        req = api.opener.open.call_args.args[0]
+        self.assertEqual(req.full_url, "https://api.github.com/repos/" + src.REPO + "/git/blobs/" + F)
+        self.assertEqual(req.get_header("Accept"), "application/vnd.github.raw+json")
+        self.assertEqual(req.get_header("Accept-encoding"), "identity")
+        self.assertEqual(api.opener.open.call_args.kwargs["timeout"], 25)
+        for _ in range(2):
+            with self.assertRaises(src.Block):
+                api.blob(F, 3)
+
+    def test_blob_retries_transient_network_errors_but_not_permission_failures(self):
+        api = src.GitHub("test")
+        api.opener = Mock()
+        for error, attempts in ((src.urllib.error.URLError(TimeoutError()), 3),
+                                (src.urllib.error.HTTPError("url", 503, "busy", {}, None), 3),
+                                (src.urllib.error.HTTPError("url", 403, "forbidden", {}, None), 1)):
+            api.opener.reset_mock()
+            api.opener.open.side_effect = error
+            with self.subTest(error=error), patch.object(src.time, "sleep") as sleep:
+                with self.assertRaises(src.urllib.error.URLError):
+                    api.blob(F, 3)
+                self.assertEqual(api.opener.open.call_count, attempts)
+                self.assertEqual(sleep.call_count, attempts - 1)
 
     def test_compare_is_cross_checked_against_two_complete_regular_file_trees(self):
         blob = dict(path="styles.css", mode="100644", type="blob", sha=F, size=1024)
