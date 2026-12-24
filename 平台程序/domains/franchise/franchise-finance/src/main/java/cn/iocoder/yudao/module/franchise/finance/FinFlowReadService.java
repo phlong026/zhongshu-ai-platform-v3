@@ -363,6 +363,12 @@ public class FinFlowReadService {
     private record ReadView(ReadState state, String word) {}
     private record Version(String writers, String delta) {}
     private record Origin(String kind, long id) {}
+    private record Change(Origin origin, String bucket) {
+        boolean mayBeVisibleReceipt(DateRange range) {
+            return "receipt".equals(origin.kind()) && (range.start() == null
+                    || YearMonth.from(range.start()).toString().equals(bucket));
+        }
+    }
     private final Map<Scope, ReadState> recent = new LinkedHashMap<>(4, 0.75f, true);
 
     private ReadView view(long company, DateRange range, String word) {
@@ -421,7 +427,7 @@ public class FinFlowReadService {
         private final Map<String, Version> versions;
         private final Origin correction;
         private volatile Set<String> requiredBuckets;
-        private final Origin change;
+        private final Change change;
         private final Totals previous;
         private volatile Totals totals;
         private final Object keyLock = new Object();
@@ -437,7 +443,7 @@ public class FinFlowReadService {
             change = prior != null && prior.totals != null ? singleCorrection(prior.versions, versions) : null;
             previous = change == null ? null : prior.totals;
             if (change != null) requiredBuckets = prior.requiredBuckets;
-            correction = change != null && prior.searchable ? change : null;
+            correction = change != null && prior.searchable ? change.origin() : null;
             if (correction != null) keys = prior.keys;
         }
 
@@ -454,8 +460,8 @@ public class FinFlowReadService {
             if (totals == null) {
                 if (change == null) requiredBuckets = dependencies(scope);
                 // 付款可能改挂应付，跨月或不可见原单的版本也在基数内，均须重新计算。
-                if (change != null && "receipt".equals(change.kind())) {
-                    totals = correctedReceipts(scope, change.id(), previous);
+                if (change != null && change.mayBeVisibleReceipt(scope.range())) {
+                    totals = correctedReceipts(scope, change.origin().id(), previous);
                 }
                 if (totals == null) totals = readSummary(scope.company(), scope.range());
             }
@@ -483,9 +489,9 @@ public class FinFlowReadService {
     }
 
     // 多个写者、漏读一代、多个范围变化，均无法证明这里只发生了一次更正。
-    private static Origin singleCorrection(Map<String, Version> before, Map<String, Version> after) {
+    private static Change singleCorrection(Map<String, Version> before, Map<String, Version> after) {
         if (!before.keySet().equals(after.keySet())) return null;
-        Origin result = null;
+        Change result = null;
         for (var entry : after.entrySet()) {
             Version old = before.get(entry.getKey());
             Version current = entry.getValue();
@@ -493,7 +499,7 @@ public class FinFlowReadService {
             if (result != null || current.delta() == null) return null;
             String[] parts = current.delta().split(":");
             if (parts.length != 3 || !parts[0].equals(old.writers()) || !REFUNDABLE_KINDS.contains(parts[1])) return null;
-            result = new Origin(parts[1], Long.parseLong(parts[2]));
+            result = new Change(new Origin(parts[1], Long.parseLong(parts[2])), entry.getKey());
         }
         return result;
     }
