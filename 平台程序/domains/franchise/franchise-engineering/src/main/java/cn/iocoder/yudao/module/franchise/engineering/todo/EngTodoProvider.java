@@ -139,11 +139,10 @@ public class EngTodoProvider implements TodoProvider {
                 // A future fixed installment belongs to the payment schedule, not today's work.
                 // An actual early arrival has its own finance declaration, independent of this projection.
                 if(remaining<=0 || EngPaymentDates.futureFixedDate(balance,today)) continue;
-                boolean roof=EngPaymentDates.formalRoof(balance);
-                LocalDate due=roof?EngPaymentDates.formalRoofDate(jdbc,post.orgId(),project.getId(),contractId,balance.planVersion(),today)
+                boolean workEvent=EngPaymentDates.formalWorkEvent(balance);
+                LocalDate due=workEvent?EngPaymentDates.formalWorkDate(jdbc,post.orgId(),project.getId(),contractId,balance.planVersion(),balance.trigger(),today)
                         :EngPaymentDates.due(balance,nodes,delivery);
-                if(roof && due==null)continue;
-                if (balance.afterDelivery() ? EngPaymentDates.deliveryTermNotDue(balance,due,today)
+                if (workEvent ? due==null : balance.afterDelivery() ? EngPaymentDates.deliveryTermNotDue(balance,due,today)
                         : EngPaymentDates.waitingForWork(balance,nodes)) continue;
                 boolean overdue=due!=null && due.isBefore(today);
                 var last=contactHistory.stream().filter(f->FrEngFollowupDO.KIND_COLLECTION.equals(f.getKind()) && balance.stage().equals(f.getStage())).findFirst().orElse(null);

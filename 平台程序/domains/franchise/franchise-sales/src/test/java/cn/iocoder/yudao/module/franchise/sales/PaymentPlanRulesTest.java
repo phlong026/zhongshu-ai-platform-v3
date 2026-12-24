@@ -38,4 +38,33 @@ class PaymentPlanRulesTest {
         assertThatThrownBy(()->PaymentPlanRules.normalize(1000,List.of(new PaymentPlanRules.Input(null,"新节点",1000L,null,null,"LEGACY_TOPPING",null))))
                 .hasMessageContaining("到期条件");
     }
+
+    @Test void constructionMilestonesAreAgreedWithoutInventingDateOrNodeIndex() {
+        var plan = PaymentPlanRules.normalize(120000, List.of(
+                new PaymentPlanRules.Input(null, "合同签约", null, 3000, null, "ON_SIGN", null),
+                new PaymentPlanRules.Input(null, "工程开工", null, 1000, null, "ON_START", null),
+                new PaymentPlanRules.Input(null, "主体封顶", null, 3000, null, "ON_TOPPING", null),
+                new PaymentPlanRules.Input(null, "整房交付", null, 3000, null, "ON_FINISH", null)));
+        assertThat(plan).extracting(PaymentPlanRules.Stage::trigger)
+                .containsExactly("ON_SIGN", "ON_START", "ON_TOPPING", "ON_FINISH");
+        assertThat(plan).extracting(PaymentPlanRules.Stage::amountCents).containsExactly(36000L, 12000L, 36000L, 36000L);
+        assertThat(plan).extracting(PaymentPlanRules.Stage::afterDelivery).containsExactly(false, false, false, true);
+        assertThat(plan).allSatisfy(stage -> {
+            assertThat(stage.nodeIndex()).isNull();
+            assertThat(stage.dueDate()).isNull();
+            assertThat(cn.iocoder.yudao.module.franchise.api.SaleContractQueryPort.hasAgreedDueCondition(
+                    stage.trigger(), stage.nodeIndex(), stage.dueDate())).isTrue();
+        });
+    }
+
+    @Test void eventPaymentCannotPretendToBeAnArbitraryNodeOrDeliveryTerm() {
+        for (String trigger : List.of("ON_START", "ON_TOPPING")) {
+            assertThatThrownBy(() -> PaymentPlanRules.normalize(1000, List.of(
+                    new PaymentPlanRules.Input(null, "工程付款", 1000L, null, null, trigger, 2))))
+                    .hasMessageContaining("到期条件");
+            assertThatThrownBy(() -> PaymentPlanRules.normalize(1000, List.of(
+                    new PaymentPlanRules.Input(null, "工程付款", 1000L, null, null, trigger, null, true))))
+                    .hasMessageContaining("交付后支付");
+        }
+    }
 }

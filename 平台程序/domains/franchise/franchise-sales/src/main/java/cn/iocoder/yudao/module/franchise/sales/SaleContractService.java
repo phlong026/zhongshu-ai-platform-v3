@@ -247,6 +247,10 @@ public class SaleContractService {
             if (row.stageId() != null) {
                 var previous = old.get(row.stageId());
                 if (previous == null || previous.getCompanyId() != post.orgId()) throw exception(REFERENCE_INVALID);
+                if ("ON_FINISH".equals(row.trigger()) && !row.afterDelivery()
+                        && !("ON_FINISH".equals(previous.getTriggerType()) && Boolean.FALSE.equals(previous.getAfterDelivery()))) {
+                    throw PaymentPlanRules.invalid("工程完工约定只能保留在原合同节点");
+                }
                 if (row.trigger().startsWith("LEGACY_") && !("BASE_DONE".equals(previous.getStage()) && "LEGACY_BASE_DONE".equals(row.trigger()))
                         && !("CAP_DONE".equals(previous.getStage()) && "LEGACY_TOPPING".equals(row.trigger()))) {
                     throw PaymentPlanRules.invalid("历史到期条件只能保留在原合同节点");

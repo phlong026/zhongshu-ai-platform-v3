@@ -330,6 +330,22 @@ class FlexiblePaymentPlanIntegrationTest extends FranchisePgIntegrationTest {
                 .isEqualTo(((Number)collection.get("receiptId")).longValue());
     }
 
+    @Test void onlyAnExistingPreDeliveryFinishStageCanKeepItsOriginalCondition() {
+        var c=create(customer(),100000,List.of(new PaymentPlanRules.Input(null,"交付尾款",100000L,null,null,"ON_FINISH",null)));
+        long id=((Number)as(boss,()->service.stageSummary(boss,c.getId())).get(0).get("stageId")).longValue();
+        var older=new PaymentPlanRules.Input(id,"完工尾款",100000L,null,null,"ON_FINISH",null,false);
+        var change=new SaleContractService.PaymentPlanCommand(100000,List.of(older),revision(c),"保留原完工条件");
+        assertThatThrownBy(()->as(boss,()->service.replacePaymentPlan(boss,c.getId(),change,key())))
+                .hasMessageContaining("原合同节点");
+        assertThatThrownBy(()->PaymentPlanRules.normalize(100000,List.of(
+                new PaymentPlanRules.Input(null,"完工尾款",100000L,null,null,"ON_FINISH",null,false))))
+                .hasMessageContaining("交付后支付");
+        jdbc.update("UPDATE fr_sale_payment_stage SET after_delivery=false WHERE id=?",id);
+        as(boss,()->service.replacePaymentPlan(boss,c.getId(),change,key()));
+        assertThat(as(boss,()->service.stageSummary(boss,c.getId())).get(0))
+                .containsEntry("trigger","ON_FINISH").containsEntry("afterDelivery",false);
+    }
+
     @Test void editingLegacyPlanPreservesItsMilestonesWithoutInventingNodeNumbers() {
         long customer=customer();
         var c=as(sales,()->service.create(sales,new SaleContractService.ContractCommand(customer,100000,40000,30000,30000,null,null,requirement(customer)),key()));
