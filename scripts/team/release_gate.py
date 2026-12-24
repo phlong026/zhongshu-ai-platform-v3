@@ -90,8 +90,6 @@ def artifact_for(number, heads, get, source=None):
             or not re.fullmatch("sha256:[0-9a-f]{64}", valid[0]["digest"])):
         raise ValueError("构建包缺失、过期、重复或没有摘要")
     tier = push_tier(run, get) if source else "manual"
-    if tier == "none":
-        return None
     verify_pair(valid[0], heads)
     if protected_heads(get) != heads:
         raise ValueError("验证期间主线已更新")
@@ -130,20 +128,21 @@ def push_tier(run, get):
         if len(data["files"]) < 100:
             break
     else:
-        return "manual"
+        raise ValueError("提交差异超过可核验范围")
     try:
         # workflow_run lacks push.before. Recover it from the latest branch activity.
         recent = get(f"activity?ref={branch}&per_page=2")
         activity = recent[0]
         before = activity["before"]
         if (activity["ref"] != "refs/heads/" + branch or activity["after"] != sha
-                or activity["activity_type"] not in ("pr_merge", "push")
+                or activity["activity_type"] != "pr_merge"
                 or not re.fullmatch("[0-9a-f]{40}", before) or before == sha
                 or any(row["after"] == sha for row in recent[1:])):
-            return "manual"
+            raise ValueError("无法确认最近一次主线更新来自 PR 合并")
         parents = [parent["sha"] for parent in data["parents"]]
-        direct = parents == [before]
-        if not direct:
+        if parents != [before]:
+            if len(parents) != 2 or parents[0] != before:
+                raise ValueError("合并提交的父版本不匹配")
             # A regular merge commit has two parents. Compare the whole PR against
             # the previous branch tip, not just the last commit on the topic branch.
             comparison = get(f"compare/{before}...{sha}")
@@ -152,52 +151,41 @@ def push_tier(run, get):
                     or comparison["base_commit"]["sha"] != before
                     or comparison["merge_base_commit"]["sha"] != before
                     or comparison["commits"][-1]["sha"] != sha):
-                return "manual"
-            direct = activity["activity_type"] == "pr_merge" and len(parents) == 2 and parents[0] == before
-        if not files:
-            return "manual"
+                raise ValueError("无法核对完整的合并差异")
+        if not files or not verified_push(run, before, files, get):
+            raise ValueError("无法确认首次配对来源或完整文件树")
         if branch == "backend-main":
             tier = policy.backend_release(files)
-            if tier != "auto":
+            if tier == "manual":
                 return tier
-            if activity["activity_type"] != "pr_merge":
-                return "manual"
-        elif not any(policy.application_path(branch, f["filename"])
-                     or policy.application_path(branch, f.get("previous_filename", "")) for f in files):
-            return "none"
-        if direct and verified_push(run, before, files, get):
-            return "auto"
-    except (KeyError, IndexError, TypeError, AttributeError, ValueError, OSError, subprocess.SubprocessError) as exc:
-        # Optional evidence can deny automation, never bypass approval or ZIP verification.
-        print(f"自动发布证据不足，转人工审批（{type(exc).__name__}）。", file=sys.stderr)
-    return "manual"
+            if tier not in ("auto", "none"):
+                raise ValueError("数据库风险判定证据不足")
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise ValueError("自动发布来源证据缺失或格式异常") from exc
+    # A docs-only merge can still carry a previously unpublished application change.
+    return "auto"
 
 
 def automatic(number, branch, sha, trusted_main, get=api):
     heads = protected_heads(get)
     if branch not in heads or heads[branch] != sha or heads["main"] != trusted_main:
         raise ValueError("触发版本或控制工作流已过期")
-    selection = artifact_for(number, heads, get, source=branch)
-    if selection is None:
-        return None
-    mode = "wechat" if branch == "main" else "deploy"
-    return mode, heads["main"], heads["backend-main"], *selection
+    artifact, tier = artifact_for(number, heads, get, source=branch)
+    mode = "combined" if tier == "auto" else "deploy"
+    return mode, heads["main"], heads["backend-main"], artifact, tier
 
 
 def report(summary, number, mode, frontend, backend, artifact, tier):
     print("## 发布候选\n", file=summary)
-    print(f"- MODE {mode} · {SCOPES[mode]}", file=summary)
+    scope = "按累计差异发布，微信开发版不提审、不发布正式版" if tier == "auto" else SCOPES[mode]
+    print(f"- MODE {mode} · {scope}", file=summary)
     print(f"- PAIR_RUN [{number}](https://github.com/{REPO}/actions/runs/{number})", file=summary)
     print(f"- FRONTEND {frontend}\n- BACKEND {backend}", file=summary)
     print("- Artifact", artifact["id"], artifact["digest"], file=summary)
     print("\n已核对受保护主线、工件摘要及包内两份配对记录。云端仍会复核来源、审批及生产状态，执行结果以服务器回执为准。", file=summary)
-    if tier == "auto" and mode == "wechat":
-        print("\n小程序开发版自动上传申请（auto-wechat）。云端复核配对与线上后端兼容性后上传。"
-              "请核对云端上传回执和微信公众平台的开发版本。体验版选择、提审和正式发布由管理员手动操作。", file=summary)
-    elif tier == "auto":
-        print("\n后端 PR 自动部署申请（auto-deploy）。云端复核双主线 CI、累计差异和迁移资源后增量部署。"
-              "涉及数据库结构变更时须人工核对并单独安排迁移。其他需补批的情况，仓库所有者请从 Run workflow 选择 main 和上方 MODE，用最新配对编号与完整提交号重新申请。"
-              "打开该次运行，点击 Review deployments，勾选 production 并确认 Approve and deploy。", file=summary)
+    if tier == "auto":
+        print("\n双主线自动发布申请（auto-release）。云端按线上部署和上次微信成功回执核对累计差异，"
+              "按需部署 API 和管理台、上传微信开发版。体验版选择、提审和正式发布由管理员手动操作。", file=summary)
     elif mode != "preflight":
         print("\n请仓库所有者核对版本后点击 Review deployments，勾选 production，再点击 Approve and deploy。", file=summary)
 
@@ -215,10 +203,6 @@ def main(env, get=api):
         raise ValueError("不支持的事件")
     with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary, \
             open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        if candidate is None:
-            print("无应用变更，已跳过生产发布", file=summary)
-            print("approve=false", file=output)
-            return
         mode, frontend, backend, artifact, tier = candidate
         if env.get("GITHUB_RUN_ATTEMPT", "1") != "1":
             print("云端不接受重跑的申请。请核对上一轮执行结果后，用 Run workflow 在 main 重新申请。", file=summary)
@@ -229,7 +213,7 @@ def main(env, get=api):
         if mode in ("wechat", "combined"):
             print("wechat_source=true", file=output)
         if tier == "auto":
-            print("auto_wechat=true" if mode == "wechat" else "auto_deploy=true", file=output)
+            print("auto_release=true", file=output)
         print("approve=false" if mode == "preflight" or tier == "auto" else "approve=true", file=output)
 
 

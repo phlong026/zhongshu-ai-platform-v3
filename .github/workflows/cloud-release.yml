@@ -48,8 +48,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       approve: ${{ steps.gate.outputs.approve }}
-      auto_deploy: ${{ steps.gate.outputs.auto_deploy }}
-      auto_wechat: ${{ steps.gate.outputs.auto_wechat }}
+      auto_release: ${{ steps.gate.outputs.auto_release }}
     steps:
       - name: Require Git for sparse checkout
         shell: bash
@@ -97,32 +96,18 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-  auto-deploy:
-    name: auto-deploy
+  auto-release:
+    name: auto-release
     needs: check
     if: >-
-      github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'backend-main' &&
-      needs.check.outputs.auto_deploy == 'true' && needs.check.outputs.auto_wechat != 'true' &&
+      github.event_name == 'workflow_run' && needs.check.outputs.auto_release == 'true' &&
       needs.check.outputs.approve == 'false'
     permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Record merged backend candidate
-        run: echo '后端 PR 已申请自动增量部署。云端复核双主线 CI、累计差异及数据库迁移，实际结果以服务器回执为准。' >> "$GITHUB_STEP_SUMMARY"
-  auto-wechat:
-    name: auto-wechat
-    needs: check
-    if: >-
-      github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' &&
-      needs.check.outputs.auto_wechat == 'true' && needs.check.outputs.auto_deploy != 'true' &&
-      needs.check.outputs.approve == 'false'
-    permissions: {}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Record WeChat development upload candidate
-        run: echo '已申请上传微信开发版。请核对云端回执，提审和正式发布仍需手动操作。' >> "$GITHUB_STEP_SUMMARY"
+      - name: Record the verified pair
+        run: echo '已申请按当前双主线发布。云端核对累计差异后按需部署 API 和管理台、上传微信开发版。实际结果以服务器回执为准。' >> "$GITHUB_STEP_SUMMARY"
   approve:
     name: approve
     needs: check
