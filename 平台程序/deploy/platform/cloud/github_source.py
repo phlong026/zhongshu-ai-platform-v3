@@ -223,11 +223,25 @@ def auto_job(api, row, mode):
             and {job["name"]: job["conclusion"] for job in jobs} == expected)
 
 
-def wechat_source(api, key, frontend):
+def prior_wechat_source(api, frontend, backend):
+    """Find source bytes only. An old run never authorizes a new upload."""
+    rows = api.get("actions/runs?branch=main&event=workflow_run&head_sha=" + frontend + "&per_page=50")
+    for row in sorted(rows["workflow_runs"], key=lambda r: r["id"], reverse=True):
+        if row["event"] != "workflow_run" or row["path"] != CONTROL:
+            continue
+        selection = request(row, frontend, backend)
+        if selection and selection[0] == "wechat" and auto_job(api, row, "wechat"):
+            return wechat_source(api, "request-" + str(row["id"]), frontend, optional=True)
+    return None
+
+
+def wechat_source(api, key, frontend, *, optional=False):
     need(re.fullmatch(r"request-[1-9][0-9]{0,17}", key), "invalid_wechat_request")
     run = int(key.removeprefix("request-"))
     artifacts = api.listing(f"actions/runs/{run}/artifacts", "artifacts")
     items = [item for item in artifacts if item["name"] == "wechat-source"]
+    if optional and (not items or (len(items) == 1 and items[0]["expired"] is True)):
+        return None
     need(len(items) == 1, "missing_wechat_source")
     item = items[0]
     source = item["workflow_run"]

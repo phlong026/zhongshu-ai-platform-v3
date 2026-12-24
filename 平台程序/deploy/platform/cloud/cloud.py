@@ -241,9 +241,13 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
     spool.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=spool) as temp:
         archive = Path(temp) / "project.tar.gz"
+        source = None
         if mode == "auto_wechat":
-            wrapper = Path(temp) / "wechat-source.zip"
             source = src.wechat_source(api, key, frontend)
+        elif mode == "wechat":
+            source = src.prior_wechat_source(api, frontend, pkg["backend"])
+        if source is not None:
+            wrapper = Path(temp) / "wechat-source.zip"
             api.download(source, wrapper)
             mini_source.unwrap(wrapper, archive)
         else:
@@ -270,7 +274,7 @@ def upload(api, pkg, lite, key, mode="wechat", backend_risk=None):
              and result["robot"] == 1 and result["total_bytes"] >= result["main_bytes"], "wechat_unconfirmed")
         receipt = dict(status="wechat_uploaded", version=version, files=count,
                        **{name:result[name] for name in fields}, **timings(result))
-        if mode == "auto_wechat":
+        if source is not None:
             receipt.update(source_id=source["id"], source_digest=source["digest"])
         save(baseline, dict(receipt, frontend=frontend, request=key, at=timestamp()))
         return receipt
