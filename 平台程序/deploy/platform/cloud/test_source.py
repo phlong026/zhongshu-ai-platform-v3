@@ -141,11 +141,14 @@ class Origin(unittest.TestCase):
         self.api.listing.assert_called_once_with("actions/runs/77/attempts/1/jobs", "jobs")
         for change in (dict(run_attempt=2), dict(event="workflow_dispatch")):
             self.assertFalse(src.queue_job(self.api, dict(row, **change), "deploy"))
+        self.api.listing.return_value = [jobs[0], dict(jobs[1], conclusion="skipped"), jobs[2]]
+        self.assertIsNone(src.queue_job(self.api, row, "deploy"))
+        self.assertIs(src.queue_job(self.api, row, "deploy", schema_approved=True), False)
         for change in (dict(run_attempt=2), dict(run_id=23), dict(head_sha=B), dict(status="waiting"),
-                       dict(conclusion="skipped"), dict(name="check"), dict(name="auto-display")):
+                       dict(conclusion="failure"), dict(name="check"), dict(name="auto-display")):
             with self.subTest(change=change):
                 self.api.listing.return_value = [jobs[0], dict(jobs[1], **change), *jobs[2:]]
-                self.assertFalse(src.queue_job(self.api, row, "deploy"))
+                self.assertIs(src.queue_job(self.api, row, "deploy"), False)
         for invalid in (jobs[:2], jobs + jobs[:1], [*jobs[:2], dict(jobs[2], conclusion="success")],
                         [dict(jobs[0], conclusion="failure"), *jobs[1:]]):
             self.api.listing.return_value = invalid

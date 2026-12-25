@@ -63,6 +63,25 @@ class CloudTest(unittest.TestCase):
                 cloud.activate(self.api, PKG, self.home, "r-19")
             self.assertEqual([c.args[1] for c in run.call_args_list], ["preflight"])
 
+    def test_superseded_before_cutover_exits_cleanly_but_real_blocks_still_fail(self):
+        def preflight():
+            return cloud.activate(self.api, PKG, self.home, "r-19")
+
+        with patch.object(cloud.os, "geteuid", return_value=0), patch.object(cloud.os, "umask"), \
+                patch.object(cloud, "poll", side_effect=preflight), patch("builtins.print"), \
+                patch.object(cloud, "run_executor"), patch.object(cloud, "backup") as backup, \
+                patch.object(src, "heads", return_value=(BACK, BACK)) as heads:
+            self.assertEqual(cloud.main(), 0)
+            status = json.loads((self.home/"status.json").read_bytes())
+            self.assertEqual((status["status"], status["reason"]), ("skipped", "stale_heads"))
+            for reason in ("branch_not_protected", "obsolete_approval", "artifact_digest_changed"):
+                heads.side_effect = src.Block(reason)
+                self.assertEqual(cloud.main(), 1)
+                status = json.loads((self.home/"status.json").read_bytes())
+                self.assertEqual((status["status"], status["reason"]), ("blocked", reason))
+            backup.assert_not_called()
+            self.assertFalse((self.home/"inflight.json").exists())
+
     def test_unapproved_only_preflights_including_display_changes(self):
         for mini in ("manual", "none", "auto", "unknown"):
             for backend in ("manual", "none", "auto"):
@@ -288,6 +307,30 @@ class ReleaseTierTest(unittest.TestCase):
             self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()), ("auto_release",333,"request-77"))
         for rows in ([stale,previous], [self.pending, dict(previous, id=79, status="waiting")]):
             self.api.get.side_effect = [{"workflow_runs":rows}]
+            self.assertIsNone(cloud.intent(self.api, PAIR, 1797940810, set()))
+
+    def test_successful_skip_cannot_mask_the_valid_pair_or_reactivate_manual_approval(self):
+        skipped = dict(self.pending, id=78, display_title=f"V3 queue 334 backend-main {BACK}")
+        manual = dict(self.pending, id=76, event="workflow_dispatch", actor=dict(id=src.OWNER),
+                      triggering_actor=dict(id=src.OWNER), display_title=f"V3 preflight 332 {FRONT} {BACK}")
+
+        def jobs(number, marker):
+            return [dict(name=name, run_id=number, head_sha=FRONT, status="completed", conclusion=result)
+                    for name, result in (("check", "success"), ("auto-release", marker), ("approve", "skipped"))]
+
+        skip_jobs = jobs(78, "skipped")
+        for rows in ([skipped, self.pending], [self.pending, skipped]):
+            self.api.get.side_effect = [{"workflow_runs": rows}, [], [], self.source]
+            self.api.listing.side_effect = [skip_jobs, jobs(77, "success")]
+            self.assertEqual(cloud.intent(self.api, PAIR, 1797940810, set()), ("auto_release", 333, "request-77"))
+        for rows in ([skipped], [skipped, manual], [skipped, self.pending]):
+            self.api.get.side_effect = [{"workflow_runs": rows}, []]
+            self.api.listing.side_effect = [skip_jobs]
+            self.assertIsNone(cloud.intent(self.api, PAIR, 1797940810, {77}))
+        for invalid in (jobs(78, "failure"), skip_jobs[:2], jobs(99, "skipped"),
+                        [dict(skip_jobs[0], conclusion="skipped"), *skip_jobs[1:]]):
+            self.api.get.side_effect = [{"workflow_runs": [skipped, self.pending]}, []]
+            self.api.listing.side_effect = [invalid]
             self.assertIsNone(cloud.intent(self.api, PAIR, 1797940810, set()))
 
     def test_release_scope_follows_independent_success_receipts(self):

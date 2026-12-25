@@ -112,7 +112,7 @@ def verify(api, pkg, zip_path):
 # and automatic preflight can also inspect a package built before this service existed.
 CONTROL_FRONT = {
     src.CONTROL: ("100644", "blob", "97ed3e2cd9b46974f463735cca2f6b2aa503f0d4"),
-    "scripts/team/release_gate.py": ("100644", "blob", "76783ba7933ef25b735b696e2dc00c9301cab31d"),
+    "scripts/team/release_gate.py": ("100644", "blob", "dfba911235f29bdcba741cd1734fc204130ba747"),
     "scripts/team/policy.py": ("100644", "blob", "6c4e88b7a882e0b80a008cfd0a0734215392bb45"),
     ".github/workflows/frontend-ci.yml": ("100644", "blob", "60eaf6ff9c98bfeb55eb86327974da56e1791271"),
 }
