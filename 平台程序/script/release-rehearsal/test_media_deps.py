@@ -83,6 +83,17 @@ class MediaDepsTest(unittest.TestCase):
         media.plan(self.root, self.output)
         self.assertNotEqual(self.output.read_text(), key * 3)
 
+    def test_hosted_runner_mirror_list_keeps_the_signed_package_identity(self):
+        prefix = "mirror+file:/etc/apt/apt-mirrors.txt/"
+        self.plan = PLAN.replace("http://archive.ubuntu.com/ubuntu/", prefix)
+        self.provision()
+        [download] = [args[-1] for args in self.commands if args[0] == "curl"]
+        self.assertEqual(download, URI.replace("http:", "https:"))
+        self.assertEqual(self.archives, {NAME: DATA})
+        for invalid in ("mirror+file:/tmp/fake/pool/", prefix + "other/"):
+            with self.assertRaises(ValueError):
+                media.parse_plan(self.plan.replace(prefix + "pool/", invalid))
+
     def test_missing_or_weak_hash_and_unsafe_name_fail_before_cache(self):
         for bad in (PLAN.replace("SHA256:", "MD5Sum:"), PLAN.replace(DIGEST, "a"),
                     PLAN.replace(NAME, "../bad.deb"), PLAN.replace(ROW, ""),

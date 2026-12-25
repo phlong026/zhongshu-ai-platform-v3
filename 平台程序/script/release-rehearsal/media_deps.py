@@ -33,11 +33,17 @@ def parse_plan(text):
     for line in text.splitlines():
         if not line.startswith("'"):
             continue
+        # Hosted Ubuntu runners use a mirror list rather than a direct archive URL.
+        prefix = "'mirror+file:/etc/apt/apt-mirrors.txt/pool/"
+        if line.startswith(prefix):
+            line = "'https://archive.ubuntu.com/ubuntu/pool/" + line[len(prefix):]
         match = re.fullmatch(
             r"'(https?://[^'\s]+)' ([a-zA-Z0-9][a-zA-Z0-9._+~%-]*\.deb) "
-            r"([1-9][0-9]*) SHA256:([0-9a-fA-F]{64})", line)
+            r"([1-9][0-9]*) (?i:SHA256):([0-9a-fA-F]{64})", line)
         if not match:
-            raise ValueError("Expected a safe archive name and SHA256 from APT")
+            protocol = line[1:].split(":", 1)[0][:20]
+            algorithm = line.split()[-1].split(":", 1)[0][:12]
+            raise ValueError(f"Expected a safe archive name and SHA256 from APT ({protocol}, {algorithm})")
         uri, name, size, digest = match.groups()
         if name in packages:
             raise ValueError(f"Duplicate APT archive: {name}")
