@@ -70,7 +70,7 @@ API 默认基址在 [env.js](miniprogram/config/env.js) 的 `API_BASE` 中配置
 
 开始新任务前可用[多端同步工具](scripts/team/SYNC.md)获取最新主线并创建独立工作树。完成开发后，按[提交入口说明](scripts/team/PR.md)检查差异、推送分支、创建 PR 或为允许的展示类变更申请自动合并。后台同步不会自行推送、清理或重置任务分支。
 
-配对检查沿用后端固定执行器的媒体包缓存。缓存只复用校验过的下载文件。每次保留小程序全量检查、业务配对和迁移恢复演练，`verify-pair / rehearse` 独立回读完整包并核对本次业务回执。重跑时选择整个工作流。
+配对检查使用后端固定执行器。媒体包按签名索引校验，Maven 按作业及依赖配置缓存外部依赖。断网空环境启动和迁移恢复并行执行，两边都必须通过。每次保留小程序全量检查、业务配对和迁移恢复演练，`verify-pair / rehearse` 独立回读完整包并核对本次业务回执。重跑时选择整个工作流。
 
 [云端发布申请](.github/workflows/cloud-release.yml)使用[当前双主线配对](scripts/team/RELEASE.md)。`main` 或 `backend-main` 合入 PR 后，两条主线 CI 和首次配对演练通过，按以下规则处理。
 
