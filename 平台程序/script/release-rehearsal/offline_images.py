@@ -1,8 +1,10 @@
 """Save the pinned Linux/amd64 registry objects needed by the delivered Compose."""
 import hashlib
 import json
+import logging
 from pathlib import Path
 import shutil
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -60,3 +62,60 @@ def write_offline_images(directory, images):
                     for m in [obj["config"],*obj["layers"]]:save("blobs",m["digest"])
         save("manifests",digest)
     (directory/"catalog.json").write_text(json.dumps(catalog,sort_keys=True))
+
+
+def verify_offline(run, sha, lab, unpacked, keys, newenv, offline_refs):
+    """Boot only the unpacked release on a disconnected, initially empty engine."""
+    started = time.monotonic()
+    ref = offline_refs["paired"]
+    offline = lab / "offline"
+    shutil.copytree(unpacked / "deploy/platform", offline)
+    daemon = "paired-empty-engine"
+    run("docker", "pull", "docker:28-dind")
+    run("docker", "pull", "python:3.12-alpine")
+    run("docker", "run", "-d", "--name", daemon, "--privileged", "--network", "none",
+        "-e", "DOCKER_TLS_CERTDIR=", "--volume", f"{offline}:{offline}:ro",
+        "--volume", f"{keys}:{keys}:ro", "--volume", f"{newenv}:{newenv}:ro",
+        "docker:28-dind", "dockerd", "--host=unix:///var/run/docker.sock", "--registry-mirror=http://127.0.0.1:5000")
+
+    def fresh(*args):
+        return run("docker", "exec", daemon, "docker", *args)
+
+    for _ in range(60):
+        try:
+            fresh("info", "--format", "{{.ServerVersion}}")
+            break
+        except subprocess.CalledProcessError:
+            time.sleep(1)
+    else:
+        raise RuntimeError("Empty Docker engine failed to start")
+    assert not fresh("image", "ls", "-aq")
+    assert not fresh("ps", "-aq")
+    run("docker", "run", "-d", "--name", "paired-offline-mirror", "--network", "container:" + daemon,
+        "--volume", f"{unpacked}:/delivery:ro", "python:3.12-alpine", "python3",
+        "/delivery/deploy/platform/offline-registry.py", "/delivery/offline-images")
+    for _ in range(20):
+        if subprocess.run(["docker", "exec", daemon, "wget", "-q", "-O", "/dev/null",
+                           "http://127.0.0.1:5000/v2/"], timeout=10).returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("Offline registry failed to start")
+    for pinned in offline_refs.values():
+        fresh("pull", "--platform", "linux/amd64", pinned)
+        fresh("image", "inspect", pinned)
+    base = ("compose", "--env-file", str(newenv), "-f", str(offline / "compose.yaml"),
+            "-f", str(offline / "compose.training.yaml"))
+    fresh(*base, "up", "-d", "--pull", "never", "--wait", "postgres-b", "redis-b")
+    fresh(*base, "-f", str(offline / "compose.migrate.yaml"), "run", "--rm", "--no-deps", "--pull", "never", "api")
+    run("docker", "exec", "-i", daemon, "docker", "exec", "-i", "zhongshu-platform-b-postgres-b-1",
+        "sh", "-ec", 'export PGPASSWORD="$(cat /run/secrets/pg_owner_password)"; '
+        'exec psql -X -h 127.0.0.1 -U platform_owner -d zhongshu_platform_b -v ON_ERROR_STOP=1',
+        data=(offline / "postgres-policy.sql").read_bytes())
+    fresh(*base, "up", "-d", "--pull", "never", "--no-deps", "--wait", "--wait-timeout", "180", "api")
+    api = "zhongshu-platform-b-api-1"
+    assert fresh("inspect", "--format", "{{.Config.Image}} {{.State.Health.Status}}", api) == ref + " healthy"
+    assert fresh("exec", api, "sha256sum", "/opt/platform/app.jar").split()[0] == sha(unpacked / "platform.jar")
+    run("docker", "stop", "--time", "10", "paired-offline-mirror", daemon)
+    logging.info("Isolated offline boot verified in %.1fs", time.monotonic() - started)
+    return {"initialImages": 0, "externalNetwork": "none", "digests": offline_refs, "api": "healthy"}

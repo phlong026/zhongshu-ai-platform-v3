@@ -51,6 +51,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  MAVEN_OPTS: -XX:TieredStopAtLevel=1
   EXPECTED_EXECUTOR_SHA: ${{ inputs.executor_sha || github.event.pull_request.head.sha || github.sha }}
 
 jobs:
@@ -101,6 +102,8 @@ jobs:
           cp .pair-executor/平台程序/deploy/platform/cloud/pack_modules.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/.github/maven-ci-settings.xml "$RUNNER_TEMP/paired-executor-tools/"
           printf 'MAVEN_ARGS=%s\n' "-ntp --global-settings $RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml" >> "$GITHUB_ENV"
+          digest=$(sha256sum "$RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml")
+          echo "MAVEN_SETTINGS_SHA=${digest%% *}" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ steps.selection.outputs.backend_ref }}
@@ -153,8 +156,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
-          cache-dependency-path: '平台程序/**/pom.xml'
+      - &maven-cache
+        name: Cache external Maven dependencies for this workload
+        id: maven-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.m2/repository/**/*.pom
+            ~/.m2/repository/**/*.jar
+            ~/.m2/repository/**/*.sha*
+            ~/.m2/repository/**/_remote.repositories
+            !~/.m2/repository/cn/iocoder/boot/**
+          key: maven-v3-ubuntu24-${{ runner.arch }}-jdk17-${{ github.job }}-${{ env.PREVIOUS_REV || 'current' }}-${{ env.MAVEN_SETTINGS_SHA }}-${{ hashFiles('平台程序/**/pom.xml') }}
       - &node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -354,6 +367,8 @@ jobs:
           if-no-files-found: error
 
   package:
+    env:
+      PREVIOUS_REV: ee7f20ff986b4fe0cc45d50b2e38c52a3d840a46
     needs: freeze
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -365,6 +380,7 @@ jobs:
       - *backend
       - *checkout-pair
       - *java
+      - *maven-cache
       - *node
       - *metadata
       - *media-plan
@@ -375,8 +391,6 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
         with: *media-key
       - name: Build paired release and pre-spool baseline
-        env:
-          PREVIOUS_REV: ee7f20ff986b4fe0cc45d50b2e38c52a3d840a46
         run: |
           git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS_REV"
           mvn -B -ntp -f "$RUNNER_TEMP/previous/平台程序/pom.xml" -pl yudao-platform-server -am -Dmaven.test.skip=true package > "$RUNNER_TEMP/old-build.log" || { tail -60 "$RUNNER_TEMP/old-build.log"; exit 1; }
