@@ -46,8 +46,20 @@ jobs:
           mvn -B -ntp -f 平台程序/pom.xml
           -pl domains/franchise/franchise-finance,domains/franchise/franchise-content,domains/franchise/franchise-asset
           -am -DskipTests install
-      - name: Install media decoders used in production
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomdec
+      - &media-plan
+        name: Resolve production media packages from signed APT metadata
+        id: media-plan
+        run: python3 -I 平台程序/script/release-rehearsal/media_deps.py plan
+      - &media-restore
+        name: Restore media archives for this exact package set
+        id: media-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with: &media-key
+          key: media-ubuntu24-${{ runner.arch }}-${{ steps.media-plan.outputs.key }}
+          path: ${{ runner.temp }}/media-debs
+      - &media-install
+        name: Verify and install production media decoders
+        run: python3 -I 平台程序/script/release-rehearsal/media_deps.py install
       - name: Run full finance and content test suites
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml
@@ -82,8 +94,9 @@ jobs:
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml
           -pl domains/franchise/franchise-design -am -DskipTests install
-      - name: Install media decoders used in production
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomdec
+      - *media-plan
+      - *media-restore
+      - *media-install
       - name: Run full design test suites on Testcontainers
         # 设计域套件使用 PlatformPgIntegrationTest 的静态 Testcontainers 容器，不接共享
         # service postgres（#487：与财务作业共享库的迁移位置集冲突）；各套件的
@@ -153,8 +166,13 @@ jobs:
         run: |
           python3 -I 平台程序/script/verify-platform-deploy.py
           python3 -I 平台程序/deploy/platform/test_capability_deployment.py
-      - name: Install media decoders used in production
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomdec
+      - *media-plan
+      - *media-restore
+      - *media-install
+      - name: Cache verified media archives
+        if: matrix.shard == 'a' && steps.media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with: *media-key
       - name: Test release paths and package the platform server
         # CONTENT_ASSET now verifies real media bytes; release tests need the same codecs as the image.
         shell: bash
@@ -278,6 +296,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Exercise media cache misses, hits and integrity checks
+        run: python3 -I 平台程序/script/release-rehearsal/test_media_deps.py
       - name: Verify release shard coverage and failure handling
         run: python3 -I 平台程序/script/release-rehearsal/test_release_shards.py
       - name: Download the three independent report sets

@@ -1,4 +1,5 @@
 """Exercise event input precedence, strict candidates and honest legacy evidence."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -253,6 +254,7 @@ class ExternalCoverageTest(unittest.TestCase):
         certified = run(copied, "certify")
         self.assertEqual(certified.returncode, 0, certified.stderr)
         receipt = json.loads(output_file.read_text().split("business=")[1].splitlines()[0])
+        self.assertEqual(json.loads((scratch / "business.json").read_bytes()), receipt)
         for key, wrong in (("frontendCommit", OTHER), ("backendCommit", OTHER),
                            ("executorCommit", OTHER), ("attempt", "2"), ("run", "810"),
                            ("status", "passed")):
@@ -266,6 +268,32 @@ class ExternalCoverageTest(unittest.TestCase):
         self.assertEqual(evidence["externalHandover"]["status"], "not_run_legacy_pair")
         self.assertEqual(evidence["pairSelection"]["executorCommit"], executor_sha)
         self.assertIn("未验收新增八步外部整链", summary.read_text())
+        # The protected job reopens the actual upload and uses the independent job output.
+        bundle = delivery / "zhongshu-paired-release.tar.gz"
+        bundle.write_bytes(b"immutable rehearsal")
+        digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+        (delivery / "SHA256SUMS").write_text(f"{digest}  {bundle.name}\n")
+        evidence["packageSha256"] = digest
+        (delivery / "acceptance.json").write_text(json.dumps(evidence))
+        verified = run(copied, "verify-delivery")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        env["BUSINESS_RECEIPT"] = json.dumps(dict(receipt, attempt="2"))
+        self.assertNotEqual(run(copied, "verify-delivery").returncode, 0)
+        env["BUSINESS_RECEIPT"] = json.dumps(receipt)
+        for name, bad in (
+            (bundle.name, b"unexpected bytes"), ("SHA256SUMS", b""),
+            ("release-pair-selection.json", b"{}"), ("external-handover-evidence.json", b"{}"),
+            ("acceptance.json", json.dumps(dict(evidence, pairSelection={})).encode()),
+            ("acceptance.json", json.dumps(dict(evidence, externalHandover={})).encode()),
+            ("acceptance.json", json.dumps(dict(evidence, packageSha256="0" * 64)).encode()),
+        ):
+            with self.subTest(name=name):
+                path = delivery / name
+                original = path.read_bytes()
+                path.write_bytes(bad)
+                self.assertNotEqual(run(copied, "verify-delivery").returncode, 0)
+                self.assertEqual(path.read_bytes(), bad)
+                path.write_bytes(original)
         selection["requireExternalHandover"] = True
         (scratch / "release-pair-selection.json").write_text(json.dumps(selection))
         self.assertNotEqual(run(copied, "summarize").returncode, 0)
