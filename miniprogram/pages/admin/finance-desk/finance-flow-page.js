@@ -38,7 +38,8 @@ function attach(page, api, options = {}) {
     const signature = JSON.stringify(query);
     if (!reset && (this.__financeFlowSearchTimer || this.__financeFlowSignature !== signature)) return;
     if (reset) {
-      this.__financeFlowTarget = null;
+      // The independently checked message source has its own lifecycle, not a filter's.
+      if (!this.__financeFlowTarget?.alive?.() || this.__financeFlowTarget.failed) this.__financeFlowTarget = null;
       this.__financeFlowToken = {};
       this.__financeFlowSignature = '';
     }
@@ -190,23 +191,26 @@ function attach(page, api, options = {}) {
     const aliveGuard = this.financeReadGuard ? this.financeReadGuard('finance-flow-target') : () => true;
     const alive = () => aliveGuard() && this.__financeFlowTarget === token &&
       this.data.view === view && this.data.flowTab === flowTab;
+    token.alive = alive;
     try {
       const result = await api.flows({ pageNo: 1, pageSize: 1, sourceKind, sourceId: String(sourceId) });
-      if (!alive() || !result || !Array.isArray(result.list)) return;
-      if (result.list.length !== 1 || result.list[0]?.sourceKind !== sourceKind ||
+      if (!alive()) return;
+      if (!Array.isArray(result?.list) || result.list.length !== 1 || result.list[0]?.sourceKind !== sourceKind ||
           String(result.list[0].id) !== String(sourceId)) {
-        this.setData({ workbenchError: '未找到可查看的原始流水，请核对当前工作身份' });
+        const message = '未找到可查看的原始流水，请核对当前工作身份';
+        this.setData({ workbenchError: message, ledgerError: message });
         return;
       }
       const target = present(result.list[0]);
       token.row = target;
-      token.alive = alive;
       this.__messageSourceOpened = true;
-      this.openJourneyCash?.({ currentTarget: { dataset: { key: target.key } } });
+      this.openJourneyCash?.({ currentTarget: { dataset: { key: target.key } } }, false, true);
       return target;
     } catch (error) {
       if (alive() && denied(error) && this.financeReadError) this.financeReadError(error);
       else if (alive()) this.setData({ ledgerError: errorText(error) });
+    } finally {
+      if (alive() && !token.row) token.failed = true;
     }
   };
 }

@@ -74,7 +74,7 @@ module.exports=function(page,api){
   const kind={fin_receipt:'receipt',fin_payment:'payment',fin_refund:'refund'}[type];
   if(!kind||this.__financeFlowTarget||(this.__financeFlowTabs&&this.data.flowTab!=='ledger'))return;
   if(!this.loadFinanceFlowTarget&&!this.__financeFacts)return;
-  const cash=(this.__journeyCash||[]).find(r=>r.id===id&&r.sourceKind===kind);
+  const cash=this.data.ledgerListStale?null:(this.__journeyCash||[]).find(r=>r.id===id&&r.sourceKind===kind);
   // 在途查询由原单请求标记去重。只有真正打开后才消费消息，切签中断可继续。
   if(!cash&&this.loadFinanceFlowTarget)return this.loadFinanceFlowTarget(kind,id);
   this.__messageSourceOpened=true;
@@ -464,10 +464,12 @@ module.exports=function(page,api){
   this.setData({['receivableCards['+index+'].collapsed']:fold});
  };
  page.changeCashDirection=function(e){this.setData({journeyDirection:e.currentTarget.dataset.direction});return this.data.view==='flows'&&this.data.flowTab==='ledger'&&this.loadFinanceFlows?this.loadFinanceFlows({reset:true,withSummary:false}):this.refreshJourney();};
- page.openJourneyCash=async function(e,readOnly=false){
+ page.openJourneyCash=async function(e,readOnly=false,messageSource=false){
   // A message can open a separately verified source even while the visible list is stale.
   if(e.currentTarget.dataset.ledgerList&&this.data.ledgerListStale)return;
-  const key=e.currentTarget.dataset.key,r=(this.__journeyCash||[]).find(r=>r.key===key)||this.financeMessageRow?.(key);if(!r)return;this.setData({bookEntryDetail:r,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;const alive=http.requestGuard('journey-entry-detail');try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...r,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id,fundMovement:r.fundMovement||J.isFundMovement(detail)}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
+  const key=e.currentTarget.dataset.key,r=messageSource?this.financeMessageRow?.(key):((this.__journeyCash||[]).find(r=>r.key===key)||this.financeMessageRow?.(key));if(!r)return;
+  const entry=messageSource?{...r,financeMessageSource:true}:r;
+  const alive=http.requestGuard('journey-entry-detail');this.setData({bookEntryDetail:entry,homeBookEntryReadOnly:!!readOnly});if(r.scope.startsWith('contract:'))return;try{const result=await http.get('/franchise/finance/workbench/ledger',{scope:r.scope});if(!alive()||this.__disposed||this.data.bookEntryDetail?.key!==r.key)return;const detail=(result.entries||[]).find(x=>String(x.id)===r.id&&x.type===r.type);if(detail)this.setData({bookEntryDetail:{...entry,note:detail.note,voucher_file_id:detail.voucher_file_id||r.voucher_file_id,fundMovement:r.fundMovement||J.isFundMovement(detail)}});}catch(e){if(alive()&&this.data.bookEntryDetail?.key===r.key)wx.showToast({title:'补充资料暂未加载，可稍后重试',icon:'none'});}};
  const bookEntry=page.openBookEntry;
  page.openBookEntry=function(e){
   const r=bookEntry.call(this,e);if(!r||!this.data.journeyEnabled)return;
@@ -476,7 +478,7 @@ module.exports=function(page,api){
    (scope!=='company'||(c.scope===scope&&c.date===r.date&&Number(c.amount_cents)===Number(r.amount_cents))));
   this.setData({bookEntryDetail:{...r,...cash,scope,projectName:this.data.bookName,fundMovement:cash?.fundMovement||J.isFundMovement(r)}});
  };
- page.refundBookEntry=function(){const r=this.data.bookEntryDetail;if(!r||r.fundMovement||J.isFundMovement(r)||PF.isEmployeeRecovery(r))return;const type=r.type==='RECEIPT'?'refund':'expense-refund',id=String(r.id),field=type==='refund'?'refundable':'expenseRefundable';const source={id,label:r.name+' ¥'+V.money(r.amountCents),amountCents:r.amountCents,date:r.date,refundableCents:r.refundableCents};if(r.canRefund&&Number(r.refundableCents)>0)this.setData({platformRegister:{...(this.data.platformRegister||{}),[field]:[source]}});this.openRegister(event(type));this.setData({['registerForm.'+(type==='refund'?'receiptId':'paymentId')]:id,['registerForm.'+(type==='refund'?'receiptIdLabel':'paymentIdLabel')]:r.name,'registerForm.scope':r.scope||this.data.bookScope,'registerForm.scopeLabel':r.projectName||this.data.bookName});this.syncJourneyForm();};
+ page.refundBookEntry=function(){const detail=this.data.bookEntryDetail,r=detail?.financeMessageSource?this.financeMessageRow?.(detail.key):detail;if(!r||(detail?.financeMessageSource&&r.canRefund!==true)||r.fundMovement||J.isFundMovement(r)||PF.isEmployeeRecovery(r))return;const type=r.type==='RECEIPT'?'refund':'expense-refund',id=String(r.id),field=type==='refund'?'refundable':'expenseRefundable';const source={id,label:r.name+' ¥'+V.money(r.amountCents),amountCents:r.amountCents,date:r.date,refundableCents:r.refundableCents};if(r.canRefund&&Number(r.refundableCents)>0)this.setData({platformRegister:{...(this.data.platformRegister||{}),[field]:[source]}});this.openRegister(event(type));this.setData({['registerForm.'+(type==='refund'?'receiptId':'paymentId')]:id,['registerForm.'+(type==='refund'?'receiptIdLabel':'paymentIdLabel')]:r.name,'registerForm.scope':r.scope||this.data.bookScope,'registerForm.scopeLabel':r.projectName||this.data.bookName});this.syncJourneyForm();};
  page.openJourneyDeclaration=function(e){
   if(this.data.wbBusy||this.data.registerBusy||this.data.busy||this.data.declarationPending)return;
   const id=String(e.currentTarget.dataset.id),row=(this.data.journeyDeclarations||[]).find(r=>String(r.id)===id)
@@ -568,7 +570,7 @@ module.exports=function(page,api){
  };
  // Every secondary form keeps the same return target as the primary entry points.
  for(const name of ['createFinanceBook','linkFinanceBook','openReceiptAllocation','openFinanceSupplement','recoverEmployee','assignPayableBook','openPayableAdjustment','openRevision']){
-  const original=page[name];page[name]=function(e){if(name==='createFinanceBook'&&this.canCreatePreBookEntry?.()===false)return this.setData({canCreatePreBook:false});if(this.data.declarationPending)return;if(this.data.journeyEnabled){if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;this.rememberEntryOrigin();this.setData({journeyResult:null,journeyDeclaration:null,registerType:'',wbForm:null,bookEntryDetail:null});}const result=original.call(this,e);if(this.data.journeyEnabled){this.syncJourneyForm();wx.pageScrollTo({scrollTop:0,duration:0});}return result;};
+  const original=page[name];page[name]=function(e){const messageSource=name==='openRevision'&&this.data.bookEntryDetail?.financeMessageSource&&this.data.bookEntryDetail.key===e?.currentTarget?.dataset?.id;if(name==='createFinanceBook'&&this.canCreatePreBookEntry?.()===false)return this.setData({canCreatePreBook:false});if(this.data.declarationPending)return;if(this.data.journeyEnabled){if(this.data.wbBusy||this.data.registerBusy||this.data.busy)return;this.rememberEntryOrigin();this.setData({journeyResult:null,journeyDeclaration:null,registerType:'',wbForm:null,bookEntryDetail:null});}const result=original.call(this,e,messageSource);if(this.data.journeyEnabled){this.syncJourneyForm();wx.pageScrollTo({scrollTop:0,duration:0});}return result;};
  }
  require('./ledger-ui')(page, api);
  page.cancelRegister=function(){return this.data.journeyEnabled?this.closeFinanceEntry():cancelRegister.call(this);};

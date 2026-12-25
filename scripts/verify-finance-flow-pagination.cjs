@@ -70,11 +70,12 @@ function actionHarness(rows) {
   const file = path.resolve(__dirname, '../miniprogram/pages/admin/finance-desk/platform-actions.js');
   const module = { exports: {} };
   const realRequire = createRequire(file);
-  const modals = [], writes = [], refreshes = [];
+  const modals = [], writes = [], refreshes = [], contractReads = [];
   const financeApi = {
     idemKey: scope => scope + '-key',
     voidRefund: (...args) => { writes.push({ kind: 'voidRefund', args }); return Promise.resolve(); },
     revisions: () => Promise.resolve([]),
+    contractReceiptCorrection: id => { contractReads.push(id); return Promise.resolve({ revisionVersion: 7, amountCents: 12900, stageId: '2', stages: [{ stageId: '2', label: '首款' }], history: [] }); },
     reviseReceipt: (...args) => { writes.push({ kind: 'reviseReceipt', args }); return Promise.resolve(); }
   };
   const page = {
@@ -114,7 +115,7 @@ function actionHarness(rows) {
   };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   module.exports(page, financeApi, PF);
-  return { page, modals, writes, refreshes };
+  return { page, modals, writes, refreshes, contractReads };
 }
 
 const refundRow = overrides => ({
@@ -556,4 +557,120 @@ test('409 不再请求过期第二页；保留筛选从第一页重读，普通�
   assert.equal(h.calls.at(-1).params.revision, 'rev-2');
   h.pending[5].resolve({ list: [row('3')], total: 2, pageSize: 100, pageNo: 2, revision: 'rev-2' }); await read;
   assert.deepEqual(h.page.data.journeyCashRows.map(r => r.key), ['p-2', 'p-3']);
+});
+
+// Use native journey methods and the real action handlers together. The initial
+// visible page can arrive before the workbench that unlocks a message route.
+function sameKeyMessageHarness(oldDto, stale = true) {
+  const h = actionHarness([]), { page } = h, cached = FlowPage.present(oldDto);
+  page.__journeyCash = [cached];
+  page._refundRows = oldDto.sourceKind === 'refund' ? [cached] : [];
+  page.ledgerSource = page.data.platformLedger = [{ ...cached, id: cached.key, amountText: cached.sign + '¥' + cached.amount }];
+  Object.assign(page.data, { journeyEnabled: true, platformFinance: { status: 'ready' }, ledgerListStale: stale,
+    journeyCashRows: [cached], journeyCashTotal: 2, flowScope: 'period', selectedMonth: '2026-12', keyword: '乙', journeyDirection: 'out' });
+  page.options = { messageType: 'fin_' + oldDto.sourceKind, messageObject: oldDto.id };
+  page.__messageWorkbenchReady = false;
+  const file = path.resolve(__dirname, '../miniprogram/pages/admin/finance-desk/journey.js');
+  const module = { exports: {} }, realRequire = createRequire(file);
+  const noOp = () => {};
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    module, exports: module.exports, wx: { pageScrollTo: noOp, showToast: noOp }, console,
+    require(request) {
+      if (request === '../../../api/http') return { requestGuard: () => () => true, get: async () => ({ entries: [] }) };
+      if (request === './receipt-options' || request === './receipt-directory') return { attach: noOp };
+      if (request === './ledger-ui') return noOp;
+      return realRequire(request);
+    }
+  }, { filename: file });
+  module.exports(page, {}); page.syncJourneyForm = noOp;
+  let active = true;
+  page.financeReadGuard = () => () => active;
+  const calls = [], pending = [];
+  FlowPage.attach(page, { flows(params) { calls.push(params); const d = deferred(); pending.push(d); return d.promise; },
+    flowSummary: async () => ({ incomingCents: 20000, outgoingCents: 10000, netCents: 10000, revision: 'v2' }) });
+  const open = () => { page.__messageWorkbenchReady = true; return page.openMessageSource(); };
+  return { ...h, calls, pending, open, expire() { active = false; } };
+}
+const single = dto => ({ pageNo: 1, pageSize: 1, total: dto ? 1 : 0, revision: 'target', list: dto ? [dto] : [] });
+
+test('同 ID 消息等待工作台就绪时，不得误开失效缓存；筛选首屏与原单请求独立', async () => {
+  const old = { ...row('101', 'RECEIPT'), scope: 'contract:1', amountCents: 10000, canRefund: true };
+  const fresh = { ...old, amountCents: 12900, canRefund: false };
+  const h = sameKeyMessageHarness(old), { page } = h;
+  await page.openMessageSource(); assert.equal(h.calls.length, 0);
+  await page.openJourneyCash({ currentTarget: { dataset: { key: old.key, ledgerList: 1 } } });
+  assert.equal(page.data.bookEntryDetail, undefined);
+  const target = h.open();
+  assert.deepEqual(h.calls[0], { pageNo: 1, pageSize: 1, sourceKind: 'receipt', sourceId: '101' });
+  assert.equal(page.__messageSourceOpened, undefined);
+  const read = page.loadFinanceFlows({ withSummary: false }); // debounce fires while the exact target is in flight
+  h.pending[0].resolve(single(fresh)); await target;
+  assert.equal(page.data.bookEntryDetail.amountCents, 12900);
+  assert.equal(page.data.bookEntryDetail.canRefund, false);
+  assert.equal(page.data.bookEntryDetail.financeMessageSource, true);
+  let refundOpened = 0; page.openRegister = () => { refundOpened++; };
+  page.refundBookEntry(); assert.equal(refundOpened, 0);
+  assert.equal(page.data.journeyCashRows[0].amountCents, 10000);
+  h.pending[1].reject(new Error('搜索超时')); await read;
+  assert.equal(page.__messageSourceOpened, true);
+  assert.equal(page.data.bookEntryDetail.amountCents, 12900);
+  assert.equal(h.calls.length, 2);
+});
+
+test('同 ID 消息未命中、拒绝或身份失效，不开旧原单；有效正常缓存不多请求', async () => {
+  const old = { ...row('101', 'RECEIPT'), scope: 'contract:1', amountCents: 10000 };
+  for (const mode of ['empty','denied','late']) {
+    const h = sameKeyMessageHarness(old), read = h.open();
+    if (mode === 'empty') h.pending[0].resolve(single(null));
+    else if (mode === 'denied') h.pending[0].reject({ code: 403, msg: '无权' });
+    else { h.expire(); h.pending[0].resolve(single(old)); }
+    await read;
+    assert.equal(h.page.data.bookEntryDetail, undefined);
+    assert.equal(h.page.__messageSourceOpened, undefined);
+    if (mode === 'empty') assert.match(h.page.data.ledgerError, /未找到可查看的原始流水/);
+    assert.equal(h.calls.length, 1);
+  }
+  const normal = sameKeyMessageHarness(old, false); await normal.open();
+  assert.equal(normal.calls.length, 0);
+  assert.equal(normal.page.data.bookEntryDetail.amountCents, 10000);
+  assert.equal(normal.page.data.bookEntryDetail.financeMessageSource, undefined);
+});
+
+test('同 ID 消息详情后续动作遵循独立原单，不回落旧缓存金额或权限', async () => {
+  for (const [old, fresh, action] of [
+    [{ ...row('501','RECEIPT'), sourceType: 'business', canRevise: true, revisionVersion: 1 }, { ...row('501','RECEIPT'), sourceType: 'manual', canRevise: true, amountCents: 12900, revisionVersion: 3 }, 'openRevision'],
+    [row('601'), { ...row('601'), canVoid: false }, 'openPaymentVoid'],
+    [refundRow({ scope: 'company' }), refundRow({ scope: 'company', canCorrect: false }), 'openCorrection']
+  ]) {
+    const h = sameKeyMessageHarness(old), read = h.open();
+    h.pending[0].resolve(single(fresh)); await read;
+    await h.page[action]({ currentTarget: { dataset: { id: old.key } } });
+    if (action === 'openRevision') assert.equal(h.page.data.revisionForm.baseRevisionVersion, 3);
+    else assert.equal(h.modals.length, 0);
+    assert.equal(h.writes.length, 0);
+    assert.equal(h.page.data.journeyCashRows[0].amountCents, old.amountCents);
+  }
+  const old = row('601'), fresh = { ...old, amountCents: 12900 };
+  const h = sameKeyMessageHarness(old), open = h.open(); h.pending[0].resolve(single(fresh)); await open;
+  // A completed new list read may replace the cached row; it must not retarget the message detail.
+  let list = h.page.loadFinanceFlows({ withSummary: false });
+  h.pending[1].resolve({ list: [old], total: 1, pageNo: 1, pageSize: 100, revision: 'v2' }); await list;
+  h.page.openPaymentVoid({ currentTarget: { dataset: { id: old.key } } });
+  assert.ok(h.modals[0].content.includes('¥129.00'));
+  h.expire();
+  h.modals[0].success({ confirm: true, content: '测试' });
+  assert.equal(h.writes.length, 0);
+});
+
+test('消息收款修订以已核原单识别合同款，不沿用旧收款来源或旧操作权限', async () => {
+  const old = { ...row('501','RECEIPT'), scope: 'contract:1', sourceType: 'manual', canRevise: true, revisionVersion: 1 };
+  const fresh = { ...old, sourceType: 'business', canRevise: true, revisionVersion: 7 };
+  for (const allowed of [true,false]) {
+    const h = sameKeyMessageHarness(old), read = h.open();
+    h.pending[0].resolve(single({ ...fresh, canRevise: allowed })); await read;
+    await h.page.openRevision({ currentTarget: { dataset: { id: old.key } } });
+    assert.deepEqual(h.contractReads, allowed?['501']:[]);
+    assert.equal(h.page.data.revisionForm?.contract, allowed?true:undefined);
+    assert.equal(h.page.data.revisionForm?.baseRevisionVersion, allowed?7:undefined);
+  }
 });
