@@ -22,6 +22,23 @@ SCOPES = {
 }
 
 
+class Superseded(ValueError):
+    """The protected branch advanced past a known revision."""
+
+
+def require_current(branch, revision, head, get):
+    if revision == head:
+        return
+    if not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision):
+        raise ValueError("提交号不完整")
+    comparison = get(f"compare/{revision}...{head}")
+    if (comparison["status"] == "ahead" and comparison["base_commit"]["sha"] == revision
+            and comparison["merge_base_commit"]["sha"] == revision
+            and comparison["commits"][-1]["sha"] == head):
+        raise Superseded(f"`{branch}` 已从 `{revision}` 前进到 `{head}`。")
+    raise ValueError("无法确认候选提交是当前主线的祖先")
+
+
 def api(path):
     return json.loads(subprocess.check_output(
         ["gh", "api", "--hostname", "github.com", "repos/" + REPO + "/" + path], timeout=30))
@@ -45,7 +62,7 @@ def unique(pairs):
     return record
 
 
-def verify_pair(item, heads):
+def verify_pair(item):
     # GitHub records only the triggering branch. Read the other frozen SHA from
     # the digest-bound evidence, without extracting the ZIP into the workspace.
     size = item["size_in_bytes"]
@@ -64,35 +81,52 @@ def verify_pair(item, heads):
         if "sha256:" + digest.hexdigest() != item["digest"]:
             raise ValueError("制品摘要与 GitHub 记录不符")
         with zipfile.ZipFile(file) as bundle:
+            pairs = []
             for name in ("manifest.json", "acceptance.json"):
                 entries = [i for i in bundle.infolist() if i.filename == name]
                 if len(entries) != 1 or entries[0].orig_filename != name or not 0 < entries[0].file_size <= 8 * 1024**2:
                     raise ValueError("配对证据缺失、重复或过大")
                 record = json.loads(bundle.read(entries[0]), object_pairs_hook=unique)
-                if (record["frontendCommit"], record["backendCommit"]) != (heads["main"], heads["backend-main"]):
-                    raise ValueError("制品中的前后端版本与当前主线不一致")
+                pairs.append({"main": record["frontendCommit"], "backend-main": record["backendCommit"]})
+            if pairs[0] != pairs[1]:
+                raise ValueError("制品清单与验收记录中的配对版本不一致")
+            return pairs[0]
 
 
-def artifact_for(number, heads, get, source=None):
+def paired_run(number, get):
     if not re.fullmatch("[1-9][0-9]{0,17}", number):
         raise ValueError("需要有效的构建运行编号")
-    path = "actions/runs/" + number
-    run = get(path)
+    run = get("actions/runs/" + number)
     if not (run["id"] == int(number) and run["event"] == "push" and run["status"] == "completed"
             and run["head_repository"]["full_name"] == REPO and run["conclusion"] == "success"
             and run["path"] == ".github/workflows/paired-release.yml"
-            and (source is None or run["head_branch"] == source)
-            and run["head_branch"] in heads and run["head_sha"] == heads[run["head_branch"]]):
+            and run["head_branch"] in ("main", "backend-main")
+            and re.fullmatch("[0-9a-f]{40}", run["head_sha"])):
         raise ValueError("只能使用受保护主线的配对构建")
-    data = get(path + "/artifacts?per_page=100")
+    return run
+
+
+def artifact_for(run, heads, get, *, automatic=False):
+    data = get(f"actions/runs/{run['id']}/artifacts?per_page=100")
     valid = [a for a in data["artifacts"] if a["name"] == "delivery-lite"]
     if (len(valid) != 1 or data["total_count"] != len(data["artifacts"]) or valid[0]["expired"]
             or not re.fullmatch("sha256:[0-9a-f]{64}", valid[0]["digest"])):
         raise ValueError("构建包缺失、过期、重复或没有摘要")
-    tier = push_tier(run, get) if source else "manual"
-    verify_pair(valid[0], heads)
-    if protected_heads(get) != heads:
-        raise ValueError("验证期间主线已更新")
+    tier = push_tier(run, get) if automatic else "manual"
+    pair = verify_pair(valid[0])
+    if pair[run["head_branch"]] != run["head_sha"]:
+        raise ValueError("制品与触发构建的提交不一致")
+    if pair != heads:
+        if not automatic:
+            raise ValueError("制品中的前后端版本与当前主线不一致")
+        other = "backend-main" if run["head_branch"] == "main" else "main"
+        require_current(other, pair[other], heads[other], get)
+    latest = protected_heads(get)
+    if latest != heads:
+        if not automatic:
+            raise ValueError("验证期间主线已更新")
+        for branch in heads:
+            require_current(branch, heads[branch], latest[branch], get)
     return valid[0], tier
 
 
@@ -100,7 +134,10 @@ def verify(number, frontend, backend, get=api):
     heads = protected_heads(get)
     if heads != {"main": frontend, "backend-main": backend}:
         raise ValueError("候选已过期或提交号不完整")
-    return artifact_for(number, heads, get)[0]
+    run = paired_run(number, get)
+    if run["head_sha"] != heads[run["head_branch"]]:
+        raise ValueError("构建提交与手动申请不一致")
+    return artifact_for(run, heads, get)[0]
 
 
 def verified_push(run, before, files, get):
@@ -134,7 +171,10 @@ def push_tier(run, get):
         recent = get(f"activity?ref={branch}&per_page=2")
         activity = recent[0]
         before = activity["before"]
-        if (activity["ref"] != "refs/heads/" + branch or activity["after"] != sha
+        if activity["after"] != sha:
+            require_current(branch, sha, protected_heads(get)[branch], get)
+            raise ValueError("主线活动与构建提交不匹配")
+        if (activity["ref"] != "refs/heads/" + branch
                 or activity["activity_type"] != "pr_merge"
                 or not re.fullmatch("[0-9a-f]{40}", before) or before == sha
                 or any(row["after"] == sha for row in recent[1:])):
@@ -168,9 +208,12 @@ def push_tier(run, get):
 
 def automatic(number, branch, sha, trusted_main, get=api):
     heads = protected_heads(get)
-    if branch not in heads or heads[branch] != sha or heads["main"] != trusted_main:
-        raise ValueError("触发版本或控制工作流已过期")
-    artifact, tier = artifact_for(number, heads, get, source=branch)
+    run = paired_run(number, get)
+    if (branch, sha) != (run["head_branch"], run["head_sha"]) or run.get("run_attempt") != 1:
+        raise ValueError("触发事件与首次配对构建不匹配")
+    require_current(branch, sha, heads[branch], get)
+    require_current("main", trusted_main, heads["main"], get)
+    artifact, tier = artifact_for(run, heads, get, automatic=True)
     return "combined", heads["main"], heads["backend-main"], artifact, tier
 
 
@@ -196,7 +239,15 @@ def report(summary, number, mode, frontend, backend, artifact, tier):
 def main(env, get=api):
     number = env["PAIR_RUN"]
     if env["GITHUB_EVENT_NAME"] == "workflow_run":
-        candidate = automatic(number, env["SOURCE_BRANCH"], env["SOURCE_SHA"], env["GITHUB_SHA"], get)
+        try:
+            candidate = automatic(number, env["SOURCE_BRANCH"], env["SOURCE_SHA"], env["GITHUB_SHA"], get)
+        except Superseded as reason:
+            with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                print(f"## 已跳过过期的自动发布申请\n\n配对构建 {number}。{reason}\n\n"
+                      "本次不打包、不审批、不授权发布。请查看最新主线的配对申请。", file=summary)
+            with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                print("auto_release=false\napprove=false\nwechat_source=false", file=output)
+            return
     elif env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
         frontend, backend = env["FRONTEND"], env["BACKEND"]
         if frontend != env["GITHUB_SHA"]:
