@@ -10,9 +10,9 @@ from github_source import need
 
 
 # Update only with a reviewed server-side release. Never import these pins from the artifact.
-EXECUTOR = "8b4270733349df3faeb4dca28917128094ffc0d5"
+EXECUTOR = "05d1fd5ef2474080516929ee51775858d39c0eb4"
 FRONTEND = {
-    src.PAIR: ("100644", "blob", "0f2826dc9fd58fdaf037418747cf333f3ccc0601"),
+    src.PAIR: ("100644", "blob", "4871b95a8315a21e3f57366d4f7c2540687bae01"),
     "scripts/resolve-paired-release.cjs": ("100644", "blob", "6123ebb98ba100c85703c67fe2cf0566d5c89c3f"),
 }
 RESTORE = {
@@ -24,7 +24,7 @@ BACKEND = {
     src.PAIR: ("100644", "blob", "ead11cea723e669263d007a450778f9d52e7486c"),
     "平台程序/deploy/platform/cloud/pack_modules.py": ("100644", "blob", "d7cb6e320f2f622376c9498acea5b9784f61379c"),
     ".github/maven-ci-settings.xml": ("100644", "blob", "63fee12a0e99d16b299cb125546c768d9764b227"),
-    "平台程序/script/release-rehearsal": ("040000", "tree", "fea19680454c6095578ac49478b5d9ff6475ea91"),
+    "平台程序/script/release-rehearsal": ("040000", "tree", "366990944dd9261978d019eac857286f24ea929a"),
 }
 
 

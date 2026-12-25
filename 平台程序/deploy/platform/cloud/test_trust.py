@@ -15,7 +15,7 @@ import trust
 
 FRONT = "a" * 40
 BACK = "b" * 40
-PIN = "8b4270733349df3faeb4dca28917128094ffc0d5"
+PIN = "05d1fd5ef2474080516929ee51775858d39c0eb4"
 
 
 def tree(entries):
