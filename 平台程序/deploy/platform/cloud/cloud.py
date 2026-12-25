@@ -129,9 +129,18 @@ def backup(root):
     need(b"TABLE DATA" in listing, "backup_content_missing")
 
 
+class Superseded(src.Block):
+    """Protected heads changed before a side effect could start."""
+
+
+def require_current(api, pair, reason):
+    if src.heads(api) != pair:
+        raise Superseded(reason)
+
+
 def confirm(api, pkg, key, mode):
     pair = (pkg["frontend"], pkg["backend"])
-    need(src.heads(api) == pair, "stale_after_preflight")
+    require_current(api, pair, "stale_after_preflight")
     need(src.candidate(api, *pair, number=pkg["run"]) == pkg, "replaced_candidate")
     need(intent(api, pair, time.time(), set(), GH.stat().st_mtime) == (mode, pkg["run"], key),
          "obsolete_approval")
@@ -168,7 +177,7 @@ def activate(api, pkg, root, key, mode="deploy", previous=None):
         if not restricted_app_role():
             return manual("database_role_requires_review")
     pair = (pkg["frontend"], pkg["backend"])
-    need(src.heads(api) == pair, "stale_heads")
+    require_current(api, pair, "stale_heads")
     backup(root)
     confirm(api, pkg, key, mode)
     if previous is not None:
@@ -285,7 +294,7 @@ def upload(api, pkg, lite, key, mode="wechat", *, prepared=None):
         for entry in project.rglob("*"):
             entry.chmod(0o755 if entry.is_dir() else 0o644)
         project.chmod(0o755)
-        need(src.heads(api) == (frontend, pkg["backend"]), "stale_wechat")
+        require_current(api, (frontend, pkg["backend"]), "stale_wechat")
         compatible = ("none", "control")
         risk = classification(api, "backend-main", live()["backend"], pkg["backend"],
                               automatic=mode in QUEUE_MODES)
@@ -306,7 +315,7 @@ def upload(api, pkg, lite, key, mode="wechat", *, prepared=None):
         return receipt
 
 
-def latest_request(api, runs, pair):
+def latest_request(api, runs, pair, skipped):
     # Queue IDs follow completion order. A slower build from the first merge
     # cannot supersede the current pair or revive a previous manual approval.
     queued = []
@@ -319,6 +328,9 @@ def latest_request(api, runs, pair):
                 return row
             break
         seen_queue = True
+        # A skipped queue still separates this batch from earlier manual approvals.
+        if row["id"] in skipped:
+            continue
         chosen = src.request(row, *pair)
         if chosen:
             queued.append((chosen[1], row["id"], row))
@@ -337,20 +349,25 @@ def latest_request(api, runs, pair):
 
 def intent(api, pair, now, consumed, since=0):
     runs = api.get("actions/runs?branch=main&head_sha=" + pair[0] + "&per_page=50")["workflow_runs"]
-    row = latest_request(api, runs, pair)
-    if not row:
-        return None
-    created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp()
-    if created < since or not 0 <= now - created <= 7200 or row["id"] in consumed:
-        return None
-    chosen = src.request(row, *pair)
-    if not chosen:
-        return None
-    mode, run = chosen
-    if mode != "preflight":
+    skipped = set()
+    while row := latest_request(api, runs, pair, skipped):
+        created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp()
+        if created < since or not 0 <= now - created <= 7200 or row["id"] in consumed:
+            return None
+        chosen = src.request(row, *pair)
+        if not chosen:
+            return None
+        mode, run = chosen
+        key = "request-" + str(row["id"])
+        if mode == "preflight":
+            return mode, run, key
         reviews = api.get("actions/runs/%d/approvals" % row["id"])
         if reviews == [] and row.get("event") == "workflow_run":
-            if not src.queue_job(api, row, mode):
+            marker = src.queue_job(api, row, mode)
+            if marker is None:
+                skipped.add(row["id"])
+                continue
+            if not marker:
                 return None
             mode = "auto_release"
         else:
@@ -368,7 +385,8 @@ def intent(api, pair, now, consumed, since=0):
                  and source["status"] == "completed" and source["conclusion"] == "success"
                  and [source["head_branch"], source["head_sha"]] == row["display_title"].split()[3:],
                  "wrong_queue_source")
-    return mode, run, "request-" + str(row["id"])
+        return mode, run, key
+    return None
 
 
 def reviewed_restore(item):
@@ -597,6 +615,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             result = poll()
+        except Superseded as error:
+            result = {"status": "skipped", "reason": str(error)}
         except Exception as error:
             # Never persist HTTP headers, signed URLs, credential buffers or subprocess output.
             reason = str(error) if isinstance(error, (src.Block, prepare.Rejected)) else type(error).__name__

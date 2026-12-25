@@ -268,8 +268,8 @@ def merged_prs(api, branch, before, after):
     return False
 
 
-def queue_job(api, row, mode, *, schema_approved=False):
-    """Accept only the unified first-attempt marker, never an old single-branch grant."""
+def queue_job(api, row, mode, *, schema_approved=False) -> bool | None:
+    """True grants the requested marker, False blocks, None is an exact no-op."""
     if mode not in ("deploy", "wechat") or row["event"] != "workflow_run" or row["run_attempt"] != 1:
         return False
     jobs = api.listing("actions/runs/%d/attempts/1/jobs" % row["id"], "jobs")
@@ -279,10 +279,14 @@ def queue_job(api, row, mode, *, schema_approved=False):
             return False
         expected = {"check": "success", "auto-release": "skipped", "approve": "success"}
     # The attempt-specific endpoint also covers skipped jobs which can omit run_attempt.
-    return (len(jobs) == len(expected)
-            and all(job["run_id"] == row["id"] and job.get("run_attempt", 1) == 1
-                    and job["head_sha"] == row["head_sha"] and job["status"] == "completed" for job in jobs)
-            and {job["name"]: job["conclusion"] for job in jobs} == expected)
+    if len(jobs) != len(expected) or not all(
+            job["run_id"] == row["id"] and job.get("run_attempt", 1) == 1
+            and job["head_sha"] == row["head_sha"] and job["status"] == "completed" for job in jobs):
+        return False
+    outcomes = {job["name"]: job["conclusion"] for job in jobs}
+    if not schema_approved and outcomes == {"check": "success", "auto-release": "skipped", "approve": "skipped"}:
+        return None
+    return outcomes == expected
 
 
 def wechat_source(api, key, frontend):
