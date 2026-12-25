@@ -198,6 +198,17 @@ class ExternalCoverageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             require_business_page_report(self.report(self.case()))
 
+    def test_business_report_must_have_all_passing_cases_in_the_expected_suite(self):
+        from select_pair import require_suite
+        report = self.report(self.case())
+        require_suite(report, TEST_CLASS, 1, TEST_METHOD)
+        for minimum, method in ((2, TEST_METHOD), (1, "missing")):
+            with self.assertRaises(ValueError):
+                require_suite(report, TEST_CLASS, minimum, method)
+        for outcome in ("<skipped/>", "<failure/>", "<error/>"):
+            with self.assertRaises(ValueError):
+                require_suite(self.report(self.case(outcome)), TEST_CLASS, 1, TEST_METHOD)
+
     def test_copied_executor_reads_event_safely_and_runs_against_backend_without_new_tools(self):
         executor = self.root / "executor"
         script = executor / "平台程序/script/release-rehearsal/select_pair.py"
@@ -234,6 +245,21 @@ class ExternalCoverageTest(unittest.TestCase):
         delivery = scratch / "delivery"
         delivery.mkdir()
         (delivery / "acceptance.json").write_text(json.dumps({"frontendCommit": FRONT, "backendCommit": BACK}))
+        # The business runner must provide evidence for exactly this frozen pair.
+        env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"] = "809", "1"
+        pair = {"frontendCommit": FRONT, "backendCommit": BACK}
+        (scratch / "release-pair.json").write_text(json.dumps(pair))
+        self.assertNotEqual(run(copied, "summarize").returncode, 0)
+        certified = run(copied, "certify")
+        self.assertEqual(certified.returncode, 0, certified.stderr)
+        receipt = json.loads(output_file.read_text().split("business=")[1].splitlines()[0])
+        for key, wrong in (("frontendCommit", OTHER), ("backendCommit", OTHER),
+                           ("executorCommit", OTHER), ("attempt", "2"), ("run", "810"),
+                           ("status", "passed")):
+            with self.subTest(key=key):
+                env["BUSINESS_RECEIPT"] = json.dumps(dict(receipt, **{key: wrong}))
+                self.assertNotEqual(run(copied, "summarize").returncode, 0)
+        env["BUSINESS_RECEIPT"] = json.dumps(receipt)
         finalized = run(copied, "summarize")
         self.assertEqual(finalized.returncode, 0, finalized.stderr)
         evidence = json.loads((delivery / "acceptance.json").read_text())
