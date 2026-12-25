@@ -10,9 +10,9 @@ from github_source import need
 
 
 # Update only with a reviewed server-side release. Never import these pins from the artifact.
-EXECUTOR = "05d1fd5ef2474080516929ee51775858d39c0eb4"
+EXECUTOR = "bbeddf1b8ea209c97d62752f242e641af296ee7f"
 FRONTEND = {
-    src.PAIR: ("100644", "blob", "4871b95a8315a21e3f57366d4f7c2540687bae01"),
+    src.PAIR: ("100644", "blob", "69f21b841d97605827d806ef0d4f7e3f7f46adbf"),
     "scripts/resolve-paired-release.cjs": ("100644", "blob", "6123ebb98ba100c85703c67fe2cf0566d5c89c3f"),
 }
 RESTORE = {
@@ -21,10 +21,10 @@ RESTORE = {
 }
 BACKEND = {
     **RESTORE,
-    src.PAIR: ("100644", "blob", "ead11cea723e669263d007a450778f9d52e7486c"),
+    src.PAIR: ("100644", "blob", "28f20a408cd6e7b15a66bc50d58d1f74529df375"),
     "平台程序/deploy/platform/cloud/pack_modules.py": ("100644", "blob", "d7cb6e320f2f622376c9498acea5b9784f61379c"),
-    ".github/maven-ci-settings.xml": ("100644", "blob", "63fee12a0e99d16b299cb125546c768d9764b227"),
-    "平台程序/script/release-rehearsal": ("040000", "tree", "366990944dd9261978d019eac857286f24ea929a"),
+    ".github/maven-ci-settings.xml": ("100644", "blob", "46d97e00b8e16597ece7f738e24f88d386a90880"),
+    "平台程序/script/release-rehearsal": ("040000", "tree", "311f6ffb900c38053122a94db650563a132b95ed"),
 }
 
 
@@ -117,7 +117,7 @@ CONTROL_FRONT = {
     ".github/workflows/frontend-ci.yml": ("100644", "blob", "60eaf6ff9c98bfeb55eb86327974da56e1791271"),
 }
 CONTROL_BACK = {
-    ".github/workflows/backend-ci.yml": ("100644", "blob", "5ca753cb4dbb2f0c4ae64f3ae9d186d2317f8d54"),
+    ".github/workflows/backend-ci.yml": ("100644", "blob", "2eb9e0cc3b6c8431b5f69eaecdac207c85559821"),
 }
 
 
