@@ -97,7 +97,7 @@ jobs:
           test "$(git -C .pair-executor rev-parse HEAD)" = "$EXPECTED_EXECUTOR_SHA"
           mkdir -p "$RUNNER_TEMP/paired-executor-tools"
           cp .pair-executor/平台程序/script/release-rehearsal/select_pair.py .pair-executor/平台程序/script/release-rehearsal/freeze_pair.py "$RUNNER_TEMP/paired-executor-tools/"
-          cp .pair-executor/平台程序/script/release-rehearsal/verify_r01.py "$RUNNER_TEMP/paired-executor-tools/"
+          cp .pair-executor/平台程序/script/release-rehearsal/media_deps.py .pair-executor/平台程序/script/release-rehearsal/verify_r01.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/平台程序/deploy/platform/cloud/pack_modules.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/.github/maven-ci-settings.xml "$RUNNER_TEMP/paired-executor-tools/"
           printf 'MAVEN_ARGS=%s\n' "-ntp --global-settings $RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml" >> "$GITHUB_ENV"
@@ -159,9 +159,20 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-      - &media
-        name: Install production media decoders
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomdec
+      - &media-plan
+        name: Resolve production media packages from signed APT metadata
+        id: media-plan
+        run: python3 -I "$RUNNER_TEMP/paired-executor-tools/media_deps.py" plan
+      - &media-restore
+        name: Restore media archives for this exact package set
+        id: media-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with: &media-key
+          key: media-ubuntu24-${{ runner.arch }}-${{ steps.media-plan.outputs.key }}
+          path: ${{ runner.temp }}/media-debs
+      - &media-install
+        name: Verify and install production media decoders
+        run: python3 -I "$RUNNER_TEMP/paired-executor-tools/media_deps.py" install
       - name: Check the frozen mini program
         working-directory: ${{ runner.temp }}/mini
         run: |
@@ -334,6 +345,13 @@ jobs:
         run: |
           python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" verify-suites
           python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" certify
+      - name: Pass the certified business receipt to the parallel package build
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: business-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/business.json
+          retention-days: 1
+          if-no-files-found: error
 
   package:
     needs: freeze
@@ -348,7 +366,14 @@ jobs:
       - *checkout-pair
       - *java
       - *node
-      - *media
+      - *metadata
+      - *media-plan
+      - *media-restore
+      - *media-install
+      - name: Cache verified media archives
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with: *media-key
       - name: Build paired release and pre-spool baseline
         env:
           PREVIOUS_REV: ee7f20ff986b4fe0cc45d50b2e38c52a3d840a46
@@ -372,13 +397,41 @@ jobs:
               docker logs --tail 600 "$service" 2>&1 | grep -Ei 'Caused by:|APPLICATION FAILED|permission denied|no space left|fatal:|unhealthy|configuration.*required' | grep -Eiv 'password|secret|credential|token|jdbc:' | tail -12 || true
             fi
           done
-      - name: Hand off only the bytes exercised by the recovery rehearsal
+      # The recovery exercise normally finishes several minutes after business.
+      # A slow runner gets a second chance. A missing or corrupt receipt never passes.
+      - name: Receive this attempt's business receipt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: business-receipt-${{ github.run_attempt }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/certified
+      - name: Allow a late business runner to finish
+        id: late
+        run: |
+          if [[ ! -s "$RUNNER_TEMP/certified/business.json" ]]; then
+            echo "retry=true" >> "$GITHUB_OUTPUT"
+            sleep 180
+          fi
+      - name: Require the late receipt by exact name
+        if: steps.late.outputs.retry == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: business-receipt-${{ github.run_attempt }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/certified
+      - name: Include only matching evidence in the single full upload
+        run: |
+          BUSINESS_RECEIPT="$(cat "$RUNNER_TEMP/certified/business.json")" \
+            GITHUB_STEP_SUMMARY="$RUNNER_TEMP/package-summary.md" \
+            python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" summarize
+      - name: Store the complete rehearsal for independent verification
         id: candidate
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
-          name: rehearsal-candidate-${{ github.run_attempt }}
+          name: paired-release
           path: ${{ runner.temp }}/delivery/
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
           if-no-files-found: error
 
@@ -411,29 +464,10 @@ jobs:
           merge-multiple: true
           digest-mismatch: error
           path: ${{ runner.temp }}/delivery/
-      - name: Summarize accepted pair
+      - name: Verify uploaded bytes and evidence against the independent business job
         env:
           BUSINESS_RECEIPT: ${{ needs.business.outputs.receipt }}
-        run: |
-          cd "$RUNNER_TEMP/delivery"
-          python3 -I - <<'PYTHON'
-          import hashlib, json, pathlib
-          bundle = pathlib.Path("zhongshu-paired-release.tar.gz")
-          with bundle.open("rb") as stream:
-              digest = hashlib.file_digest(stream, "sha256").hexdigest()
-          if (digest != json.loads(pathlib.Path("acceptance.json").read_bytes())["packageSha256"]
-                  or pathlib.Path("SHA256SUMS").read_text() != f"{digest}  {bundle.name}\n"):
-              raise SystemExit("Candidate does not match the rehearsed archive")
-          PYTHON
-          python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" summarize
-      - name: Store verified package and evidence
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
-        with:
-          name: paired-release
-          path: ${{ runner.temp }}/delivery/
-          retention-days: 7
-          compression-level: 0
-          if-no-files-found: error
+        run: python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" verify-delivery
       - name: Store slim delivery for production rollout
         run: |
           mkdir -p "$RUNNER_TEMP/delivery-lite"

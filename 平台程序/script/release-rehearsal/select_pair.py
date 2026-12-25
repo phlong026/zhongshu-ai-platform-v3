@@ -4,6 +4,7 @@ This file is loaded from the executor checkout, never from the selected business
 backend. PR descriptions are data from GITHUB_EVENT_PATH, not shell commands.
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -238,7 +239,7 @@ def output(**values):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("select", "capabilities", "verify-business-pages", "verify-suites", "certify", "summarize"))
+    parser.add_argument("command", choices=("select", "capabilities", "verify-business-pages", "verify-suites", "certify", "summarize", "verify-delivery"))
     args = parser.parse_args()
     scratch = Path(os.environ["RUNNER_TEMP"])
     selection_file = scratch / "release-pair-selection.json"
@@ -283,6 +284,7 @@ def main():
         if args.command == "certify":
             if read_json(scratch / "release-pair.json") != pair:
                 raise ValueError("Business tests did not use the frozen commits")
+            write_json(scratch / "business.json", receipt)
             output(business=json.dumps(receipt))
             return
         if json.loads(os.environ["BUSINESS_RECEIPT"]) != receipt:
@@ -291,10 +293,23 @@ def main():
         evidence = read_json(delivery / "acceptance.json")
         if evidence["frontendCommit"] != os.environ["FRONTEND_REV"] or evidence["backendCommit"] != os.environ["BACKEND_REV"]:
             raise ValueError("Acceptance evidence differs from the frozen source pair")
-        evidence["pairSelection"], evidence["externalHandover"] = selection, coverage
-        write_json(delivery / "acceptance.json", evidence)
-        write_json(delivery / "release-pair-selection.json", selection)
-        write_json(delivery / "external-handover-evidence.json", coverage)
+        if args.command == "verify-delivery":
+            # Recheck the immutable upload against the job outputs, without repairing any files.
+            bundle = delivery / "zhongshu-paired-release.tar.gz"
+            with bundle.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if (digest != evidence["packageSha256"]
+                    or (delivery / "SHA256SUMS").read_bytes() != f"{digest}  {bundle.name}\n".encode()):
+                raise ValueError("Delivery does not match the rehearsed archive")
+            if (evidence["pairSelection"] != selection or evidence["externalHandover"] != coverage
+                    or read_json(delivery / "release-pair-selection.json") != selection
+                    or read_json(delivery / "external-handover-evidence.json") != coverage):
+                raise ValueError("Uploaded evidence differs from the independent checks")
+        else:
+            evidence["pairSelection"], evidence["externalHandover"] = selection, coverage
+            write_json(delivery / "acceptance.json", evidence)
+            write_json(delivery / "release-pair-selection.json", selection)
+            write_json(delivery / "external-handover-evidence.json", coverage)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             summary.write(f"\n执行器：`{selection['executorCommit']}`；配对来源：`{selection['source']}`。\n")
             summary.write("\n固定双方提交的原有握手、不可变包、迁移恢复和回滚门禁通过。\n")

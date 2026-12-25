@@ -52,6 +52,8 @@ npm run dev
 
 - [B 部署目录](平台程序/deploy/platform/README.md) 是正式运维入口；配置模板、最终 Compose 组合和恢复流程在该目录维护。
 - `平台程序/script/release-rehearsal/` 与 [配对工作流](.github/workflows/paired-release.yml) 在临时运行器验收具体前后端组合，保留不可变包、提交 SHA 与迁移/回滚证据。
+- [媒体依赖安装](平台程序/script/release-rehearsal/media_deps.py)每次从已签名的 APT 索引解析实际依赖，按架构和包清单缓存下载文件。命中后仍逐包检查大小与 SHA-256 并执行安装。未命中时最多并行下载八个文件。日志中的 `Media cache hits` 显示复用的包数及字节数。
+- [配对验收](平台程序/script/release-rehearsal/PAIRING.md)只上传一次完整包，独立作业按编号回读复核。以 `rehearse` 及工作流最终结果为准。
 - `项目文档/` 与 `平台程序/docs/` 包含历次设计和验收记录；日期较早的计划不覆盖当前源码、配置或部署证据。
 - 旧根入口存入 [README.history.md](README.history.md)，旧应用启动说明存入 [README.legacy.md](平台程序/README.legacy.md)。历史记录保留追溯，不作为 B 的默认启动命令。
 
