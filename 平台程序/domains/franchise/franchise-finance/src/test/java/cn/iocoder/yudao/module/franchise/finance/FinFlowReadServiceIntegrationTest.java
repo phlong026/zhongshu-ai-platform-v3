@@ -462,6 +462,20 @@ class FinFlowReadServiceIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void searchStripsFullWidthPaddingButKeepsSpacesInsideTheName() {
+        seedReceipt(company, base + 1, null, "首款", 500, day, "manual", "first", "青山\u3000门店", "A-1");
+        seedReceipt(company, base + 2, null, "尾款", 800, day, "manual", "second", "青山门店", "A-2");
+
+        String pasted = " \u3000青山\u3000门店\u3000 ";
+        for (var service : List.of(flows, new FinFlowReadService(jdbc))) {
+            assertThat(keys(service.page(lead, null, pasted, "in", null, null, 1, 20, null).list()))
+                    .containsExactly("r-" + (base + 1));
+            assertThat(keys(service.page(lead, null, " 青山门店 ", "in", null, null, 1, 20, null).list()))
+                    .containsExactly("r-" + (base + 2));
+        }
+    }
+
+    @Test
     void searchKeepsJoinedFieldsLiteralCharactersStablePagesAndRoleFlags() {
         long project = base + 10;
         long sameId = base + 20;

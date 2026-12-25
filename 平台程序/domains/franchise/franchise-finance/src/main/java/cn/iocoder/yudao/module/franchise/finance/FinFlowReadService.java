@@ -808,7 +808,7 @@ public class FinFlowReadService {
     }
 
     private static String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value.trim();
+        return value == null || value.isBlank() ? null : value.strip();
     }
 
     private record DateRange(LocalDate start, LocalDate end) {}
