@@ -55,9 +55,9 @@ jobs:
   verify-pair:
     needs: resolve-pair
     # Executor source is immutable and independent of the selected business backend.
-    uses: phlong026/zhongshu-ai-platform-v3/.github/workflows/paired-release.yml@f89ee9fd145666d66e370911188d01a54c6fa331
+    uses: phlong026/zhongshu-ai-platform-v3/.github/workflows/paired-release.yml@05d1fd5ef2474080516929ee51775858d39c0eb4
     with:
-      executor_sha: f89ee9fd145666d66e370911188d01a54c6fa331
+      executor_sha: 05d1fd5ef2474080516929ee51775858d39c0eb4
       frontend_sha: ${{ needs.resolve-pair.outputs.frontend_sha }}
       backend_sha: ${{ needs.resolve-pair.outputs.backend_sha }}
       require_external_handover: ${{ needs.resolve-pair.outputs.require_external_handover == 'true' }}
