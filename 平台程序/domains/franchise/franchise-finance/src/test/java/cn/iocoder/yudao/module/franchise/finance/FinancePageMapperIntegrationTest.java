@@ -121,6 +121,21 @@ class FinancePageMapperIntegrationTest extends FranchisePgIntegrationTest {
     }
 
     @Test
+    void receiptsPageIgnoresOuterFullWidthSpacesButPreservesInnerSpaces() {
+        LocalDate date = LocalDate.of(2026, 11, 5);
+        long expected = newReceipt("已登记", date, 101L, "bank", "manual", "设计 首款", "TX-A");
+        newReceipt("已登记", date, 101L, "bank", "manual", "设计首款", "TX-B");
+        newReceiptFor(fixture.store().orgId(), "已登记", date, 101L, "bank", "manual", "设计 首款", "TX-C");
+
+        for (String keyword : List.of("设计 首款", "\u3000设计 首款\u3000")) {
+            var result = receiptMapper.selectPage(page(1, 10), orgId, null,
+                    null, null, null, null, null, keyword);
+            assertThat(result.getTotal()).as("keyword=%s", keyword).isEqualTo(1);
+            assertThat(result.getList()).extracting(FinReceiptDO::getId).containsExactly(expected);
+        }
+    }
+
+    @Test
     void receiptsPageIsolatesCompany() {
         newReceipt("已登记", LocalDate.of(2026, 11, 5), 101L, "bank", "manual", "本公司", "TX-ORG-A");
         long otherOrg = fixture.store().orgId();
