@@ -25,6 +25,15 @@ class Block(RuntimeError):
     """Only use fixed, non-sensitive reason codes here."""
 
 
+class WaitingForCI(RuntimeError):
+    """A verified run has not reached a conclusion yet."""
+
+    def __init__(self, workflow, run):
+        super().__init__(workflow + "_pending")
+        self.run_id = run["id"]
+        self.status = run["status"]
+
+
 def need(condition, reason):
     if not condition:
         raise Block(reason)
@@ -225,17 +234,29 @@ def delivery_artifact(items, run, name, limit):
 
 def candidate(api, frontend, backend, number=None):
     runs = []
+    checks = []
     for branch, sha, workflow in (("main", frontend, "frontend-ci"), ("backend-main", backend, "backend-ci")):
         rows = api.listing("actions/runs?event=push&head_sha=" + sha, "workflow_runs")
         trusted = [w for w in rows if w["event"] == "push" and w["head_branch"] == branch
                    and w["head_sha"] == sha and (w.get("head_repository") or {}).get("id") == REPO_ID]
         suite = [w for w in trusted if w["path"] == ".github/workflows/" + workflow + ".yml"]
-        need(len(suite) == 1 and suite[0]["status"] == "completed" and suite[0]["conclusion"] == "success",
-             workflow + "_not_green")
+        need(len(suite) == 1, workflow + "_not_green")
+        checks.append((workflow, suite[0]))
         runs.extend(w for w in trusted if w["path"] == PAIR and (number is None or w["id"] == number))
     need(runs, "pair_not_found")
     selected = max(runs, key=lambda w: w["id"])
-    need(selected["status"] == "completed" and selected["conclusion"] == "success", "pair_not_green")
+    checks.append(("pair", selected))
+    # A running check must not hide a failure on the other branch or the selected pair.
+    pending = []
+    for workflow, run in checks:
+        if (run["status"] in ("requested", "queued", "pending", "waiting", "in_progress")
+                and run["conclusion"] is None):
+            need(type(run["id"]) is int and run["id"] > 0, workflow + "_not_green")
+            pending.append((workflow, run))
+        else:
+            need(run["status"] == "completed" and run["conclusion"] == "success", workflow + "_not_green")
+    if pending:
+        raise WaitingForCI(*pending[0])
     items = api.listing("actions/runs/%d/artifacts" % selected["id"], "artifacts")
     package = delivery_artifact(items, selected, "delivery-lite", 512 * 1024**2)
     if any(item["name"] == "delivery-index" for item in items):

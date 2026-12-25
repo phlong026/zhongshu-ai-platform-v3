@@ -31,6 +31,35 @@ class Origin(unittest.TestCase):
         with self.assertRaises(src.Block):
             src.candidate(self.api, F, B)
 
+    def test_only_unfinished_trusted_checks_wait_without_fetching_artifacts(self):
+        for row, name in zip(self.results, ("frontend-ci", "backend-ci", "pair")):
+            for status in ("requested", "queued", "pending", "waiting", "in_progress"):
+                with self.subTest(name=name, status=status), patch.dict(row, status=status, conclusion=None):
+                    with self.assertRaisesRegex(src.WaitingForCI, name + "_pending") as caught:
+                        src.candidate(self.api, F, B, number=7)
+                    self.assertEqual((caught.exception.run_id, caught.exception.status), (row["id"], status))
+        self.assertTrue(all(call.args[1] == "workflow_runs" for call in self.api.listing.call_args_list))
+
+    def test_pending_check_does_not_mask_failure_or_invalid_evidence(self):
+        with patch.dict(self.ci, status="queued", conclusion=None):
+            for row, name in ((self.results[1], "backend-ci"), (self.pair, "pair")):
+                for status, result in (("completed", "failure"), ("completed", "timed_out"),
+                                       ("completed", "cancelled"), ("completed", None),
+                                       ("unknown", None), ("in_progress", "success")):
+                    with self.subTest(name=name, status=status, result=result), \
+                            patch.dict(row, status=status, conclusion=result):
+                        with self.assertRaisesRegex(src.Block, name + "_not_green"):
+                            src.candidate(self.api, F, B)
+            with self.assertRaisesRegex(src.Block, "pair_not_found"):
+                src.candidate(self.api, F, B, number=999)
+            for invalid in (dict(id=True), dict(id=0), dict(head_repository={"id": 1})):
+                with self.subTest(invalid=invalid), patch.dict(self.ci, invalid):
+                    with self.assertRaisesRegex(src.Block, "frontend-ci_not_green"):
+                        src.candidate(self.api, F, B)
+            self.results.append(self.ci.copy())
+            with self.assertRaisesRegex(src.Block, "frontend-ci_not_green"):
+                src.candidate(self.api, F, B)
+
     def test_untrusted_source_and_stale_build(self):
         for k, value in (("event", "pull_request"), ("head_branch", "other"),
                          ("head_repository", {"id": 1}), ("head_sha", F), ("status", "queued")):

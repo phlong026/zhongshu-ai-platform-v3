@@ -82,6 +82,48 @@ class CloudTest(unittest.TestCase):
             backup.assert_not_called()
             self.assertFalse((self.home/"inflight.json").exists())
 
+    def test_poll_waits_without_consuming_the_request_and_resumes_after_ci(self):
+        cloud.GH.touch()
+        front = dict(head_repository={"id": src.REPO_ID}, head_sha=FRONT, head_branch="main", event="push",
+                     path=".github/workflows/frontend-ci.yml", id=10, status="completed", conclusion="success")
+        back = dict(front, head_sha=BACK, head_branch="backend-main", path=".github/workflows/backend-ci.yml",
+                    id=11, status="in_progress", conclusion=None)
+        pair = dict(back, path=src.PAIR, id=333, run_attempt=1, status="completed", conclusion="success")
+        request = self.home/"request-77.json"
+        status = self.home/"status.json"
+        with patch.object(cloud.os, "geteuid", return_value=0), patch.object(cloud.os, "umask"), \
+                patch.object(cloud, "poll", side_effect=lambda: cloud.reconcile(self.api)), patch("builtins.print"), \
+                patch.object(src, "heads", return_value=PAIR), patch.object(cloud, "live") as live, \
+                patch.object(cloud, "intent", return_value=("auto_release", 333, "request-77")), \
+                patch.object(cloud.trust, "check_control") as trust, patch.object(cloud, "delivery") as delivery, \
+                patch.object(cloud, "release_plan", return_value=("unchanged", "control", "control")):
+            self.api.listing.side_effect = [[front], [back, pair]]
+            self.assertEqual(cloud.main(), 0)
+            result = json.loads(status.read_bytes())
+            self.assertEqual((result["status"], result["reason"], result["ci_run"], result["ci_status"]),
+                             ("waiting_ci", "backend-ci_pending", 11, "in_progress"))
+            self.assertFalse(request.exists() or list(self.home.glob("pair-*.json")))
+            self.assertFalse(list(self.home.glob("*.started")) or (self.home/"inflight.json").exists())
+            live.assert_not_called()
+            trust.assert_not_called()
+            delivery.assert_not_called()
+
+            back.update(status="completed", conclusion="failure")
+            self.api.listing.side_effect = [[front], [back, pair]]
+            self.assertEqual(cloud.main(), 1)
+            self.assertEqual(json.loads(status.read_bytes())["status"], "blocked")
+            self.assertFalse(request.exists())
+
+            back.update(conclusion="success")
+            artifact = dict(name="delivery-lite", id=20, expired=False, size_in_bytes=60,
+                            digest="sha256:" + "a"*64, workflow_run=dict(id=333, head_sha=BACK))
+            index = dict(artifact, name="delivery-index", id=21)
+            self.api.listing.side_effect = [[front], [back, pair], [artifact, index]]
+            self.assertEqual(cloud.main(), 0)
+            self.assertEqual(json.loads(request.read_bytes())["status"], "unchanged")
+            trust.assert_called_once_with(self.api, PAIR)
+            delivery.assert_not_called()
+
     def test_unapproved_only_preflights_including_display_changes(self):
         for mini in ("manual", "none", "auto", "unknown"):
             for backend in ("manual", "none", "auto"):

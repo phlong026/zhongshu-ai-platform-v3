@@ -615,6 +615,8 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             result = poll()
+        except src.WaitingForCI as wait:
+            result = {"status": "waiting_ci", "reason": str(wait), "ci_run": wait.run_id, "ci_status": wait.status}
         except Superseded as error:
             result = {"status": "skipped", "reason": str(error)}
         except Exception as error:
