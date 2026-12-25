@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the release verifier with nested executable-JAR fixtures."""
+import hashlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -10,12 +12,14 @@ from pathlib import Path
 
 VERIFIER = Path(__file__).with_name("verify-platform-artifact.py")
 LOCATIONS = ["platform", "pf", "franchise", "franchise-system", "platform-wallet", "franchise-asset", "platform-bootstrap", "franchise-design-remote"]
+START_CLASS = "cn.iocoder.yudao.platformserver.YudaoPlatformServerApplication"
 
 
 class ArtifactVerifierTest(unittest.TestCase):
-    def fixture(self, path, extra_library=None, extra_resource=None, duplicate=False, fusion_processor=False):
+    def fixture(self, path, extra_library=None, extra_resource=None, duplicate=False, fusion_processor=False,
+                start_class=START_CLASS):
         with zipfile.ZipFile(path, "w") as outer:
-            outer.writestr("META-INF/MANIFEST.MF", "Start-Class: cn.iocoder.yudao.platformserver.YudaoPlatformServerApplication\n")
+            outer.writestr("META-INF/MANIFEST.MF", f"Start-Class: {start_class}\n")
             outer.writestr("BOOT-INF/classes/cn/iocoder/yudao/platformserver/YudaoPlatformServerApplication.class", b"fixture")
             factories = "org.springframework.boot.env.EnvironmentPostProcessor=cn.iocoder.yudao.platformserver.wiring.PlatformEnvironmentPostProcessor\n"
             if fusion_processor:
@@ -44,14 +48,29 @@ class ArtifactVerifierTest(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="platform-artifact-test-") as directory:
             path = Path(directory) / "yudao-platform-server.jar"
             self.fixture(path, **kwargs)
-            return subprocess.run([sys.executable, "-I", str(VERIFIER), str(path)],
-                                  capture_output=True, text=True, timeout=10, check=False)
+            result = subprocess.run([sys.executable, "-I", str(VERIFIER), str(path)],
+                                    capture_output=True, text=True, timeout=10, check=False)
+            if result.returncode == 0:
+                report = json.loads(result.stdout)
+                self.assertEqual(report["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+            return result
 
     def test_accepts_b_package_and_emits_migration_manifest(self):
-        result = self.check()
+        result = self.check(extra_library="other-1.2.jar")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('"migrations"', result.stdout)
-        self.assertIn('"sha256"', result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual(report.get("startClass"), START_CLASS)
+        self.assertEqual(len(report["migrations"]), len(LOCATIONS))
+        self.assertIn("other-1.2.jar", report["libraries"])
+        self.assertIn("platform-wallet-2026.08-SNAPSHOT.jar", report["libraries"])
+        self.assertEqual(len(report["libraries"]), 7)
+
+    def test_rejects_wrong_start_class_even_with_a_similar_manifest_attribute(self):
+        for main in ("legacy.Server", f"legacy.Server\nX-Start-Class: {START_CLASS}"):
+            with self.subTest(main=main):
+                result = self.check(start_class=main)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Start-Class", result.stderr)
 
     def test_rejects_fusion_processor_in_root_metadata(self):
         result = self.check(fusion_processor=True)

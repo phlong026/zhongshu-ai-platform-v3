@@ -24,6 +24,7 @@ scratch = Path(os.environ["RUNNER_TEMP"])
 old = scratch / "previous" / "平台程序"
 mini = scratch / "mini"
 current = repo / "平台程序"
+launcher = Path("yudao-platform-server/target/yudao-platform-server.jar")
 delivery = scratch / "delivery"
 delivery.mkdir()
 lab = scratch / "paired-runtime"
@@ -109,12 +110,11 @@ def redis(*args):
                "redis-cli", *args)
 
 
-def image(source, tag):
-    jar = source / "yudao-platform-server/target/yudao-platform-server.jar"
+def image(source, tag, jar):
     with tempfile.TemporaryDirectory() as folder:
         context = Path(folder)
         shutil.copytree(source / "deploy/platform",context / "deploy/platform")
-        dst = context / "yudao-platform-server/target/yudao-platform-server.jar"
+        dst = context / launcher
         dst.parent.mkdir(parents=True)
         shutil.copyfile(jar, dst)
         run("docker","build","-t",tag,"-f",context / "deploy/platform/Dockerfile",context,capture=False)
@@ -146,16 +146,26 @@ def fixture_env(path, digest, variables):
     path.chmod(0o600)
 
 
+# The candidate image and both deliveries use the same verified copy. The rollback
+# fixture comes from a separate historical checkout with its own release boundary.
+checks = current / "script/platform"
+run(sys.executable, "-I", checks / "test_release_boundary.py", capture=False)
+run(sys.executable, "-I", checks / "test_artifact_verifier.py", capture=False)
+package = scratch / "package"
+package.mkdir()
+candidate = package / "platform.jar"
+shutil.copyfile(current / launcher, candidate)
+artifact = json.loads(run(sys.executable, "-I", checks / "verify-platform-artifact.py", candidate))
+artifact["artifact"] = candidate.name
+print("Verified platform.jar", artifact["sha256"], flush=True)
+
 assert not run("docker","ps","-aq","--filter","label=com.docker.compose.project=zhongshu-platform-b")
 assert not any(x.startswith("zhongshu-platform-b_") for x in run("docker","volume","ls","-q").splitlines())
 run("docker","run","-d","--name","rehearsal-registry","-p","127.0.0.1:5000:5000","registry:2")
-oldref = image(old, "127.0.0.1:5000/paired:old")
+oldref = image(old, "127.0.0.1:5000/paired:old", old / launcher)
 tag = "127.0.0.1:5000/paired:candidate"
-ref = image(current,tag)
-package = scratch / "package"
-package.mkdir()
+ref = image(current, tag, candidate)
 run("docker","save","-o",package/"api-image.tar",tag)
-shutil.copyfile(current/"yudao-platform-server/target/yudao-platform-server.jar",package/"platform.jar")
 shutil.copytree(current/"admin-ui/dist",package/"web/admin")
 shutil.copytree(current/"deploy/platform",package/"deploy/platform")
 run("git","-C",mini,"archive","-o",scratch/"mini.tar","HEAD","--","miniprogram","project.config.json")
@@ -190,12 +200,18 @@ for field, variable in (("frontendCommit","FRONTEND_REV"), ("backendCommit","BAC
     if manifest[field] != os.environ[variable]:
         raise ValueError(f"Unpacked {field} differs from the pinned release revision")
     record(field, manifest[field])
-assert all(sha(unpacked/name)==digest for name,digest in manifest["files"].items())
+if manifest["files"]["platform.jar"] != artifact["sha256"]:
+    raise ValueError("Packaged platform.jar differs from the verified candidate")
+if not all(sha(unpacked/name)==digest for name,digest in manifest["files"].items()):
+    raise ValueError("Unpacked files differ from the delivery manifest")
+evidence["platformArtifact"] = artifact
 record("adminWebEntryAssets",verify_web_entries(unpacked/"web"))
 record("packageSha256",sha(bundle))
 (delivery/"SHA256SUMS").write_text(sha(bundle)+"  "+bundle.name+"\n")
 run("docker","load","-i",unpacked/"api-image.tar")
-assert run("docker","run","--rm","--network","none","--entrypoint","sha256sum",ref,"/opt/platform/app.jar").split()[0]==sha(unpacked/"platform.jar")
+if run("docker", "run", "--rm", "--network", "none", "--entrypoint", "sha256sum",
+       ref, "/opt/platform/app.jar").split()[0] != artifact["sha256"]:
+    raise ValueError("Candidate image JAR differs from the verified platform.jar")
 fixtures = unpacked / "acceptance" / "wechat"
 run("docker","run","--rm","--network","none",
     "--volume",str(unpacked/"wechat-project/miniprogram")+":/work/miniprogram:ro",
@@ -421,6 +437,7 @@ run("docker","exec","-i",daemon,"docker","exec","-i","zhongshu-platform-b-postgr
     data=(offline/"postgres-policy.sql").read_bytes())
 fresh(*base,"up","-d","--pull","never","--no-deps","--wait","--wait-timeout","180","api")
 assert fresh("inspect","--format","{{.Config.Image}} {{.State.Health.Status}}","zhongshu-platform-b-api-1")==ref+" healthy"
-assert fresh("exec","zhongshu-platform-b-api-1","sha256sum","/opt/platform/app.jar").split()[0]==sha(unpacked/"platform.jar")
+if fresh("exec", "zhongshu-platform-b-api-1", "sha256sum", "/opt/platform/app.jar").split()[0] != artifact["sha256"]:
+    raise ValueError("Offline container JAR differs from the verified platform.jar")
 record("offlineEmptyEngine",{"initialImages":0,"externalNetwork":"none","digests":offline_refs,"api":"healthy"})
 (delivery/"acceptance.json").write_text(json.dumps(evidence,indent=2)+"\n")
