@@ -14,6 +14,10 @@ concurrency:
   group: backend-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  MAVEN_ARGS: -ntp --global-settings ${{ github.workspace }}/.github/maven-ci-settings.xml
+  MAVEN_OPTS: -XX:TieredStopAtLevel=1
+
 jobs:
   finance-content:
     name: Finance and content tests (PostgreSQL)
@@ -39,8 +43,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
-          cache-dependency-path: '平台程序/**/pom.xml'
+      - &maven-cache
+        name: Cache external Maven dependencies for this workload
+        id: maven-cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.m2/repository/**/*.pom
+            ~/.m2/repository/**/*.jar
+            ~/.m2/repository/**/*.sha*
+            ~/.m2/repository/**/_remote.repositories
+            !~/.m2/repository/cn/iocoder/boot/**
+          key: maven-v3-ubuntu24-${{ runner.arch }}-jdk17-${{ github.job }}-${{ env.SHARD || 'all' }}-${{ hashFiles('.github/maven-ci-settings.xml', '平台程序/**/pom.xml') }}
       - name: Build reactor dependencies
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml
@@ -88,8 +102,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
-          cache-dependency-path: '平台程序/**/pom.xml'
+      - *maven-cache
       - name: Build reactor dependencies
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml
@@ -125,7 +138,6 @@ jobs:
     timeout-minutes: 45
     env:
       SHARD: ${{ matrix.shard }}
-      MAVEN_ARGS: -ntp --global-settings ${{ github.workspace }}/.github/maven-ci-settings.xml
     services:
       postgres:
         image: postgres:17-alpine
@@ -151,8 +163,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
-          cache-dependency-path: '平台程序/**/pom.xml'
+      - *maven-cache
       - name: Check current migration inventory and ownership coverage
         if: matrix.shard == 'a'
         run: |
@@ -296,6 +307,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check Maven origins and isolated recovery failures
+        run: python3 -I 平台程序/script/release-rehearsal/test_ci_runtime.py
       - name: Exercise media cache misses, hits and integrity checks
         run: python3 -I 平台程序/script/release-rehearsal/test_media_deps.py
       - name: Verify release shard coverage and failure handling

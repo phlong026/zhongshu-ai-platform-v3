@@ -1,8 +1,10 @@
 """Build and exercise a paired release on a disposable GitHub-hosted Linux runner."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import base64
 import hashlib
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -14,11 +16,12 @@ import urllib.request
 import zipfile
 import time
 import finance_recovery as finance
-from offline_images import write_offline_images
+from offline_images import verify_offline, write_offline_images
 from web_entries import verify_web_entries
 
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
     raise SystemExit("Requires a disposable GitHub-hosted runner")
+logging.basicConfig(level=logging.INFO)
 repo = Path.cwd()
 scratch = Path(os.environ["RUNNER_TEMP"])
 old = scratch / "previous" / "平台程序"
@@ -236,6 +239,11 @@ for f in variables.values():
 oldenv=lab/"old.env"
 newenv=lab/"new.env"
 fixture_env(oldenv,oldref,variables);fixture_env(newenv,ref,variables)
+# The disconnected engine reads only frozen inputs. Its result is mandatory before acceptance.
+pool = ThreadPoolExecutor(max_workers=1)
+offline = pool.submit(verify_offline, run, sha, lab, unpacked, keys, newenv, offline_refs)
+pool.shutdown(wait=False)
+
 model=json.loads(compose(oldenv,"config","--format","json"))
 for service in ("postgres-b","redis-b"):
     run("docker","pull",model["services"][service]["image"])
@@ -380,47 +388,5 @@ record("financeRecoveredFromPostWriteBackup", {
     "purchaseTransferCents": 30000, "allocationCents": [10000, 20000],
     "payrollCents": 100000, "paidCents": 75000, "unpaidCents": 25000, "duplicateKeysRejected": True,
 })
-# New daemon with no source registry, external network or inherited Docker store.
-# Only fixture credentials and unpacked delivery files are mounted into it.
-offline=lab/"offline"
-shutil.copytree(unpacked/"deploy/platform",offline)
-daemon="paired-empty-engine"
-run("docker","pull","docker:28-dind")
-run("docker","pull","python:3.12-alpine")
-run("docker","run","-d","--name",daemon,"--privileged","--network","none",
-    "-e","DOCKER_TLS_CERTDIR=","--volume",str(offline)+":"+str(offline)+":ro",
-    "--volume",str(keys)+":"+str(keys)+":ro","--volume",str(newenv)+":"+str(newenv)+":ro",
-    "docker:28-dind","dockerd","--host=unix:///var/run/docker.sock","--registry-mirror=http://127.0.0.1:5000")
-def fresh(*args):
-    return run("docker","exec",daemon,"docker",*args)
-for attempt in range(60):
-    try:
-        fresh("info","--format","{{.ServerVersion}}")
-        break
-    except subprocess.CalledProcessError:
-        time.sleep(1)
-assert not fresh("image","ls","-aq")
-assert not fresh("ps","-aq")
-run("docker","run","-d","--name","paired-offline-mirror","--network","container:"+daemon,
-    "--volume",str(unpacked)+":/delivery:ro","python:3.12-alpine","python3",
-    "/delivery/deploy/platform/offline-registry.py","/delivery/offline-images")
-for attempt in range(20):
-    if subprocess.run(["docker","exec",daemon,"wget","-q","-O","/dev/null","http://127.0.0.1:5000/v2/"]).returncode == 0:
-        break
-    time.sleep(1)
-else:
-    raise RuntimeError("Offline registry failed to start")
-for pinned in offline_refs.values():
-    fresh("pull","--platform","linux/amd64",pinned)
-    fresh("image","inspect",pinned)
-base=("compose","--env-file",str(newenv),"-f",str(offline/"compose.yaml"),"-f",str(offline/"compose.training.yaml"))
-fresh(*base,"up","-d","--pull","never","--wait","postgres-b","redis-b")
-fresh(*base,"-f",str(offline/"compose.migrate.yaml"),"run","--rm","--no-deps","--pull","never","api")
-run("docker","exec","-i",daemon,"docker","exec","-i","zhongshu-platform-b-postgres-b-1",
-    "sh","-ec",'export PGPASSWORD="$(cat /run/secrets/pg_owner_password)"; exec psql -X -h 127.0.0.1 -U platform_owner -d zhongshu_platform_b -v ON_ERROR_STOP=1',
-    data=(offline/"postgres-policy.sql").read_bytes())
-fresh(*base,"up","-d","--pull","never","--no-deps","--wait","--wait-timeout","180","api")
-assert fresh("inspect","--format","{{.Config.Image}} {{.State.Health.Status}}","zhongshu-platform-b-api-1")==ref+" healthy"
-assert fresh("exec","zhongshu-platform-b-api-1","sha256sum","/opt/platform/app.jar").split()[0]==sha(unpacked/"platform.jar")
-record("offlineEmptyEngine",{"initialImages":0,"externalNetwork":"none","digests":offline_refs,"api":"healthy"})
+record("offlineEmptyEngine", offline.result())
 (delivery/"acceptance.json").write_text(json.dumps(evidence,indent=2)+"\n")

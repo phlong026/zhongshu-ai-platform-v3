@@ -3,15 +3,30 @@
     <profiles>
         <profile>
             <id>ci-plugin-repositories</id>
-            <pluginRepositories>
-                <pluginRepository>
+            <repositories>
+                <repository>
+                    <id>central-plugin-mirror</id>
+                    <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                    <releases><checksumPolicy>fail</checksumPolicy></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                </repository>
+                <repository>
                     <id>central</id>
                     <url>https://repo.maven.apache.org/maven2</url>
+                    <releases><checksumPolicy>fail</checksumPolicy></releases>
                     <snapshots><enabled>false</enabled></snapshots>
-                </pluginRepository>
+                </repository>
+            </repositories>
+            <pluginRepositories>
                 <pluginRepository>
                     <id>central-plugin-mirror</id>
                     <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                    <releases><checksumPolicy>fail</checksumPolicy></releases>
+                    <snapshots><enabled>false</enabled></snapshots>
+                </pluginRepository>
+                <pluginRepository>
+                    <id>central</id>
+                    <url>https://repo.maven.apache.org/maven2</url>
                     <releases><checksumPolicy>fail</checksumPolicy></releases>
                     <snapshots><enabled>false</enabled></snapshots>
                 </pluginRepository>
