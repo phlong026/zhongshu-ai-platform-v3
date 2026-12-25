@@ -2,13 +2,13 @@
 module.exports = function attach(page, api, PF, http, auth) {
   const originalOpen=page.openRevision, originalSubmit=page.submitRevision, originalInput=page.revisionInput;
   const finance=()=>['finance','finance-lead'].includes(auth.currentApiPost()?.roleCode);
-  page.openRevision=function(e) {
+  page.openRevision=function(e,messageSource=false) {
     if(this.data.registerBusy||this.data.revisionBusy||this.data.paymentPending)return;
     const key=String(e.currentTarget.dataset.id||'');
-    const row=(this.__journeyCash||[]).find(r=>r.key===key)||(this.data.platformLedger||[]).find(r=>String(r.id)===key)||(this.ledgerSource||[]).find(r=>String(r.id)===key);
+    const row=messageSource?this.financeMessageRow?.(key,'canRevise'):(this.__journeyCash||[]).find(r=>r.key===key)||(this.data.platformLedger||[]).find(r=>String(r.id)===key)||(this.ledgerSource||[]).find(r=>String(r.id)===key);
     const receiptId=key.replace(/^r-/,'');
     const receipt=(this.__financeFacts?.receipts||[]).find(r=>String(r.id)===receiptId);
-    if((row?.source_type||row?.sourceType||receipt?.sourceType)!=='business')return originalOpen.call(this,e);
+    if((row?.source_type||row?.sourceType||(messageSource?'':receipt?.sourceType))!=='business')return originalOpen.call(this,e,messageSource);
     if(!finance()||!/^\d+$/.test(receiptId))return;
     const session=http.sessionGuard(), attempt=this.__receiptCorrection={};
     const alive=()=>session()&&finance()&&!this.__disposed&&!this.__financeHidden&&this.__receiptCorrection===attempt&&this.data.registerType==='revision';

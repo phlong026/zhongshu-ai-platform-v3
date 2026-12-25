@@ -282,7 +282,9 @@ module.exports = function attach(page, financeApi, PF) {
   page.openCorrection = function (e) {
     if (!canEnterCorrection(this)) return;
     const refundId = String(e.currentTarget.dataset.id || '').replace(/^f-/, '');
-    const findRefund = () => (this._refundRows || []).find(r => String(r.id) === refundId)
+    const fromMessage = this.data.bookEntryDetail?.financeMessageSource && this.data.bookEntryDetail.key === 'f-' + refundId;
+    const findRefund = () => fromMessage ? this.financeMessageRow?.('f-' + refundId, 'canCorrect')
+      : (this._refundRows || []).find(r => String(r.id) === refundId)
       || this.financeMessageRow?.('f-' + refundId, 'canCorrect');
     const row = findRefund();
     if (!PF.isActiveRefund(row)) return this.setData({ registerError: '仅已核实的退款可更正重登' });
@@ -375,7 +377,9 @@ module.exports = function attach(page, financeApi, PF) {
     const scope = apiScope();
     // A role change can precede the next page refresh; never use a previous identity's rows.
     if (!scope || scope !== this.__financeIdentity) return;
-    const findRow = () => (this.data.platformLedger || []).find(r => String(r.id) === rowId)
+    const fromMessage = this.data.bookEntryDetail?.financeMessageSource && this.data.bookEntryDetail.key === rowId;
+    const findRow = () => fromMessage ? this.financeMessageRow?.(rowId, 'canVoid')
+      : (this.data.platformLedger || []).find(r => String(r.id) === rowId)
       || (this.ledgerSource || []).find(r => String(r.id) === rowId)
       || this.financeMessageRow?.(rowId, 'canVoid');
     const canVoid = row => row && row.canVoid === true &&
@@ -449,9 +453,11 @@ module.exports = function attach(page, financeApi, PF) {
   };
 
   // ===================== M5 F2：收款修订（business 来源后端拒绝/退款下限后端拒绝；失败保留输入） =====================
-  page.openRevision = function (e) {
+  page.openRevision = function (e, messageSource = false) {
     const rawId = String(e.currentTarget.dataset.id || '').replace(/^r-/, ''); // ledger 行 id=key（r-123）→ receiptId
-    const row = (this.data.platformLedger || []).find(r => String(r.id) === String(e.currentTarget.dataset.id))
+    const key = String(e.currentTarget.dataset.id), fromMessage = messageSource || (this.data.bookEntryDetail?.financeMessageSource && this.data.bookEntryDetail.key === key);
+    const row = fromMessage ? this.financeMessageRow?.(key, 'canRevise')
+      : (this.data.platformLedger || []).find(r => String(r.id) === key)
       || (this.ledgerSource || []).find(r => String(r.id) === String(e.currentTarget.dataset.id))
       || this.financeMessageRow?.(String(e.currentTarget.dataset.id), 'canRevise');
     if (!rawId || !row || row.category !== '收款') return this.setData({ registerError: '仅收款可修订' });
