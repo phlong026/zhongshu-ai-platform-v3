@@ -78,7 +78,8 @@ sudo cat /var/lib/zhongshu-v3-cloud/status.json
 ## 核验与恢复
 
 - `github_credentials_pending` 等待只读凭据，`unchanged` 没有需要预检的变更，`preflight_passed` 表示预检通过，`deployed` 表示后端和管理台已完成切换，`wechat_pending` 与 `wechat_uploaded` 分别表示待上传与上传成功。联合申请分别记录 `backend_status` 和 `wechat_status`。详细记录为 `pair-*.json` 和 `request-*.json`。
-- `blocked` 时先核对原因。运行中的检查尚未结束、主线变化、来源校验不匹配、磁盘不足均会阻止切换。以当前生产包演练时，先从受信 GitHub 会话验证构建和摘要，按 [prepare.py](PREPARE.md) 核对输入。使用 `sudo python3 -I -B /opt/zhongshu-v3-cloud/rehearse.py "$CURRENT_ZIP" < candidate.json`，输入只含已核实的 package、tree 和 web_tree。演练校验当前进程、Web、API、迁移和受保护服务，不备份、切换或上传。
+- `waiting_ci` 表示正在等待主线 CI 或配对构建。可在 `status.json` 查看 `reason`、GitHub 运行编号 `ci_run` 和运行状态 `ci_status`。本轮正常退出，保留申请，定时器下轮重新检查。多项检查并行时，已发现的失败优先报告。
+- `blocked` 时先核对原因。检查结束但未通过、来源证据缺失或冲突、磁盘不足等异常均会阻止切换。以当前生产包演练时，先从受信 GitHub 会话验证构建和摘要，按 [prepare.py](PREPARE.md) 核对输入。使用 `sudo python3 -I -B /opt/zhongshu-v3-cloud/rehearse.py "$CURRENT_ZIP" < candidate.json`，输入只含已核实的 package、tree 和 web_tree。演练校验当前进程、Web、API、迁移和受保护服务，不备份、切换或上传。
 - 实际切换前用 pg_dump 建立私有备份并检查目录。切换由原执行器上锁、检查、切换和故障恢复。保留前任版本、发布目录、数据库备份和执行器回执。例行核对容量，程序不自行清理历史版本。
 - 停止新任务用 `sudo systemctl disable --now zhongshu-v3-cloud.timer`，等待正在执行的服务自然结束。若出现 `manual_reconciliation_required`，先核对 `inflight.json`、请求号、实际进程、Web 指向、发布目录中的 deployment 或 deployment-failed 回执以及微信记录。切换中断或上传结果不明时禁止盲目重试。确认实际状态并归档未决记录后，使用新的审批请求。若需回退已切换的应用，先确认没有后续部署，按[执行器回退步骤](../RELEASE_EXECUTOR.md)操作。数据库和微信版本需分别处置。
 
