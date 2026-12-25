@@ -1,6 +1,7 @@
 """Exercise the real CI payload contract without a network or production credentials."""
 import hashlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import github_source as src
 import prepare
 import test_prepare as fixtures
+from test_pack_modules import jar_fixture
 
 import cloud
 
@@ -56,12 +58,13 @@ class Deployment(unittest.TestCase):
         with patch.dict("sys.modules", policy=Mock(**{"classify.return_value": "manual"})):
             self.assertEqual(cloud.classification(api, "backend-main", self.front, self.back), "manual")
 
-    def build(self):
-        from pack_modules import pack_web
+    def build(self, *, records=False):
+        import pack_modules
         data = self.fixture.payload
         (self.web / "assets").mkdir(parents=True)
         # Real nested ZIP, with a payload large enough to make accidental full transfers visible.
-        data["platform.jar"] = bundle({"BOOT-INF/resource": b"large" * 65536})
+        data["platform.jar"] = (jar_fixture("new-version") if records
+                                else bundle({"BOOT-INF/resource": b"large" * 65536}))
         self.jar.write_bytes(data["platform.jar"])
         self.fixture.web["assets/other.txt"] = os.urandom(50000)
         files = self.fixture.manifest["files"]
@@ -71,13 +74,16 @@ class Deployment(unittest.TestCase):
             files["web/admin/" + name] = fixtures.sha(raw)
         data["manifest.json"] = fixtures.encoded(self.fixture.manifest)
         target = self.root / "web.tgz"
-        rows = pack_web(self.web, target, files)
+        rows = pack_modules.pack_web(self.web, target, files)
         data["admin-web.tgz"] = target.read_bytes()
         self.lite = bundle(data)
         self.pkg = dict(package(20, self.lite), frontend=self.front, backend=self.back, run=99, attempt=1)
         self.docs = {name: value for name, value in data.items() if name not in ("admin-web.tgz", "platform.jar")}
         self.modules = {"schema": 1, "artifact_id": 20, "artifact_digest": self.pkg["digest"],
-                            "jar_size": self.jar.stat().st_size, "web": rows}
+                        "jar_size": self.jar.stat().st_size, "web": rows}
+        if records:
+            with self.jar.open("rb") as source:
+                self.modules.update(schema=2, jar_records=pack_modules.jar_records(source))
         self.bind()
 
     def bind(self):
@@ -127,7 +133,80 @@ class Deployment(unittest.TestCase):
         self.assertTrue(self.stats["jar_reused"])
         self.assertTrue(50000 <= self.stats["download_bytes"] < 70000)
 
-    def test_changed_jar_is_fetched_whole_without_rewriting_live_or_redownloading_web(self):
+    def test_changed_nested_class_reuses_moved_records_and_preserves_original(self):
+        self.build(records=True)
+        old = jar_fixture("old")
+        self.previous["old_jar"] = fixtures.sha(old)
+        self.jar.write_bytes(old)
+        result = self.deliver()
+        self.assertEqual(result.read_bytes(), self.lite)
+        self.assertEqual(self.jar.read_bytes(), old)
+        self.assertEqual(self.stats["jar_source"], "records")
+        self.assertFalse(self.stats["jar_reused"])
+        self.assertEqual(self.stats["jar_reused_records"], 2)
+        self.assertEqual(self.stats["jar_records"], 7)
+        self.assertGreater(self.stats["jar_reused_bytes"], 300000)
+        self.assertEqual(self.stats["jar_reused_bytes"] + self.stats["jar_download_bytes"], self.modules["jar_size"])
+        self.assertEqual(self.stats["download_bytes"], len(self.index) + sum(b-a for a, b in self.spans))
+        self.assertLess(self.stats["download_bytes"], 15000)
+        self.fixture.options.update(zip=result, digest=self.pkg["digest"])
+        self.assertEqual(self.fixture.cli().returncode, 0)
+        first = json.loads((self.root / "last-transfer.json").read_bytes())["transfer"]
+        self.assertEqual(first, self.stats)
+        self.assertGreaterEqual(first["elapsed_ms"], 0)
+        self.deliver(self.pkg)
+        self.assertEqual(self.stats["download_bytes"], 0)
+        self.assertEqual(json.loads((self.root / "last-transfer.json").read_bytes())["transfer"], first)
+
+    def test_invalid_record_inventory_rejected_before_payload(self):
+        self.build(records=True)
+        size = self.modules["jar_size"]
+        digest = "4" * 64
+        for rows in ([], [[True, digest], [size-1, digest]], [[0, digest], [size, digest]],
+                     [[-1, digest], [size+1, digest]], [[size, "z"*64]], [[size-1, digest]],
+                     [[size+1, digest]], [[size, digest, "../file"]], [[1, digest]] * 32769):
+            with self.subTest(count=len(rows)), patch.dict(self.modules, jar_records=rows):
+                self.bind()
+                with tempfile.TemporaryDirectory(dir=self.root) as folder, patch.object(self, "root", Path(folder)), \
+                        self.assertRaisesRegex(src.Block, "invalid_jar_records"):
+                    self.deliver()
+                self.assertFalse(self.spans)
+
+    def test_wrong_record_digest_rejected_even_if_whole_zip_matches(self):
+        self.build(records=True)
+        self.modules["jar_records"][0][1] = "0" * 64
+        self.bind()
+        with self.assertRaisesRegex(src.Block, "jar_record_mismatch"):
+            self.deliver()
+        self.assertFalse((self.root / "delivery.zip").exists())
+        self.assertFalse((self.root / "last-transfer.json").exists())
+
+    def test_missing_baseline_downloads_jar_but_verifies_records(self):
+        self.build(records=True)
+        self.jar.unlink()
+        self.assertEqual(self.deliver().read_bytes(), self.lite)
+        self.assertEqual(self.stats["jar_source"], "download")
+        self.assertEqual(self.stats["jar_reused_bytes"], 0)
+        self.assertEqual(self.stats["jar_download_bytes"], self.modules["jar_size"])
+
+    def test_corrupt_changed_class_cannot_replace_verified_cache(self):
+        self.build(records=True)
+        old = jar_fixture("old")
+        self.jar.write_bytes(old)
+        self.previous["old_jar"] = fixtures.sha(old)
+        cache = self.root / "delivery.zip"
+        prior = bundle(dict(self.fixture.payload, **{"platform.jar": old}))
+        cache.write_bytes(prior)
+        offset = self.lite.index(b"Query.class") + len(b"Query.class")
+        self.lite = self.lite[:offset] + bytes([self.lite[offset] ^ 1]) + self.lite[offset+1:]
+        with self.assertRaisesRegex(src.Block, "jar_record_mismatch"):
+            self.deliver()
+        self.assertEqual(cache.read_bytes(), prior)
+        self.assertEqual(self.jar.read_bytes(), old)
+        self.assertEqual(self.downloads, [21])
+        self.assertFalse((self.root / "last-transfer.json").exists())
+
+    def test_legacy_changed_jar_is_fetched_whole_without_rewriting_live_or_redownloading_web(self):
         self.build()
         self.jar.write_bytes(b"p" * self.jar.stat().st_size)
         self.assertEqual(self.deliver().read_bytes(), self.lite)

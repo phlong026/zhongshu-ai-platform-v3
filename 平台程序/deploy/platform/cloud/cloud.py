@@ -472,6 +472,7 @@ def poll():
 
 def delivery(api, pkg, temp, prior, *, previous=None, stats=None):
     # Bound disk use to one cached bundle. Even a cache hit must pass all source checks.
+    start = time.monotonic()
     cache = STATE / "delivery.zip"
     last = STATE / "last-transfer.json"
     same = (prior and prior.get("status") != "unchanged" and prior.get("digest") == pkg["digest"]
@@ -495,11 +496,12 @@ def delivery(api, pkg, temp, prior, *, previous=None, stats=None):
             report = dict(transport="full", download_bytes=pkg["size"])
         trust.verify(api, pkg, archive)
         os.replace(archive, cache)
-        if "index" in pkg:
-            save(last, dict(package=pkg, transfer=report, at=timestamp()))
+    report.update(full_bytes=pkg["size"], elapsed_ms=round((time.monotonic() - start) * 1000))
+    if "index" in pkg and report["transport"] != "cache":
+        save(last, dict(package=pkg, transfer=report, at=timestamp()))
     if stats is not None:
         stats.clear()
-        stats.update(report, full_bytes=pkg["size"])
+        stats.update(report)
     return cache
 
 
@@ -560,10 +562,8 @@ def reconcile(api):
     if mode in ("deploy", "combined"):
         need(previous["backend"] != pair[1], "backend_already_active")
     with tempfile.TemporaryDirectory(dir=STATE) as temp:
-        start = time.monotonic()
         meta["transfer"] = {}
         archive = delivery(api, pkg, temp, prior, previous=previous, stats=meta["transfer"])
-        meta["transfer"]["elapsed_ms"] = round((time.monotonic() - start) * 1000)
         tree, web_tree = src.trees(api, pair[1])
         root = stage(pkg, archive, tree, web_tree, previous)
         try:
