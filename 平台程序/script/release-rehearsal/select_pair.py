@@ -100,6 +100,32 @@ def capabilities(backend, frontend, required):
             "testClass": TEST_CLASS, "testMethod": TEST_METHOD}
 
 
+def require_suite(report, name, minimum, method=None):
+    cases = list(ET.parse(report).iter("testcase"))
+    names = [c.get("name") for c in cases]
+    if (len(cases) < minimum or len(set(names)) != len(names) or not all(names)
+            or (method and method not in names)
+            or any(c.get("classname") != name or any(c.find(tag) is not None
+                   for tag in ("skipped", "failure", "error")) for c in cases)):
+        raise ValueError(f"Missing, duplicate, skipped or failed paired tests: {name}")
+
+
+def verify_suites():
+    # Maven permits zero matches in upstream modules. Check the actual target reports.
+    for module, suite, count, method in (
+        ("commission", "HandoverFreezeIntegrationTest", 1,
+         "receivingAnotherEngineersManualProjectRequiresExplicitTransfer"),
+        ("asset", "ContentMediaNormalizerTest", 7, None),
+        ("asset", "LocalAssetServiceTest", 31, None),
+        ("finance", "FinWorkbenchIntegrationTest", 1, "pairedLedgerBusinessResponses"),
+        ("finance", "FinProjectAccountingIntegrationTest", 1,
+         "managerGrantsAreProjectScopedReadOnlyAndKeepOnePayableAndPaymentChain"),
+    ):
+        name = f"cn.iocoder.yudao.module.franchise.{module}.{suite}"
+        directory = ASSET_MODULE.parent / f"franchise-{module}/target/surefire-reports"
+        require_suite(directory / f"TEST-{name}.xml", name, count, method)
+
+
 def require_passed_report(report):
     if not report.is_file():
         raise ValueError("External handover test report is missing")
@@ -212,7 +238,7 @@ def output(**values):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("select", "capabilities", "verify-business-pages", "summarize"))
+    parser.add_argument("command", choices=("select", "capabilities", "verify-business-pages", "verify-suites", "certify", "summarize"))
     args = parser.parse_args()
     scratch = Path(os.environ["RUNNER_TEMP"])
     selection_file = scratch / "release-pair-selection.json"
@@ -234,16 +260,33 @@ def main():
         write_json(capability_file, coverage)
         # A report from any earlier step must never stand in for this execution.
         TEST_REPORT.unlink(missing_ok=True)
-        output(run_external="true" if coverage["status"] == "pending" else "false")
+        output(run_external="true" if coverage["status"] == "pending" else "false",
+               selection=json.dumps(selection), coverage=json.dumps(coverage))
+    elif args.command == "verify-suites":
+        verify_suites()
     elif args.command == "verify-business-pages":
+        methods = os.environ["HANDOVER_TESTS"].split("#", 1)[1].split("+")
+        for method in methods:
+            require_suite(TEST_REPORT, TEST_CLASS, len(methods), method)
         require_business_page_report(TEST_REPORT)
     else:
         selection, coverage = read_json(selection_file), read_json(capability_file)
+        pair = {"frontendCommit": sha(os.environ["FRONTEND_REV"]), "backendCommit": sha(os.environ["BACKEND_REV"])}
         if coverage["status"] == "pending":
-            require_passed_report(TEST_REPORT)
+            if args.command == "certify":
+                require_passed_report(TEST_REPORT)
             coverage["status"] = "passed"
         elif coverage["status"] != "not_run_legacy_pair" or selection["requireExternalHandover"]:
             raise ValueError("Required external handover evidence cannot be omitted")
+        receipt = dict(pair, executorCommit=sha(selection["executorCommit"]), status=coverage["status"],
+                       run=os.environ["GITHUB_RUN_ID"], attempt=os.environ["GITHUB_RUN_ATTEMPT"])
+        if args.command == "certify":
+            if read_json(scratch / "release-pair.json") != pair:
+                raise ValueError("Business tests did not use the frozen commits")
+            output(business=json.dumps(receipt))
+            return
+        if json.loads(os.environ["BUSINESS_RECEIPT"]) != receipt:
+            raise ValueError("Missing or mismatched paired business evidence")
         delivery = scratch / "delivery"
         evidence = read_json(delivery / "acceptance.json")
         if evidence["frontendCommit"] != os.environ["FRONTEND_REV"] or evidence["backendCommit"] != os.environ["BACKEND_REV"]:

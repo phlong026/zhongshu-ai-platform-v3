@@ -50,12 +50,19 @@ concurrency:
   group: paired-release-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  EXPECTED_EXECUTOR_SHA: ${{ inputs.executor_sha || github.event.pull_request.head.sha || github.sha }}
+
 jobs:
-  rehearse:
+  freeze:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      EXPECTED_EXECUTOR_SHA: ${{ inputs.executor_sha || github.event.pull_request.head.sha || github.sha }}
+    timeout-minutes: 10
+    outputs:
+      frontend: ${{ steps.pair.outputs.frontend }}
+      backend: ${{ steps.pair.outputs.backend }}
+      selection: ${{ steps.coverage.outputs.selection }}
+      coverage: ${{ steps.coverage.outputs.coverage }}
+      run_external: ${{ steps.coverage.outputs.run_external }}
     steps:
       - name: Validate the immutable executor source
         run: |
@@ -66,7 +73,8 @@ jobs:
           PYTHON
       # Preserve the parser from the reviewed workflow source before checking out
       # a possibly older business backend. No PR body text is interpolated into run.
-      - name: Check out the fixed executor
+      - &executor
+        name: Check out the fixed executor
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           ref: ${{ env.EXPECTED_EXECUTOR_SHA }}
@@ -83,6 +91,10 @@ jobs:
           python3 -I .pair-executor/平台程序/script/release-rehearsal/test_select_pair.py
           python3 -I .pair-executor/平台程序/script/release-rehearsal/test_freeze_pair.py
           python3 -I .pair-executor/平台程序/script/release-rehearsal/select_pair.py select
+      - &tools
+        name: Keep the pinned tools separate from the business checkout
+        run: |
+          test "$(git -C .pair-executor rev-parse HEAD)" = "$EXPECTED_EXECUTOR_SHA"
           mkdir -p "$RUNNER_TEMP/paired-executor-tools"
           cp .pair-executor/平台程序/script/release-rehearsal/select_pair.py .pair-executor/平台程序/script/release-rehearsal/freeze_pair.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/平台程序/script/release-rehearsal/verify_r01.py "$RUNNER_TEMP/paired-executor-tools/"
@@ -102,34 +114,59 @@ jobs:
       - name: Determine external handover coverage for the frozen pair
         id: coverage
         run: python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" capabilities
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      - id: pair
+        run: |
+          echo "frontend=$FRONTEND_REV" >> "$GITHUB_OUTPUT"
+          echo "backend=$BACKEND_REV" >> "$GITHUB_OUTPUT"
+
+  business:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      receipt: ${{ steps.certified.outputs.business }}
+    steps:
+      - *executor
+      - *tools
+      - &backend
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.freeze.outputs.backend }}
+          fetch-depth: 0
+          persist-credentials: false
+      - &checkout-pair
+        name: Verify both frozen checkouts
+        env:
+          FRONTEND_REF: ${{ needs.freeze.outputs.frontend }}
+          BACKEND_REF: ${{ needs.freeze.outputs.backend }}
+        run: python3 -I "$RUNNER_TEMP/paired-executor-tools/freeze_pair.py"
+      - &metadata
+        name: Load the original selection and coverage
+        env:
+          SELECTION: ${{ needs.freeze.outputs.selection }}
+          COVERAGE: ${{ needs.freeze.outputs.coverage }}
+        run: |
+          printf '%s\n' "$SELECTION" > "$RUNNER_TEMP/release-pair-selection.json"
+          printf '%s\n' "$COVERAGE" > "$RUNNER_TEMP/external-handover-evidence.json"
+      - &java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         with:
           distribution: temurin
           java-version: '17'
           cache: maven
           cache-dependency-path: '平台程序/**/pom.xml'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+      - &node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '24'
-      - name: Install production media decoders
+      - &media
+        name: Install production media decoders
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libheif-examples libheif-plugin-libde265 libheif-plugin-x265 libheif-plugin-aomdec
       - name: Check the frozen mini program
         working-directory: ${{ runner.temp }}/mini
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run check
-      - name: Build paired release and pre-spool baseline
-        env:
-          PREVIOUS_REV: ee7f20ff986b4fe0cc45d50b2e38c52a3d840a46
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS_REV"
-          mvn -B -ntp -f "$RUNNER_TEMP/previous/平台程序/pom.xml" -pl yudao-platform-server -am -Dmaven.test.skip=true package > "$RUNNER_TEMP/old-build.log" || { tail -60 "$RUNNER_TEMP/old-build.log"; exit 1; }
-          mvn -B -ntp -f 平台程序/pom.xml -pl yudao-platform-server -am -Dmaven.test.skip=true package > "$RUNNER_TEMP/build.log" || { tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
-          cd 平台程序/admin-ui
-          npx --yes pnpm@11.19.0 install --frozen-lockfile
-          sed '/^NODE_ENV=/d' .env.example > .env.layout-release
-          VITE_BASE_PATH=/admin/ node node_modules/vite/bin/vite.js build --mode layout-release
-          cmp public/clone-replay-worker.js dist/clone-replay-worker.js
       - name: Exercise both actors with the pinned mini program and Spring controllers
         run: >-
           mvn -B -ntp -f 平台程序/pom.xml -pl domains/franchise/franchise-commission -am test
@@ -142,7 +179,7 @@ jobs:
           -Dtest=ContentMediaNormalizerTest,LocalAssetServiceTest
           -Dsurefire.failIfNoSpecifiedTests=false
       - name: Verify external handover with the pinned mini program and real business services
-        if: steps.coverage.outputs.run_external == 'true'
+        if: needs.freeze.outputs.run_external == 'true'
         run: |
           module="平台程序/domains/franchise/franchise-asset"
           source="$module/src/test/java/cn/iocoder/yudao/module/franchise/asset/ExternalHandoverPgIntegrationTest.java"
@@ -169,7 +206,7 @@ jobs:
             -Dsurefire.failIfNoSpecifiedTests=false \
             -Dfranchise.external-handover.client="$RUNNER_TEMP/mini/scripts/verify-paired-external-handover.cjs"
           # Require actual page output in the exact paired testcase, not just Maven success.
-          python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" verify-business-pages
+          HANDOVER_TESTS="$tests" python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" verify-business-pages
           echo "O03 九状态及 O08 浏阳四岗位四阶段 Page/WXML 严格证据通过（非真机、非真实登录）。" >> "$GITHUB_STEP_SUMMARY"
           # O08 is a current-release gate: run the two-month DB test in this frozen pair,
           # not only in backend CI. Require the exact testcase and its actual evidence.
@@ -292,10 +329,40 @@ jobs:
           grep -Fx '# pass 1' "$RUNNER_TEMP/project-ledger.log"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/project-ledger.log"
           echo "R01_PROJECT_LEDGER_PAIR PASS frontend=$FRONTEND_REV backend=$BACKEND_REV"
+      - name: Certify the six business checks against this pair
+        id: certified
+        run: |
+          python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" verify-suites
+          python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" certify
+
+  package:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
+    steps:
+      - *executor
+      - *tools
+      - *backend
+      - *checkout-pair
+      - *java
+      - *node
+      - *media
+      - name: Build paired release and pre-spool baseline
+        env:
+          PREVIOUS_REV: ee7f20ff986b4fe0cc45d50b2e38c52a3d840a46
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS_REV"
+          mvn -B -ntp -f "$RUNNER_TEMP/previous/平台程序/pom.xml" -pl yudao-platform-server -am -Dmaven.test.skip=true package > "$RUNNER_TEMP/old-build.log" || { tail -60 "$RUNNER_TEMP/old-build.log"; exit 1; }
+          mvn -B -ntp -f 平台程序/pom.xml -pl yudao-platform-server -am -Dmaven.test.skip=true package > "$RUNNER_TEMP/build.log" || { tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
+          cd 平台程序/admin-ui
+          npx --yes pnpm@11.19.0 install --frozen-lockfile
+          sed '/^NODE_ENV=/d' .env.example > .env.layout-release
+          VITE_BASE_PATH=/admin/ node node_modules/vite/bin/vite.js build --mode layout-release
+          cmp public/clone-replay-worker.js dist/clone-replay-worker.js
       - name: Verify immutable package, failed migration recovery and healthy rollbacks
         run: python3 平台程序/script/release-rehearsal/run.py
-      - name: Summarize accepted pair
-        run: python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" summarize
       - name: Diagnose fixture boot failure
         if: failure()
         shell: bash
@@ -305,6 +372,60 @@ jobs:
               docker logs --tail 600 "$service" 2>&1 | grep -Ei 'Caused by:|APPLICATION FAILED|permission denied|no space left|fatal:|unhealthy|configuration.*required' | grep -Eiv 'password|secret|credential|token|jdbc:' | tail -12 || true
             fi
           done
+      - name: Hand off only the bytes exercised by the recovery rehearsal
+        id: candidate
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
+        with:
+          name: rehearsal-candidate-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/delivery/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  # Keep the original protected check and deny failed, cancelled or skipped dependencies.
+  rehearse:
+    needs: [freeze, business, package]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      FRONTEND_REV: ${{ needs.freeze.outputs.frontend }}
+      BACKEND_REV: ${{ needs.freeze.outputs.backend }}
+    steps:
+      - name: Require every upstream check and the exact package ID
+        env:
+          FREEZE: ${{ needs.freeze.result }}
+          BUSINESS: ${{ needs.business.result }}
+          PACKAGE: ${{ needs.package.result }}
+          CANDIDATE: ${{ needs.package.outputs.candidate }}
+        run: |
+          test "$FREEZE/$BUSINESS/$PACKAGE" = success/success/success
+          [[ "$CANDIDATE" =~ ^[1-9][0-9]*$ ]]
+      - *executor
+      - *tools
+      - *metadata
+      - name: Receive the rehearsed candidate by ID from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.package.outputs.candidate }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/delivery/
+      - name: Summarize accepted pair
+        env:
+          BUSINESS_RECEIPT: ${{ needs.business.outputs.receipt }}
+        run: |
+          cd "$RUNNER_TEMP/delivery"
+          python3 -I - <<'PYTHON'
+          import hashlib, json, pathlib
+          bundle = pathlib.Path("zhongshu-paired-release.tar.gz")
+          with bundle.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          if (digest != json.loads(pathlib.Path("acceptance.json").read_bytes())["packageSha256"]
+                  or pathlib.Path("SHA256SUMS").read_text() != f"{digest}  {bundle.name}\n"):
+              raise SystemExit("Candidate does not match the rehearsed archive")
+          PYTHON
+          python3 -I "$RUNNER_TEMP/paired-executor-tools/select_pair.py" summarize
       - name: Store verified package and evidence
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4
         with:
