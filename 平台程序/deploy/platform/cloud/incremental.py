@@ -16,7 +16,7 @@ from github_source import need
 
 def inventory(index, pkg):
     limits = {name: prepare.LIMITS[name] for name in pack_modules.EVIDENCE}
-    limits["modules.json"] = 4 * prepare.MIB
+    limits["modules.json"] = pack_modules.MAX_INDEX
     with zipfile.ZipFile(index) as bundle:
         need(len(bundle.infolist()) == len(limits) and set(bundle.namelist()) == limits.keys(),
              "invalid_index_members")
@@ -27,12 +27,25 @@ def inventory(index, pkg):
         files = prepare.evidence(bundle, Namespace(**pkg))
         info = json.loads(bundle.read("modules.json"), object_pairs_hook=prepare.unique_fields)
         docs = {name: bundle.read(name) for name in pack_modules.EVIDENCE}
-    need(set(info) == {"schema", "artifact_id", "artifact_digest", "jar_size", "web"}
-         and type(info["schema"]) is int and info["schema"] == 1
+    need(isinstance(info, dict) and type(info.get("schema")) is int and info["schema"] in (1, 2),
+         "index_source_mismatch")
+    keys = {"schema", "artifact_id", "artifact_digest", "jar_size", "web"}
+    if info["schema"] == 2:
+        keys.add("jar_records")
+    need(set(info) == keys
          and type(info["artifact_id"]) is int and info["artifact_id"] == pkg["id"]
          and info["artifact_digest"] == pkg["digest"]
          and type(info["jar_size"]) is int and 0 < info["jar_size"] <= prepare.LIMITS["platform.jar"],
          "index_source_mismatch")
+    if info["schema"] == 2:
+        rows = info["jar_records"]
+        need(isinstance(rows, list) and 0 < len(rows) <= pack_modules.MAX_RECORDS, "invalid_jar_records")
+        total = 0
+        for row in rows:
+            need(isinstance(row, list) and len(row) == 2 and type(row[0]) is int
+                 and row[0] > 0 and prepare.hex_value(row[1]), "invalid_jar_records")
+            total += row[0]
+        need(total == info["jar_size"], "invalid_jar_records")
     check_web(info["web"], files)
     return info, files, docs
 
@@ -116,14 +129,29 @@ def cached_jar(cache, length, digest, stream):
         if size != length:
             return False
         source.seek(pos)
-        actual = hashlib.sha256()
-        while size:
-            chunk = source.read(min(size, prepare.MIB))
-            need(chunk, "truncated_jar_cache")
-            actual.update(chunk)
-            stream.write(chunk)
-            size -= len(chunk)
-        return actual.hexdigest() == digest
+        return pack_modules.record_digest(source, size, stream) == digest
+
+
+def reuse_records(jar, rows, stream, pos):
+    # Offsets can change even for an unchanged class. Match only its exact stored bytes.
+    kept = []
+    if jar.is_symlink() or not jar.is_file() or not 0 < jar.stat().st_size <= prepare.LIMITS["platform.jar"]:
+        return kept
+    with os.fdopen(os.open(jar, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        offsets_by_hash = {}
+        cursor = 0
+        for size, digest in pack_modules.jar_records(source):
+            offsets_by_hash[size, digest] = cursor
+            cursor += size
+        for size, digest in rows:
+            offset = offsets_by_hash.get((size, digest))
+            if offset is not None:
+                source.seek(offset)
+                stream.seek(pos)
+                need(pack_modules.record_digest(source, size, stream) == digest, "live_record_changed")
+                kept.append((pos, pos + size))
+            pos += size
+    return kept
 
 
 def reuse(stream, layout, previous, info, files, docs, cache):
@@ -149,6 +177,19 @@ def reuse(stream, layout, previous, info, files, docs, cache):
             jar_source = "cache"
     if jar_source != "download":
         kept.append((pos, pos + length))
+    rows = info.get("jar_records", [])
+    reused = length if jar_source != "download" else 0
+    reused_count = len(rows) if reused else 0
+    if not reused and rows:
+        matches = reuse_records(jar, rows, stream, pos)
+        if matches:
+            kept.extend(matches)
+            jar_source = "records"
+            reused = sum(stop - start for start, stop in matches)
+            reused_count = len(matches)
+    report = dict(jar_source=jar_source, jar_reused=reused == length,
+                  jar_records=len(rows), jar_reused_records=reused_count,
+                  jar_reused_bytes=reused, jar_download_bytes=length - reused)
 
     pos, length = layout["admin-web.tgz"]
     need(0 < length - sum(row[2] for row in info["web"]) <= 1024, "index_web_size_mismatch")
@@ -161,7 +202,7 @@ def reuse(stream, layout, previous, info, files, docs, cache):
             kept.append((pos, pos + len(member)))
             count += 1
         pos += row[2]
-    return kept, jar_source, count
+    return kept, report, count
 
 
 def gaps(kept, end):
@@ -186,10 +227,12 @@ def assemble(api, pkg, archive, previous, cache):
         received = api.fetch_ranges(pkg, stream, [(start, size)])
         stream.seek(start)
         layout = offsets(stream.read(), start)
-        kept, jar_source, count = reuse(stream, layout, previous, info, files, docs, cache)
+        kept, report, count = reuse(stream, layout, previous, info, files, docs, cache)
         received += api.fetch_ranges(pkg, stream, list(gaps(kept, start)))
+        stream.seek(layout["platform.jar"][0])
+        for length, digest in info.get("jar_records", []):
+            need(pack_modules.record_digest(stream, length) == digest, "jar_record_mismatch")
     # cloud.delivery always authenticates the complete reconstructed ZIP before caching.
     return {"transport": "modules", "download_bytes": pkg["index"]["size"] + received,
             "index_bytes": pkg["index"]["size"], "range_bytes": received,
-            "web_files": len(info["web"]), "web_reused": count,
-            "jar_reused": jar_source != "download", "jar_source": jar_source}
+            "web_files": len(info["web"]), "web_reused": count, **report}

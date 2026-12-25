@@ -1,6 +1,7 @@
 """Exercise the same CI packaging commands and Web verifier used in production."""
 import gzip
 import hashlib
+import io
 import json
 import os
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 import prepare
@@ -17,6 +19,21 @@ SCRIPT = Path(__file__).with_name("pack_modules.py")
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def jar_fixture(version):
+    def archive(files, compression):
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as jar:
+            for name, data in files.items():
+                jar.writestr(zipfile.ZipInfo(name), data, compress_type=compression)
+        return raw.getvalue()
+
+    # Move a large, unchanged class by changing the length and inventory before it.
+    files = {"Query.class": version.encode(), version + ".txt": b"resource",
+             "Stable.class": hashlib.shake_256(b"stable").digest(128 * 1024)}
+    return archive({"BOOT-INF/lib/yudao-module-test.jar": archive(files, zipfile.ZIP_DEFLATED),
+                    "BOOT-INF/lib/vendor.jar": b"opaque" * 32000}, zipfile.ZIP_STORED)
 
 
 class PackModulesTest(unittest.TestCase):
@@ -32,8 +49,9 @@ class PackModulesTest(unittest.TestCase):
                       "clone-upload.html": b"upload", "assets/empty": b""}
         for name, data in self.files.items():
             (self.web / name).write_bytes(data)
-        (self.lite / "platform.jar").write_bytes(b"jar")
-        self.inventory = {"platform.jar": sha(b"jar")}
+        self.jar = jar_fixture("new")
+        (self.lite / "platform.jar").write_bytes(self.jar)
+        self.inventory = {"platform.jar": sha(self.jar)}
         self.inventory.update({"web/admin/" + name: sha(data) for name, data in self.files.items()})
         (self.lite / "manifest.json").write_text(json.dumps({"files": self.inventory}))
         for name in ("external-handover-evidence.json", "release-pair-selection.json", "acceptance.json", "SHA256SUMS"):
@@ -54,7 +72,16 @@ class PackModulesTest(unittest.TestCase):
             self.assertEqual((self.index / name).read_bytes(), (self.lite / name).read_bytes())
         info = json.loads((self.index / "modules.json").read_bytes())
         rows = info.pop("web")
-        self.assertEqual(info, {"schema": 1, "artifact_id": 48, "artifact_digest": "3" * 64, "jar_size": 3})
+        records = info.pop("jar_records")
+        self.assertEqual(info, {"schema": 2, "artifact_id": 48, "artifact_digest": "3" * 64,
+                                "jar_size": len(self.jar)})
+        self.assertEqual(len(records), 7)  # outer header, three files, two directories, vendor
+        pos = 0
+        for size, digest in records:
+            self.assertGreater(size, 0)
+            self.assertEqual(sha(self.jar[pos:pos + size]), digest)
+            pos += size
+        self.assertEqual(pos, len(self.jar))
         self.assertEqual([r[0] for r in rows], sorted(self.files))
         from pack_modules import web_member
         archive = self.lite / "admin-web.tgz"
