@@ -44,7 +44,7 @@ public interface FinReceiptMapper extends BaseMapperX<FinReceiptDO> {
                 .eqIfPresent(FinReceiptDO::getMethod, method)
                 .eqIfPresent(FinReceiptDO::getSourceType, sourceType);
         if (keyword != null && !keyword.isBlank()) {
-            String kw = keyword.trim();
+            String kw = keyword.strip();
             query.and(q -> q.like(FinReceiptDO::getName, kw).or().like(FinReceiptDO::getSourceRef, kw)
                     .or().like(FinReceiptDO::getTransactionNo, kw).or().like(FinReceiptDO::getMethod, kw));
         }
