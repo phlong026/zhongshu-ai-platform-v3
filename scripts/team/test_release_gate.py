@@ -36,11 +36,12 @@ class GateTest(unittest.TestCase):
             "actions/runs/17/artifacts?per_page=100": {"total_count": 1, "artifacts": [self.pack]},
         }
 
-    def bundle(self, front, back):
+    def bundle(self, front, back, acceptance=None):
         stream = BytesIO()
         with zipfile.ZipFile(stream,"w") as archive:
             for name in ("manifest.json", "acceptance.json"):
-                archive.writestr(name, json.dumps(dict(frontendCommit=front, backendCommit=back)))
+                pair = acceptance if name == "acceptance.json" and acceptance else (front, back)
+                archive.writestr(name, json.dumps(dict(frontendCommit=pair[0], backendCommit=pair[1])))
         self.zip = stream.getvalue()
         self.pack.update(size_in_bytes=len(self.zip),digest="sha256:"+hashlib.sha256(self.zip).hexdigest())
 
@@ -49,15 +50,89 @@ class GateTest(unittest.TestCase):
         self.assertLessEqual(options["timeout"],180)
         options["stdout"].write(self.zip)
 
-    def test_stale_untriggered_side_is_rejected_for_both_modes(self):
-        for branch, trigger, front, back in (("main", FRONT, FRONT, "c"*40),
-                                             ("backend-main", BACK, "d"*40, BACK)):
-            self.display(branch)
-            self.bundle(front, back)
-            with self.assertRaises(ValueError):
-                self.check()
-            with self.assertRaises(ValueError):
-                self.queue(branch,trigger)
+    def advance(self, before, after):
+        self.data[f"compare/{before}...{after}"] = dict(
+            status="ahead", base_commit=dict(sha=before), merge_base_commit=dict(sha=before),
+            commits=[dict(sha=after)])
+
+    def assert_skipped(self, branch, before, after, **overrides):
+        output, summary = self.release(**overrides)
+        self.assertEqual(output, {"auto_release": "false", "approve": "false", "wechat_source": "false"})
+        for field in ("已跳过", "过期", "17", branch, before, after):
+            self.assertIn(field, summary)
+        self.assertNotIn("Approve and deploy", summary)
+
+    def test_only_automatic_requests_skip_an_outdated_opposite_branch(self):
+        for source, other, head in (("main", "backend-main", BACK), ("backend-main", "main", FRONT)):
+            with self.subTest(source=source):
+                self.display(source)
+                if source == "main":
+                    self.bundle(FRONT, PREVIOUS)
+                else:
+                    self.bundle(PREVIOUS, BACK)
+                self.advance(PREVIOUS, head)
+                self.assert_skipped(other, PREVIOUS, head)
+                with self.assertRaises(ValueError):
+                    self.release(GITHUB_EVENT_NAME="workflow_dispatch", MODE="combined", FRONTEND=FRONT, BACKEND=BACK)
+
+    def test_outdated_event_or_checkout_skips_before_downloading(self):
+        self.display()
+        self.advance(PREVIOUS, FRONT)
+        self.assert_skipped("main", PREVIOUS, FRONT, GITHUB_SHA=PREVIOUS)
+        self.advance(BACK, PREVIOUS)
+        self.data["branches/backend-main"]["commit"]["sha"] = PREVIOUS
+        self.assert_skipped("backend-main", BACK, PREVIOUS)
+        self.fetch.assert_not_called()
+
+    def test_advance_between_reading_the_head_and_activity_skips_before_download(self):
+        self.display()
+        self.data["activity?ref=backend-main&per_page=2"][0]["after"] = PREVIOUS
+        self.assert_blocked()
+        self.advance(BACK, PREVIOUS)
+        with patch.object(gate, "protected_heads", side_effect=[
+                {"main": FRONT, "backend-main": BACK}, {"main": FRONT, "backend-main": PREVIOUS}]):
+            self.assert_skipped("backend-main", BACK, PREVIOUS)
+        self.fetch.assert_not_called()
+
+    def test_mainline_advance_during_validation_does_not_request_approval(self):
+        self.backend_change("平台程序/script/patch.ddl", "added")
+        self.assert_database_approval()
+        self.advance(FRONT, PREVIOUS)
+
+        def download_and_merge(*args, **kwargs):
+            self.download(*args, **kwargs)
+            self.data["branches/main"]["commit"]["sha"] = PREVIOUS
+
+        self.fetch.side_effect = download_and_merge
+        self.assert_skipped("main", FRONT, PREVIOUS)
+
+    def test_unrelated_corrupt_or_wrong_trigger_evidence_is_not_stale(self):
+        self.display()
+        self.advance(PREVIOUS, FRONT)
+        self.advance(PREVIOUS, BACK)
+        self.bundle(PREVIOUS, BACK, acceptance=(FRONT, BACK))
+        self.assert_blocked()
+        self.bundle(FRONT, PREVIOUS)
+        self.assert_blocked()
+        self.bundle("bad", BACK)
+        self.assert_blocked()
+        self.bundle(PREVIOUS, BACK)
+        comparison = self.data[f"compare/{PREVIOUS}...{FRONT}"]
+        for field, value in (("status", "diverged"), ("merge_base_commit", dict(sha=BACK)),
+                             ("base_commit", dict(sha=BACK)), ("commits", [dict(sha=BACK)])):
+            with self.subTest(field=field), patch.dict(comparison, {field: value}):
+                self.assert_blocked()
+        with patch.dict(self.pack, digest="sha256:" + "0"*64):
+            self.assert_blocked()
+        with patch.dict(self.pack, expired=True):
+            self.assert_blocked()
+        with patch.dict(self.run_info, event="pull_request"):
+            self.assert_blocked()
+        with patch.dict(self.data["branches/main"], protected=False):
+            self.assert_blocked()
+        self.fetch.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            self.release()
 
     def test_digest_mismatch_and_unauthenticated_extra_bytes_fail_closed(self):
         self.pack.update(digest="sha256:"+"0"*64)
@@ -416,10 +491,16 @@ class GateTest(unittest.TestCase):
                     self.assertEqual(self.release()[0], self.auto_output)
                     self.fetch.assert_called_once()
                     self.bundle(FRONT, PREVIOUS)
-                    self.assert_blocked()
+                    if branch == "main":
+                        self.advance(PREVIOUS, BACK)
+                        self.assert_skipped("backend-main", PREVIOUS, BACK)
+                    else:
+                        self.assert_blocked()
                     self.bundle(FRONT, BACK)
 
     def test_event_must_match_trusted_main_and_verified_source(self):
+        self.display()
+        self.data[f"compare/{BACK}...{FRONT}"] = {"status": "diverged"}
         for args in (("main", FRONT), ("backend-main", FRONT), ("backend-main", BACK, BACK),
                      ("feat/other", BACK)):
             with self.subTest(args=args), self.assertRaises(ValueError):
