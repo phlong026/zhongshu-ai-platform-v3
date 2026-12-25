@@ -514,3 +514,46 @@ test('跨页消息拒绝错单、无权限、过期身份和已切走的更正�
   assert.equal(h.modals.length, 1);
   assert.equal(h.writes.length, 0);
 });
+
+test('旧方向或搜索结果只作占位；筛选失败后原位重试才开放列表', async () => {
+  const h = harness(); primeSummary(h);
+  const result = (data, revision = 'rev-1') => ({ list: [data], total: 2, pageNo: 1, pageSize: 100, revision });
+  const first = h.page.loadFinanceFlows({ withSummary: false });
+  h.pending[0].resolve(result(row('101', 'RECEIPT'))); await first;
+  h.page.data.keyword = '乙';
+  h.page.queueFinanceFlowSearch();
+  assert.equal(h.page.data.ledgerListStale, true);
+  assert.deepEqual(h.page.data.journeyCashRows.map(r => r.key), ['r-101']);
+  await new Promise(resolve => setTimeout(resolve, 15));
+  const read = h.page.__financeFlowLoading;
+  h.pending[1].reject(new Error('网络超时')); await read;
+  assert.equal(h.page.data.ledgerListStale, true);
+  const retry = h.page.retryLedgerList();
+  assert.equal(h.calls.at(-1).params.keyword, '乙');
+  h.pending[2].resolve(result(row('202'))); await retry;
+  assert.equal(h.page.data.ledgerListStale, false);
+  assert.deepEqual(h.page.data.journeyCashRows.map(r => r.key), ['p-202']);
+});
+
+test('409 不再请求过期第二页；保留筛选从第一页重读，普通超时可重试原续页', async () => {
+  const h = harness(); primeSummary(h);
+  Object.assign(h.page.data, { keyword: '乙', journeyDirection: 'out' });
+  let read = h.page.loadFinanceFlows({ withSummary: false });
+  h.pending[0].resolve({ list: [row('1')], total: 2, pageSize: 100, pageNo: 1, revision: 'rev-1' });
+  await read;
+  read = h.page.loadMoreLedger(); h.pending[1].reject(new Error('网络超时')); await read;
+  assert.equal(h.page.data.ledgerListStale, false);
+  read = h.page.loadMoreLedger(); h.pending[2].reject({ code: 409, msg: '流水已变化' }); await read;
+  assert.equal(h.page.data.ledgerListStale, true);
+  await h.page.loadMoreLedger(); assert.equal(h.calls.length, 3);
+  const retry = h.page.retryLedgerList(); h.page.retryLedgerList();
+  assert.deepEqual(h.calls.slice(3).map(c => c.params), [{ pageNo: 1, pageSize: 100, month: '2026-12', keyword: '乙', direction: 'out' }]);
+  h.pending[3].resolve({ list: [row('2')], total: 2, pageSize: 100, pageNo: 1, revision: 'rev-2' });
+  await flush();
+  assert.deepEqual(h.calls.at(-1), { kind: 'summary', params: { month: '2026-12' } });
+  h.pending[4].resolve({ incomingCents: 500, outgoingCents: 0, netCents: 500, revision: 'rev-2' }); await retry;
+  read = h.page.loadMoreLedger();
+  assert.equal(h.calls.at(-1).params.revision, 'rev-2');
+  h.pending[5].resolve({ list: [row('3')], total: 2, pageSize: 100, pageNo: 2, revision: 'rev-2' }); await read;
+  assert.deepEqual(h.page.data.journeyCashRows.map(r => r.key), ['p-2', 'p-3']);
+});

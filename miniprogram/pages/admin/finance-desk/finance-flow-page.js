@@ -51,7 +51,7 @@ function attach(page, api, options = {}) {
     const params = { pageNo, pageSize, month, keyword: query.keyword, direction: query.direction };
     if (!month) delete params.month;
     if (revision) params.revision = revision;
-    if (reset) this.setData({ ledgerLoading: true, ledgerError: '' });
+    if (reset) this.setData({ ledgerLoading: true, ledgerMoreLoading: false, ledgerListStale: true, ledgerError: '' });
     else this.setData({ ledgerMoreLoading: true, ledgerError: '' });
     const read = retried => Promise.all([
       api.flows(params),
@@ -102,7 +102,7 @@ function attach(page, api, options = {}) {
       const patch = {
         journeyCashTotal: Number(result.total), ledgerAllCount: Number(result.total), ledgerPage: pageNo,
         ledgerLoading: false, ledgerMoreLoading: false,
-        ledgerError: '', journeyPeriod: month || '全部月份'
+        ledgerListStale: false, ledgerError: '', journeyPeriod: month || '全部月份'
       };
       if (reset) {
         // 首屏也可能被筛选取代，只有当前请求可以更新页面状态。
@@ -132,6 +132,11 @@ function attach(page, api, options = {}) {
       }
       const message = errorText(error);
       const patch = { ledgerLoading: false, ledgerMoreLoading: false, ledgerError: message };
+      // A new revision cannot be appended to an old page. Keep the filter and let the user reload once.
+      if (!reset && [error?.code, error?.status, error?.statusCode].some(value => Number(value) === 409)) {
+        this.__financeFlowSignature = '';
+        patch.ledgerListStale = true;
+      }
       if (reset && this.data.platformFinance?.status !== 'ready') {
         this.__homeStageLedgerState = 'failed';
         patch.platformFinance = { ...this.data.platformFinance, status: 'degraded', message };
@@ -144,6 +149,11 @@ function attach(page, api, options = {}) {
     return loading;
   };
 
+  page.retryLedgerList = function () {
+    if (this.data.ledgerListStale && this.data.ledgerError && !this.data.ledgerLoading)
+      return this.loadFinanceFlows({ reset: true, withSummary: false });
+  };
+
   page.cancelFinanceFlowSearch = function () {
     if (this.__financeFlowSearchTimer) clearTimeout(this.__financeFlowSearchTimer);
     this.__financeFlowSearchTimer = null;
@@ -152,6 +162,7 @@ function attach(page, api, options = {}) {
   };
   page.queueFinanceFlowSearch = function () {
     this.cancelFinanceFlowSearch();
+    this.setData({ ledgerListStale: true, ledgerLoading: true, ledgerError: '' });
     const token = this.__financeFlowSearchToken = {};
     this.__financeFlowSearchTimer = setTimeout(() => {
       if (this.__financeFlowSearchToken !== token || this.__disposed || this.__financeHidden ||

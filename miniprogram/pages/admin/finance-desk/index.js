@@ -290,7 +290,7 @@ Page({
   this.__financeFlowTabs=null;this.__financeFlowToken=null;this.__financeFlowTarget=null;this.__financeFlowLoading=null;this.__financeFlowSignature='';this.__financeFlowPage=0;this.__financeFlowRevision='';this.__financeFlowSummaryRevision='';this.__journeyCash=[];
   this.__deskPayables=null;this.__paymentAccounts=null;
   this.__monthClosingSeq=(this.__monthClosingSeq||0)+1;
-  this.setData({platformFinance:null,platformRegister:null,reconciliation:null,monthClosing:null,deskHome:null,accountingNotices:[],platformLedger:[],ledgerAllCount:0,ledgerPage:1,ledgerLoading:false,ledgerMoreLoading:false,rows:[],journeyCashRows:[],journeyCashTotal:0,journeyTotals:null,journeyPeriod:'',journeyPayables:[],journeyPaymentOptions:[],journeyPayment:null,journeyAccounts:[],journeyPayableLanes:null,financeRefreshing:false});
+  this.setData({platformFinance:null,platformRegister:null,reconciliation:null,monthClosing:null,deskHome:null,accountingNotices:[],platformLedger:[],ledgerAllCount:0,ledgerPage:1,ledgerLoading:false,ledgerMoreLoading:false,ledgerListStale:false,rows:[],journeyCashRows:[],journeyCashTotal:0,journeyTotals:null,journeyPeriod:'',journeyPayables:[],journeyPaymentOptions:[],journeyPayment:null,journeyAccounts:[],journeyPayableLanes:null,financeRefreshing:false});
  },
  financeReadGuard(domain){
   const scope=apiScope();if(this.__financeIdentity!==scope)this.syncFinanceIdentity(scope);
