@@ -533,7 +533,18 @@ Page({
  readLoginDocument(e){const document=e.currentTarget.dataset.document;if(['agreement','policy'].includes(document))this.setData({consentDocument:document});},
  backToConsent(){this.setData({consentDocument:''});},
  togglePasswordVisibility(e){const keys={password:'passwordVisible',newPassword:'newPasswordVisible',confirmPassword:'confirmPasswordVisible'},key=keys[e.currentTarget.dataset.field];if(key)this.setData({[key]:!this.data[key]});},
- loginError(error,fallback){if(Number(error&&error.code)===1104000016){AccountLogin.clearConsent();this.loginConsent=null;this.setData({loginPolicy:null});}this.fail(error&&error.message||fallback);},
+ loginError(error,fallback){
+  const code=Number(error&&error.code),message=error&&error.message;
+  if(code===1104000016){AccountLogin.clearConsent();this.loginConsent=null;this.setData({loginPolicy:null});}
+  // 手机号验证前置页也会显示服务端错误，保留处理建议，避免混淆登录服务的提供方。
+  const tips={
+   1104000002:'登录服务暂不可用，请稍后重试',
+   1104000014:'当前登录身份已关联其他账号，请联系管理员处理',
+   1104000015:'账号关联状态已变化，请重试'
+  };
+  const detail=/微信|WeChat/i.test(message)?tips[code]:message;
+  this.setData({error:detail||fallback});
+ },
  passwordLoginError(error){if(Number(error&&error.code)===1104000016)return this.loginError(error,'请重新确认登录协议');this.setData({passwordLoginRecovery:true,error:'登录未完成，请核对完整账号和密码后重试。'});},
  cancelLoginFlow(options){const opts=options||{};this.__loginLanding=null;this.__loginLandingScope=null;this.loginGeneration=(this.loginGeneration||0)+1;this.accountLoginSeq=(this.accountLoginSeq||0)+1;if(this.loginSessionGeneration&&!opts.keepSession){auth.logout();this.loginSessionGeneration=0;}this.pendingConsentAction='';const patch={passwordLoginRecovery:false,loginBusy:false,loginLandingRetry:false,wechatPhoneRequired:false,wechatPhoneGeneration:null,consentOpen:false,consentChecked:false,consentDocument:''};if(opts.clearSensitive)Object.assign(patch,{passwordVisible:false,newPasswordVisible:false,confirmPasswordVisible:false,passwordChangeRequired:false,pendingAccountLogin:null,'form.password':'','form.newPassword':'','form.confirmPassword':''});this.setData(patch);return this.loginGeneration;},
  loginFlowCurrent(generation){return generation===this.loginGeneration&&this.data.view==='login';},
@@ -579,7 +590,7 @@ Page({
   const generation=Number(e&&e.currentTarget&&e.currentTarget.dataset.generation);
   if(generation!==this.loginGeneration)return;
   const code=e&&e.detail&&e.detail.code;
-  if(typeof code!=='string'||!code.trim())return this.fail('未完成微信手机号授权，请重试，也可使用账号密码登录');
+  if(typeof code!=='string'||!code.trim())return this.setData({error:'未完成手机号验证，请重试或使用账号密码登录'});
   return this.startWechatLogin(code);
  },
  startWechatLogin(phoneCode){
@@ -592,11 +603,11 @@ Page({
    if(result&&result.accessToken){this.finishAccountLogin(result,generation);return;}
    const flag=v=>v===true||v==='true'||v===1;
    if(result&&(flag(result.needPhone)||flag(result.needBind))){this.setData({loginBusy:false,wechatPhoneRequired:true,wechatPhoneGeneration:generation,error:''});return;}
-   this.setData({loginBusy:false});this.fail('微信登录未完成，请重试');
+   this.setData({loginBusy:false,error:'快捷登录未完成，请重试'});
   }).catch(err=>{
    if(!this.loginFlowCurrent(generation)||err&&err.silent)return;
    this.setData({loginBusy:false,wechatPhoneRequired:!!phoneCode&&Number(err&&err.code)!==1104000016,wechatPhoneGeneration:generation});
-   this.loginError(err,'微信登录失败，请重试');
+   this.loginError(err,'快捷登录失败，请重试');
   });
  },
  finishAccountLogin(result,generation,account){const gen=generation===undefined?this.loginGeneration:generation;if(!this.loginFlowCurrent(gen))return;this.loadLoginSession(result,gen).then(()=>{if(!this.loginFlowCurrent(gen))return;if(account){if(this.data.rememberDefault){AccountLogin.saveDefault(account);this.setData({defaultAccount:account});}else if(this.data.defaultAccount&&String(this.data.defaultAccount.accountId)===String(account.accountId)){AccountLogin.clearDefault();this.setData({defaultAccount:null});}}this.goAfterLogin(gen);}).catch(()=>{});},

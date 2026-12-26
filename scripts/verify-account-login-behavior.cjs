@@ -227,9 +227,12 @@ test('拒绝手机号授权不登录、不回退密码；切换通道后的旧�
  let calls=0;const env=createPage({auth:{login:async()=>{calls++;return{needPhone:true};}}});
  env.page.data.loginMode='wechat';env.page.wechatLogin();await flush();
  const generation=env.page.data.wechatPhoneGeneration;
+ env.page.fail=()=>assert.fail('拒绝手机号验证时，浮层不应遮挡行内说明');
  env.page.onWechatPhoneNumber({currentTarget:{dataset:{generation}},detail:{errMsg:'getPhoneNumber:fail user deny'}});
  assert.equal(calls,1);assert.equal(env.saved.length,0);assert.equal(env.page.data.loginMode,'wechat');
- assert.match(env.page.data.error,/未完成微信手机号授权/);
+ assert.match(env.page.data.error,/未完成手机号验证.*账号密码登录/);
+ assert.equal(loginRender(env.page).filter(n=>n.text===env.page.data.error).length,1);
+ checkLoginBranding(env.page);
  env.page.selectLoginMode({currentTarget:{dataset:{mode:'account'}}});
  env.page.onWechatPhoneNumber({currentTarget:{dataset:{generation}},detail:{code:'late-code'}});
  assert.equal(calls,1);assert.equal(env.page.data.wechatPhoneRequired,false);
@@ -947,6 +950,54 @@ const loginRender = page => {
 };
 const nodeText=node=>(node.text||'')+(node.children||[]).map(nodeText).join('');
 
+// 只检查当前登录界面。隐私政策正文和内部接口名不属于手机号验证前置页的品牌展示。
+function checkLoginBranding(page) {
+ const nodes=loginRender(page);
+ const visible=nodes.flatMap(n=>[n.text,n.attrs?.['aria-label'],n.attrs?.placeholder,n.attrs?.title]).join('');
+ assert.doesNotMatch(visible,/微信|WeChat|授权手机号并登录/i);
+ assert.deepEqual(nodes.filter(n=>n.tag==='image').map(n=>n.attrs.src),['/assets/brand.png']);
+ return nodes.filter(n=>n.tag==='button');
+}
+
+test('快捷登录先识别账号，只有需要补验时才展示手机号快捷登录和关联说明',async()=>{
+ const {page}=createPage({auth:{login:async()=>({needPhone:true})}});
+ const tab=checkLoginBranding(page).find(n=>n.attrs['data-mode']==='wechat');
+ assert.equal(nodeText(tab),'快捷登录');
+ page.selectLoginMode({currentTarget:{dataset:{mode:tab.attrs['data-mode']}}});
+ const before=checkLoginBranding(page);
+ const direct=before.find(n=>n.attrs.bindtap==='wechatLogin');
+ assert.equal(nodeText(direct),'一键登录');
+ assert.match(direct.attrs.class,/\bsolid\b/);
+ assert.ok(!before.some(n=>n.attrs['open-type']==='getPhoneNumber'));
+ assert.ok(!loginRender(page).some(n=>n.tag==='text'&&nodeText(n).includes('关联您的员工账号')));
+ page[direct.attrs.bindtap]();await flush();
+ const after=checkLoginBranding(page);
+ assert.ok(!after.some(n=>n.attrs.bindtap==='wechatLogin'));
+ const phones=after.filter(n=>n.attrs['open-type']==='getPhoneNumber');
+ assert.equal(phones.length,1);
+ assert.equal(nodeText(phones[0]),'手机号快捷登录');
+ assert.equal(phones[0].attrs.bindgetphonenumber,'onWechatPhoneNumber');
+ assert.match(phones[0].attrs.class,/\bsolid\b/);
+ assert.ok(loginRender(page).some(n=>n.tag==='text'&&/验证.*手机号.*关联您的员工账号/.test(nodeText(n))));
+});
+
+test('快捷登录服务异常与绑定冲突保留处理建议，重试界面不混入官方标识',async()=>{
+ for(const [code,message,expected] of [
+  [-1,'微信登录失败，请重试',/重试/],
+  [1104000002,'微信服务暂不可用，请稍后重试',/稍后重试/],
+  [1104000014,'该微信已绑定其他账号，请先联系管理员处理',/其他账号.*管理员/],
+  [1104000015,'微信绑定状态已变化，请重试',/状态已变化.*重试/]
+ ]){
+  const {page,saved}=createPage({auth:{login:async options=>{if(options.phoneCode)throw{code,message};return{needPhone:true};}}});
+  page.data.loginMode='wechat';page.wechatLogin();await flush();
+  page.onWechatPhoneNumber({currentTarget:{dataset:{generation:page.data.wechatPhoneGeneration}},detail:{code:'phone-code'}});
+  await flush();
+  assert.match(page.data.error,expected);
+  assert.ok(checkLoginBranding(page).some(n=>n.attrs['open-type']==='getPhoneNumber'));
+  assert.equal(saved.length,0);
+ }
+});
+
 test('密码登录失败统一提供恢复说明，不透露账号存在、停用或初始凭据状态',async()=>{
  const errors=[
   {code:1104000011,message:'账号或密码不正确'},
@@ -963,8 +1014,8 @@ test('密码登录失败统一提供恢复说明，不透露账号存在、停�
   assert.equal(env.page.data.loginBusy,false);assert.equal(env.page.data.passwordLoginRecovery,true);
   assert.equal(env.saved.length,0);assert.equal(env.navigated.length,0);
   const nodes=loginRender(env.page);
-  assert.ok(nodes.some(n=>n.tag==='text'&&/微信登录.*管理员.*核实身份.*重置密码/.test(nodeText(n))));
-  assert.ok(nodes.some(n=>n.tag==='button'&&n.attrs?.bindtap==='selectLoginMode'&&n.attrs?.['data-mode']==='wechat'&&nodeText(n)==='微信登录'));
+  assert.ok(nodes.some(n=>n.tag==='text'&&/快捷登录.*管理员.*核实身份.*重置密码/.test(nodeText(n))));
+  assert.ok(checkLoginBranding(env.page).some(n=>n.attrs.bindtap==='selectLoginMode'&&n.attrs['data-mode']==='wechat'&&nodeText(n)==='使用快捷登录'));
   messages.push(env.page.data.error);
  }
  assert.equal(new Set(messages).size,1);
@@ -975,7 +1026,7 @@ test('密码登录失败统一提供恢复说明，不透露账号存在、停�
 test('密码失败的微信入口切换已有通道并清除旧密码和恢复状态',async()=>{
  const env=createPage({auth:{accountLoginByName:async()=>{throw{code:1104000011,message:'账号或密码不正确'};}}});
  env.page.data.form.accountQuery='fixture';env.page.data.form.password='old';env.page.accountLogin();await flush();
- const button=loginRender(env.page).find(n=>n.tag==='button'&&n.attrs?.['data-mode']==='wechat'&&nodeText(n)==='微信登录');
+ const button=loginRender(env.page).find(n=>n.tag==='button'&&n.attrs?.['data-mode']==='wechat'&&nodeText(n)==='使用快捷登录');
  assert.ok(button);
  env.page[button.attrs.bindtap]({currentTarget:{dataset:{mode:button.attrs['data-mode']}}});
  assert.equal(env.page.data.loginMode,'wechat');assert.equal(env.page.data.form.password,'');

@@ -35,8 +35,12 @@ assert(auth.includes('getAccountInfoSync().miniProgram.appId'), 'auth.js 提供 
 assert(http.includes("'tenant-id': tenantId()"), 'http 层所有请求带 tenant-id 头');
 assert(http.includes('zs-api-tenant-v1'), 'tenant-id 支持通过 storage 覆盖（默认 1）');
 
-// 4) 样式：微信绿主按钮与完整账号表单
-assert(wxss.includes('wechat-login-btn') && wxss.includes('#07c160'), '微信一键登录按钮使用微信绿（官方 #07c160，选择器随官方化改造放宽）');
+// 4) 快捷登录沿用账号密码登录的品牌主按钮，保留完整账号表单
+for (const [, selector, style] of wxss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  if (/login|wechat|\.solid\b/i.test(selector)) {
+    assert.doesNotMatch(style, /#07c160\b|wechat-logo\.png/i, '登录按钮不使用官方绿或官方图标');
+  }
+}
 assert(wxss.includes('.account-search')&&!wxss.includes('.account-match'), '仅保留完整账号输入样式');
 
 console.log('verify-login-dual-channel: 全部断言通过（账号密码/微信双通道契约完整）');
