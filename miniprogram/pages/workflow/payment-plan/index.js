@@ -17,10 +17,20 @@ function formalAmount(response, customerId, companyId) {
   return model.money(amount) && Number(amount) > 0 ? amount : null;
 }
 const lockedMessage = '施工合同已签署，付款计划已锁定';
+const sourceChanged = '报价、付款草案或合同已有变化，请载入最新资料后核对分期。';
+// 草案按客户保存，不能仅凭金额相同认定它属于某份报价。
+function planSources({ contracts, quotes, draft, requirements }, quoteId, signing) {
+  const activeRows = contracts.filter(row => row.contract?.status !== 'VOIDED');
+  const quote = quoteId ? quotes.find(row => model.id(row.id) === quoteId) : null;
+  const basis = signing && quote ? JSON.stringify([quoteId, quote.customerId, quote.companyId,
+    quote.priceVersion, quote.budgetVersion, Number(quote.totalCents), draft?.customerId,
+    draft?.revision, Number(draft?.totalCents), requirements[0]?.id]) : null;
+  return { activeRows, quote, basis };
+}
 const revoked = error => error?.postInvalid || [401, 403, 404, 1110000000, 1110000001, 1113000004].includes(Number(error?.code));
 
 Page({
-  data: { loading: false, refreshing: false, ready: false, context: null, customerName: '', form: null, summary: null,
+  data: { loading: false, refreshing: false, ready: false, context: null, customerName: '', form: null, summary: null, planChoice: null,
     editing: false, creating: false, drafting: false, draftSource: 0, quoteSource: '', dirty: false, busy: false, uncertain: false, conflict: false, invalidField: '', error: '',
     signing: false, canSign: false, signatureDate: '', signatureAsset: '', signatureName: '', signatureDirty: false,
     uploading: false, uploadFailed: false, originalPreviewError: '', panel: 'signature', stageIndex: 0, triggers: model.TRIGGERS, today: '', showHistory: false, history: [], historyLoading: false, historyError: '', selectedVersion: null },
@@ -58,10 +68,11 @@ Page({
       && post && String(post.postId) === String(http.currentPostId());
   },
   clear(error = '') {
+    this._quoteBasis = null;
     this._advance = null; this._signatureCommand = null; this._file = null; this._afterSave = null; this._keepEvidence = false; this._picking = false;
     this._acceptedOriginal = null; this._originalPreview = null;
     this._read = null; this._historyRead = null; this._pending = null;
-    this.setData({ ready: false, loading: false, refreshing: false, context: null, customerName: '', form: null, summary: null,
+    this.setData({ ready: false, loading: false, refreshing: false, context: null, customerName: '', form: null, summary: null, planChoice: null,
       editing: false, creating: false, drafting: false, draftSource: 0, quoteSource: '', dirty: false, busy: false, uncertain: false, conflict: false, invalidField: '', error,
       showHistory: false, chooseContract: false, history: [], historyLoading: false, historyError: '', selectedVersion: null,
       signatureDate: '', signatureAsset: '', signatureName: '', signatureDirty: false, canSign: false, uploading: false, uploadFailed: false, originalPreviewError: '' });
@@ -72,12 +83,13 @@ Page({
     if (!http.token() || !currentScope || !post || String(post.postId) !== String(http.currentPostId())) return this.clear('请先登录并选择工作身份');
     if (this._invalid || !this.contractId && !this.customerId) return this.clear('合同或客户链接无效，请从业务入口重新进入');
     if (this._scope !== currentScope) { this.clear(); this._scope = currentScope; }
-    if (this._picking || this.data.busy || this._signatureCommand || this.data.uploading) return;
+    if (this._picking || this.data.busy || this._signatureCommand || this.data.uploading
+      || this._quoteBasis && this._pending && this.data.uncertain) return;
     this._originalPreview = null;
     this.setData({ canSign: this.data.signing && signature.canWrite(post) });
     const request = this._read = { scope: currentScope, contractId: this.contractId };
     const current = () => this._visible && this._read === request && this.alive(request.scope);
-    this.setData({ loading: !this.data.ready, refreshing: this.data.ready, error: '', invalidField: '' });
+    this.setData({ loading: !this.data.ready, refreshing: this.data.ready, planChoice: null, error: '', invalidField: '' });
     try {
       if (this.draftMode) {
         if (!['sales', 'sales-lead', 'boss'].includes(post.roleCode) || post.orgType !== 'store') return this.clear('当前岗位不能办理客户付款草案');
@@ -131,7 +143,9 @@ Page({
         if (!['sales', 'sales-lead', 'boss'].includes(post.roleCode) || post.orgType !== 'store') return this.clear('当前岗位不能创建合同');
         const result = await api.prepare(this.customerId);
         if (!current()) return;
-        const activeRows = result.contracts.filter(row => row.contract?.status !== 'VOIDED');
+        const { activeRows, quote, basis } = planSources(result, this.quoteId, this.data.signing);
+        if (this.data.ready && this._quoteBasis && !options.replace && (activeRows.length || basis !== this._quoteBasis))
+          return this.sourceConflict(activeRows);
         if (activeRows.length > 1) { this.setData({ chooseContract: true }); throw Error('请选择本次办理的合同'); }
         const active = activeRows[0];
         if (active) {
@@ -141,13 +155,13 @@ Page({
           return this.load(options);
         }
         const latest = result.requirements[0]; this.requirementId = latest ? model.id(latest.id) : '';
-        const quote = this.quoteId ? result.quotes.find(row => model.id(row.id) === this.quoteId) : null;
         if (this.quoteId && (!quote || !model.money(quote.totalCents) || Number(quote.totalCents) <= 0
-          || quote.customerId != null && model.id(quote.customerId) !== this.customerId)) {
+          || (this.data.signing || quote.customerId != null) && model.id(quote.customerId) !== this.customerId
+          || quote.companyId != null && model.id(quote.companyId) !== String(post.orgId))) {
           this.setData({ conflict: true });
           throw Error('所选报价已不可用，请返回客户页面重新选择或手动填写合同');
         }
-        const keep = !options.replace && this.data.dirty;
+        const keep = !options.replace && (this.data.dirty || !!basis && this.data.ready && basis === this._quoteBasis);
         const savedDraft = result.draft?.revision > 0 ? model.draft(result.draft, this.customerId) : null;
         let customerName = String(quote?.customerName || result.quotes
           .find(row => model.id(row.customerId) === this.customerId && row.customerName)?.customerName || this.data.customerName || '').trim();
@@ -170,12 +184,16 @@ Page({
           }
           if (!customerName) throw Error('客户姓名读取失败，请重新加载');
         }
-        const form = keep ? this.data.form : !quote && savedDraft ? { ...clone(savedDraft.form), reason: '' } : model.initial(quoteTotal, this.data.signing);
-        this.setData({ ready: true, loading: false, refreshing: false, context: null, customerName,
+        const planChoice = !keep && basis && savedDraft ? { id: this.quoteId, version: quote.priceVersion || '',
+          totalCents: quoteTotal, revision: savedDraft.revision, sameTotal: Number(quoteTotal) === Number(result.draft.totalCents) } : null;
+        const form = keep ? this.data.form : savedDraft && (!quote || planChoice)
+          ? { ...savedDraft.form, reason: '' } : model.initial(quoteTotal, this.data.signing);
+        this._quoteBasis = basis;
+        this.setData({ ready: !planChoice, planChoice, chooseContract: false, loading: false, refreshing: false, context: null, customerName,
           panel: this.data.signing && !this.data.ready && !this.data.signatureDirty ? 'payment' : this.data.panel,
           creating: true, drafting: false, draftSource: keep ? this.data.draftSource : quote ? 0 : savedDraft?.revision || 0,
           quoteSource: keep ? this.data.quoteSource : quoteTotal ? (quote ? '所选报价 ¥' : '第 06 步正式报价 ¥') + model.money(quoteTotal) : '',
-          editing: true, form, summary: model.preview(form), dirty: keep, conflict: false });
+          editing: !planChoice, form, summary: model.preview(form), dirty: keep && this.data.dirty, conflict: false });
       }
       if ((this._openHistory || this.data.showHistory) && this.contractId) { this._openHistory = false; this.setData({ showHistory: true }); this.loadHistory(); }
       return true;
@@ -185,7 +203,40 @@ Page({
       else this.setData({ loading: false, refreshing: false, ...(this.contractId ? { ready: false } : {}), error: errorText(error) });
     }
   },
+  sourceConflict(activeRows) {
+    this._pending = null; this._signatureCommand = null;
+    this.setData({ refreshing: false, uncertain: false, conflict: true, chooseContract: activeRows.length > 1,
+      error: activeRows.length > 1 ? '请选择本次办理的合同' : sourceChanged }, this.scrollToNotice);
+  },
+  async verifyQuote() {
+    const request = this._read = { scope: this._scope };
+    const current = () => this._visible && this._read === request && this.alive(request.scope);
+    this.setData({ busy: true });
+    try {
+      const result = await api.prepare(this.customerId);
+      if (!current()) return;
+      const { activeRows, basis } = planSources(result, this.quoteId, true);
+      if (activeRows.length || basis !== this._quoteBasis) return this.sourceConflict(activeRows);
+      return true;
+    } catch (error) {
+      if (!current()) return;
+      if (revoked(error)) return this.clear(errorText(error));
+      this.setData({ error: errorText(error) }, this.scrollToNotice);
+    } finally {
+      if (this.alive(request.scope)) this.setData({ busy: false });
+    }
+  },
+  choosePlan(event) {
+    const choice = this.data.planChoice, plan = event.currentTarget.dataset.plan;
+    if (!choice || !this._visible || !this.alive() || !['draft', 'standard'].includes(plan)) return;
+    const useDraft = plan === 'draft';
+    if (useDraft && !choice.sameTotal) return;
+    const form = useDraft ? this.data.form : model.initial(choice.totalCents, true);
+    this.setData({ planChoice: null, ready: true, editing: true, draftSource: useDraft ? choice.revision : 0,
+      form, summary: model.preview(form), stageIndex: 0, panel: 'payment' }, this.scrollToNotice);
+  },
   displayContract(context, keep) {
+    this._quoteBasis = null;
     if (!context.canEdit) this._pending = null;
     const form = keep ? this.data.form : clone(context.form);
     const keepEvidence = keep || this._keepEvidence && context.status === 'WAIT_SIGN';
@@ -203,7 +254,7 @@ Page({
       uncertain: !!this._pending && this.data.uncertain, conflict: keep && this._baseRevision !== context.revision });
   },
   editable() { return this._visible && this.data.ready && this.alive() && this.data.editing && (this.data.creating || this.data.context?.canEdit)
-    && !this._picking && !this.data.busy && !this.data.uploading && !this.data.uncertain && !this.data.conflict; },
+    && !(this._quoteBasis && this.data.refreshing) && !this._picking && !this.data.busy && !this.data.uploading && !this.data.uncertain && !this.data.conflict; },
   setForm(form) { this.setData({ form, summary: model.preview(form), dirty: true, invalidField: '', stageIndex: Math.min(this.data.stageIndex, Math.max(0, form.rows.length - 1)), error: '' }); },
   startEdit() {
     if (!this._visible || !this.data.ready || !this.alive() || !this.data.context?.canEdit || this.data.busy || this.data.uncertain) return;
@@ -467,6 +518,10 @@ Page({
     const cmd = this._signatureCommand;
     if (!cmd || this.data.busy || !this._visible || !this.alive(cmd.scope)) return;
     const current = () => this._signatureCommand === cmd && this.alive(cmd.scope);
+    if (this._quoteBasis && !cmd.contractId && !await this.verifyQuote()) {
+      if (current() && !this.data.uncertain) this._signatureCommand = null;
+      return;
+    }
     this._read = null; this._originalPreview = null;
     this.setData({ busy: true, uncertain: false, error: '' });
     try {
@@ -578,6 +633,10 @@ Page({
     if (this._signatureCommand) return this.runSignature();
     const command = this._pending;
     if (!command || this.data.busy || !this._visible || !this.alive(command.scope)) return;
+    if (this._quoteBasis && !command.contractId && !await this.verifyQuote()) {
+      if (this._pending === command && !this.data.uncertain) this._pending = null;
+      return;
+    }
     if (command.contractId && this.data.uncertain) {
       if (this.data.refreshing || !await this.load() || this._pending !== command || !this._visible
           || !this.alive(command.scope) || !this.data.context?.canEdit) return;
