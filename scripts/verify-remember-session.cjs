@@ -291,7 +291,7 @@ function creationHome(transport, expires = expired()) {
   return { env, page };
 }
 
-test('缓存业务岗冷启动：首次任职复核完成前没有创作按钮，成功后同岗热切不再闪出骨架', async () => {
+test('业务岗主动打开创作页：首次任职复核完成前没有创作按钮，成功后同岗热切不再闪出骨架', async () => {
   const first = deferred(), second = deferred();
   let count = 0;
   const { page } = creationHome(() => ++count === 1 ? first.promise : second.promise, future());
