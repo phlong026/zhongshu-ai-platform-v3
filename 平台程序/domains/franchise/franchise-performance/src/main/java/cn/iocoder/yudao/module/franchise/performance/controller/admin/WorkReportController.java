@@ -5,6 +5,7 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import cn.iocoder.yudao.module.franchise.org.FranchiseRoles;
 import cn.iocoder.yudao.module.franchise.performance.PerformancePermissions;
+import cn.iocoder.yudao.module.franchise.performance.report.WorkReportPeriod;
 import cn.iocoder.yudao.module.franchise.performance.report.WorkReportSnapshotService;
 import cn.iocoder.yudao.module.platform.authz.CurrentPost;
 import cn.iocoder.yudao.module.platform.org.PostSnapshot;
@@ -110,11 +111,13 @@ public class WorkReportController {
         if (tenantId == null || tenantId <= 0) {
             throw new ServiceException(403, "租户上下文缺失");
         }
-        return success(reports.generateSnapshot(
-                tenantId,
-                actor.orgId(),
-                str(body.get("line")),
-                str(body.get("reportType")),
-                str(body.get("periodKey"))));
+        var period = WorkReportPeriod.resolve(str(body.get("reportType")), str(body.get("periodKey")), WorkReportPeriod.today());
+        var snapshot = reports.generateSnapshot(tenantId, actor.orgId(), str(body.get("line")),
+                period.reportType(), period.periodKey());
+        // The snapshot transaction is committed here: replays and concurrent line repairs can complete the batch.
+        if (period.monthlyDigestDue(WorkReportPeriod.now())) {
+            reports.repairMissingMonthlyBossDigest(tenantId, actor.orgId(), period.periodKey());
+        }
+        return success(snapshot);
     }
 }

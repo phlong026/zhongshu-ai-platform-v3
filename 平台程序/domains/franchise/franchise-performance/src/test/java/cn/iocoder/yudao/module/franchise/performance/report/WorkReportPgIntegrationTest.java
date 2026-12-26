@@ -10,12 +10,19 @@ import jakarta.annotation.Resource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -363,6 +370,238 @@ class WorkReportPgIntegrationTest extends FranchisePgIntegrationTest {
         // Also verify storeA active store listing finds storeA/storeB cleanly
         assertThat(reports.listActiveStores()).extracting(WorkReportSnapshotService.StoreTarget::orgId)
                 .contains(storeA.orgId(), storeB.orgId());
+    }
+
+    @Test
+    @Transactional
+    void monthlyCompensationRestoresMissingBossDigestWithoutRepublishing() throws Exception {
+        tempSourceSchema();
+        var orgA = fixture.store().orgId();
+        var orgB = fixture.store().orgId();
+        var bossA = fixture.post(orgA, "boss", null);
+        var bossB = fixture.post(orgB, "boss", null);
+        var engineerA = fixture.post(orgA, "engineer", null);
+        TenantContextHolder.setTenantId(1L);
+        jdbc.update("INSERT INTO system_dept(id,tenant_id) VALUES (?,1),(?,1)", orgA, orgB);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'A老板'),(?,1,'B老板')",
+                bossA.userId(), bossB.userId());
+        String month = "2026-12";
+        var actual = Mockito.spy(reports);
+        Mockito.doThrow(new CannotAcquireLockException("synthetic lock contention"),
+                        new CannotAcquireLockException("contention persists on retry")).doCallRealMethod()
+                .when(actual).generateSnapshot(1, orgA, "ENG", "MONTHLY", month);
+        var scheduler = new WorkReportScheduler(actual);
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+        try (var calendar = Mockito.mockStatic(WorkReportPeriod.class, Mockito.CALLS_REAL_METHODS)) {
+            calendar.when(WorkReportPeriod::now).thenReturn(LocalDateTime.of(2027, 1, 1, 9, 0));
+            scheduler.generateBizAndEngMonthly();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_work_report_snapshot WHERE company_id=? AND period_key=? AND is_latest", Integer.class, orgA, month)).isOne();
+            Mockito.verify(actual, Mockito.times(2)).generateSnapshot(1, orgA, "ENG", "MONTHLY", month);
+            // Fresh stock changed after the first cutoff; the third-day job must not manufacture a first-day archive.
+            assertThat(reports.detail(bossA, "ENG", "MONTHLY", month)).containsEntry("status", "LIVE");
+            jdbc.update("INSERT INTO fr_eng_project(id,company_id,name,status) VALUES (999,?,'合成在建项目','IN_PROGRESS')", orgA);
+            calendar.when(WorkReportPeriod::now).thenReturn(LocalDateTime.of(2027, 1, 3, 9, 0));
+            scheduler.generateFinMonthlyAndDigest();
+            assertThat(reports.overview(bossA, "MONTHLY", month)).containsEntry("complete", false).containsEntry("mergedAt",null);
+            currentPost.use(bossA);
+            mvc.perform(get("/franchise/reports/overview").param("reportType","MONTHLY").param("periodKey",month))
+                    .andExpect(jsonPath("$.data.lines[1].line").value("ENG"))
+                    .andExpect(jsonPath("$.data.lines[1].status").value("LIVE"))
+                    .andExpect(jsonPath("$.data.lines[1].metrics[0].key").value("building"))
+                    .andExpect(jsonPath("$.data.lines[1].metrics[0].total").value(1));
+            assertThat(reports.overview(bossB, "MONTHLY", month)).containsEntry("complete", true);
+            assertThat(bossBatchCount(orgA, month)).isZero();
+            assertThat(bossBatchCount(orgB, month)).isOne();
+
+            currentPost.use(engineerA);
+            var request = Map.<String,Object>of("line", "ENG", "reportType", "MONTHLY", "periodKey", month);
+            assertThatThrownBy(() -> controller.generate(request)).isInstanceOf(ServiceException.class)
+                    .extracting("code").isEqualTo(403);
+            currentPost.use(bossA);
+            for (boolean replay : List.of(false, true)) {
+                mvc.perform(post("/franchise/reports/internal/generate").contentType("application/json")
+                                .content("{\"line\":\"ENG\",\"reportType\":\"MONTHLY\",\"periodKey\":\"2026-12\"}"))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.replayed").value(replay));
+                mvc.perform(get("/franchise/reports/overview").param("reportType","MONTHLY").param("periodKey",month))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.data.complete").value(true));
+                assertThat(bossBatchCount(orgB, month)).isOne();
+                assertThat(bossBatchCount(orgA, month)).isOne();
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_work_report_snapshot WHERE company_id=? AND period_key=? AND line='ENG'", Integer.class, orgA, month)).isOne();
+            }
+        }
+    }
+
+    @Test
+    @Transactional
+    void monthlyLocksRetryInTheSameRunWhilePermanentErrorsDoNot() {
+        tempSourceSchema();
+        long retryStore = fixture.store().orgId();
+        long healthyStore = fixture.store().orgId();
+        long invalidStore = fixture.store().orgId();
+        TenantContextHolder.setTenantId(1L);
+        jdbc.update("INSERT INTO system_dept(id,tenant_id) VALUES (?,1),(?,1),(?,1)", retryStore, healthyStore, invalidStore);
+        // A sequence survives rollback: count real INSERT attempts, not just mocked service calls.
+        jdbc.execute("CREATE TEMP SEQUENCE monthly_lock_attempt");
+        jdbc.execute("CREATE TEMP SEQUENCE monthly_invalid_attempt");
+        jdbc.execute("""
+                CREATE FUNCTION pg_temp.monthly_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.line='ENG' AND NEW.report_type='MONTHLY' AND NEW.period_key='2026-12' THEN
+                        IF NEW.company_id=%d THEN
+                            IF nextval('pg_temp.monthly_lock_attempt')=1 THEN
+                                RAISE EXCEPTION 'synthetic lock contention' USING ERRCODE='55P03';
+                            END IF;
+                        ELSIF NEW.company_id=%d THEN
+                            PERFORM nextval('pg_temp.monthly_invalid_attempt');
+                            RAISE EXCEPTION 'synthetic constraint violation' USING ERRCODE='23514';
+                        END IF;
+                    END IF;
+                    RETURN NEW;
+                END; $$
+                """.formatted(retryStore, invalidStore));
+        jdbc.execute("CREATE TRIGGER monthly_fault BEFORE INSERT ON fr_work_report_snapshot FOR EACH ROW EXECUTE FUNCTION pg_temp.monthly_fault()");
+        // Each real service call needs its own rollback boundary inside this transactional fixture.
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+        var jobs = Mockito.spy(reports);
+        Mockito.doAnswer(call -> tx.execute(status -> reports.generateSnapshot(call.getArgument(0, Long.class),
+                call.getArgument(1, Long.class), call.getArgument(2, String.class), call.getArgument(3, String.class),
+                call.getArgument(4, String.class)))).when(jobs).generateSnapshot(Mockito.anyLong(), Mockito.anyLong(),
+                Mockito.anyString(), Mockito.anyString(), Mockito.anyString());
+        try (var calendar = Mockito.mockStatic(WorkReportPeriod.class, Mockito.CALLS_REAL_METHODS)) {
+            calendar.when(WorkReportPeriod::now).thenReturn(LocalDateTime.of(2027, 1, 1, 9, 0));
+            new WorkReportScheduler(jobs).generateBizAndEngMonthly();
+            assertThat(jdbc.queryForObject("SELECT last_value FROM pg_temp.monthly_lock_attempt", Long.class)).isEqualTo(2L);
+            assertThat(jdbc.queryForObject("SELECT last_value FROM pg_temp.monthly_invalid_attempt", Long.class)).isOne();
+            Mockito.verify(jobs).generateSnapshot(1, healthyStore, "ENG", "MONTHLY", "2026-12");
+            for (long org : List.of(retryStore, healthyStore)) {
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_work_report_snapshot WHERE company_id=? AND period_key='2026-12' AND version=1",
+                        Integer.class, org)).isEqualTo(2);
+                assertThat(bossBatchCount(org, "2026-12")).isZero();
+            }
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_work_report_snapshot WHERE company_id=? AND period_key='2026-12'",
+                    Integer.class, invalidStore)).isOne();
+        }
+    }
+
+    @Test
+    @Transactional
+    void manualMonthlyDigestIsNotReleasedBeforeScheduledTimeAndCanHealOnReplay() {
+        tempSourceSchema();
+        var org = fixture.store().orgId();
+        var boss = fixture.post(org,"boss",null);
+        currentPost.use(boss);
+        TenantContextHolder.setTenantId(1L);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试老板')", boss.userId());
+        try (var calendar = Mockito.mockStatic(WorkReportPeriod.class, Mockito.CALLS_REAL_METHODS)) {
+            calendar.when(WorkReportPeriod::now).thenReturn(LocalDateTime.of(2027, 1, 3, 8, 59, 59));
+            for (String line : List.of("BIZ","ENG","FIN")) {
+                controller.generate(Map.of("line",line,"reportType","MONTHLY","periodKey","2026-12"));
+            }
+            assertThat(reports.overview(boss,"MONTHLY","2026-12")).containsEntry("complete",true);
+            assertThat(bossBatchCount(org,"2026-12")).isZero();
+            calendar.when(WorkReportPeriod::now).thenReturn(LocalDateTime.of(2027, 1, 3, 9, 0));
+            for (int i=0; i<2; i++) {
+                assertThat(controller.generate(Map.of("line","FIN","reportType","MONTHLY","periodKey","2026-12")).getData())
+                        .containsEntry("replayed",true).containsEntry("version",1);
+                assertThat(bossBatchCount(org,"2026-12")).isOne();
+            }
+        }
+    }
+
+    @Test
+    @Transactional
+    void manualCompensationThatCrossesNineRechecksTimeAfterArchiving() {
+        tempSourceSchema();
+        long org = fixture.store().orgId();
+        var boss = fixture.post(org, "boss", null);
+        currentPost.use(boss);
+        TenantContextHolder.setTenantId(1L);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'测试老板')", boss.userId());
+        var before = LocalDateTime.of(2027, 1, 3, 8, 59, 59);
+        var after = before.plusSeconds(2);
+        var actual = Mockito.spy(reports);
+        ReflectionTestUtils.setField(controller, "reports", actual);
+        var clock = new java.util.concurrent.atomic.AtomicReference<>(before);
+        try (var calendar = Mockito.mockStatic(WorkReportPeriod.class, Mockito.CALLS_REAL_METHODS)) {
+            calendar.when(WorkReportPeriod::now).thenAnswer(ignored -> clock.get());
+            reports.generateSnapshot(1, org, "BIZ", "MONTHLY", "2026-12");
+            Mockito.doAnswer(call -> {
+                clock.set(after);
+                // Finance and the scheduled digest finish before the manual engineering snapshot commits.
+                reports.generateSnapshot(1, org, "FIN", "MONTHLY", "2026-12");
+                assertThat(reports.deliverBossDigest(1, org, "MONTHLY", "2026-12")).isZero();
+                return call.callRealMethod();
+            }).when(actual).generateSnapshot(1, org, "ENG", "MONTHLY", "2026-12");
+            controller.generate(Map.of("line", "ENG", "reportType", "MONTHLY", "periodKey", "2026-12"));
+            assertThat(bossBatchCount(org, "2026-12")).isOne();
+        }
+    }
+
+    @Test
+    @Transactional
+    void replayDoesNotExtendAnAlreadyDeliveredMonthlyBatchToANewBoss() {
+        tempSourceSchema();
+        long org = fixture.store().orgId();
+        var first = fixture.post(org, "boss", null);
+        var coOwner = fixture.post(org, "owner", null);
+        TenantContextHolder.setTenantId(1L);
+        currentPost.use(first);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'老板甲'),(?,1,'负责人乙')",
+                first.userId(), coOwner.userId());
+        String key = "2026-12";
+        var now = LocalDateTime.of(2027, 1, 4, 10, 0);
+        try (var calendar = Mockito.mockStatic(WorkReportPeriod.class, Mockito.CALLS_REAL_METHODS)) {
+            calendar.when(WorkReportPeriod::now).thenReturn(now);
+            for (String line : List.of("BIZ","ENG","FIN")) {
+                reports.generateSnapshot(1, org, line, "MONTHLY", key);
+            }
+            assertThat(reports.deliverBossDigest(1, org, "MONTHLY", key)).isEqualTo(2);
+            jdbc.update("UPDATE system_users SET status=1 WHERE id IN (?,?)", first.userId(), coOwner.userId());
+            var newBoss = fixture.post(org, "boss", null);
+            jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'新老板')", newBoss.userId());
+            currentPost.use(newBoss);
+            assertThat(controller.generate(Map.of("line","ENG","reportType","MONTHLY","periodKey",key)).getData())
+                    .containsEntry("replayed",true);
+            assertThat(bossBatchCount(org, key)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM fr_work_report_delivery WHERE company_id=? AND batch_key=? AND receiver_user_id=?",
+                    Integer.class, org, org + ":MONTHLY:" + key + ":BOSS", newBoss.userId())).isZero();
+        }
+    }
+
+    @Test
+    @Transactional
+    void failedSubscriptionRowRollsBackTheWorkbenchReceiptBeforeAnIdempotentRepair() {
+        tempSourceSchema();
+        long org = fixture.store().orgId();
+        var boss = fixture.post(org, "boss", null);
+        TenantContextHolder.setTenantId(1L);
+        currentPost.use(boss);
+        jdbc.update("INSERT INTO system_users(id,tenant_id,nickname) VALUES (?,1,'老板')", boss.userId());
+        var now = LocalDateTime.of(2027, 1, 3, 9, 1);
+        try (var calendar = Mockito.mockStatic(WorkReportPeriod.class, Mockito.CALLS_REAL_METHODS)) {
+            calendar.when(WorkReportPeriod::now).thenReturn(now);
+            for (var line : List.of("BIZ", "ENG", "FIN")) {
+                reports.generateSnapshot(1, org, line, "MONTHLY", "2026-12");
+            }
+            // The second insert fails after WORKBENCH was written. Use a savepoint to observe the rollback in this test.
+            jdbc.execute("ALTER TABLE fr_work_report_delivery ADD CONSTRAINT test_block_second_channel " +
+                    "CHECK (batch_key NOT LIKE '%:BOSS' OR channel <> 'SUBSCRIBE_MSG') NOT VALID");
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
+            tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> reports.repairMissingMonthlyBossDigest(1, org, "2026-12")))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(bossBatchCount(org, "2026-12")).isZero();
+            jdbc.execute("ALTER TABLE fr_work_report_delivery DROP CONSTRAINT test_block_second_channel");
+            assertThat(controller.generate(Map.of("line","ENG","reportType","MONTHLY","periodKey","2026-12")).getData())
+                    .containsEntry("replayed",true).containsEntry("version",1);
+            assertThat(bossBatchCount(org, "2026-12")).isOne();
+        }
+    }
+
+    private int bossBatchCount(long org, String key) {
+        return jdbc.queryForObject("SELECT count(*) FROM fr_work_report_delivery WHERE company_id=? AND batch_key=? AND channel='WORKBENCH'",
+                Integer.class, org, org + ":MONTHLY:" + key + ":BOSS");
     }
 
     private void tempSourceSchema() { tempSourceSchema(jdbc); }
