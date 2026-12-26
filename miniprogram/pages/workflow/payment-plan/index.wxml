@@ -1,6 +1,23 @@
 <view class="plan-page {{signing?'sign-page':''}}">
   <business-header title="{{signing?'合同签约':drafting?'付款草案':creating?'新建合同':'付款计划'}}" />
-  <view wx:if="{{!ready}}" class="plan-empty"><text>{{loading?'正在加载付款计划…':error||'付款计划暂不可用'}}</text><view wx:if="{{!loading}}" class="plan-actions"><button wx:if="{{chooseContract}}" class="plan-secondary" bindtap="chooseContract">选择合同</button><button wx:else class="plan-secondary" bindtap="load">重新加载</button><button class="plan-secondary" bindtap="chooseIdentity">登录／切换身份</button></view></view>
+  <view wx:if="{{planChoice}}" class="plan-body">
+    <view class="plan-card plan-summary">
+      <view class="plan-heading"><text>{{customerName}}</text><text class="plan-badge">核对分期</text></view>
+      <view class="plan-fact"><text>{{quoteSource}}</text></view>
+      <text class="plan-muted">报价 #{{planChoice.id}} {{planChoice.version}}</text>
+    </view>
+    <view class="plan-card plan-summary">
+      <view class="plan-heading"><text>付款草案 V{{planChoice.revision}}</text><text>{{form.rows.length}}期</text></view>
+      <view class="plan-fact"><text>草案总额</text><text>¥{{form.total}}</text></view>
+      <view wx:for="{{summary.rows}}" wx:key="key" class="plan-fact"><text>{{item.number}} · {{item.label}} {{item.dueDate}}</text><text>¥{{item.amountText}}</text></view>
+      <text class="plan-muted">{{planChoice.sameTotal?'请确认这份草案适用于所选报价。选好后仍可调整，原草案不变。':'报价和草案总额不同，请按所选报价重新分期，或返回核对报价。原草案不变。'}}</text>
+      <view class="plan-actions">
+        <button wx:if="{{planChoice.sameTotal}}" class="plan-primary" data-plan="draft" bindtap="choosePlan">沿用草案分期</button>
+        <button class="plan-secondary" data-plan="standard" bindtap="choosePlan">使用默认三期</button>
+      </view>
+    </view>
+  </view>
+  <view wx:elif="{{!ready}}" class="plan-empty"><text>{{loading?'正在加载付款计划…':error||'付款计划暂不可用'}}</text><view wx:if="{{!loading}}" class="plan-actions"><button wx:if="{{chooseContract}}" class="plan-secondary" bindtap="chooseContract">选择合同</button><button wx:else class="plan-secondary" bindtap="load">重新加载</button><button class="plan-secondary" bindtap="chooseIdentity">登录／切换身份</button></view></view>
   <view wx:else class="plan-body {{editing&&(signing||drafting)&&summary.simple&&(!signing||panel==='payment')?'plan-compact':''}}">
     <view class="plan-card plan-summary">
       <view class="plan-heading"><text>{{customerName||(signing?'07 合同签约':drafting?'客户付款草案':'合同付款计划')}}</text><text class="plan-badge">{{conflict?'待核对':creating?'待签合同':context.statusLabel}}</text></view>
@@ -12,6 +29,7 @@
     <view wx:if="{{(error&&!invalidField)||uncertain||conflict}}" class="plan-error" role="alert">
       <text>{{error||(uncertain?'保存结果尚未确认，请重试核对。':'付款约定已有更新，请核对最新版本。')}}</text>
       <button wx:if="{{uncertain}}" class="plan-link" bindtap="runPending" disabled="{{busy}}" loading="{{busy}}">重试核对</button>
+      <button wx:elif="{{conflict&&chooseContract}}" class="plan-link" bindtap="chooseContract">选择合同</button>
       <button wx:elif="{{conflict&&!busy}}" class="plan-link" bindtap="reloadLatest">载入最新</button>
     </view>
     <view wx:if="{{showHistory}}" class="plan-card">

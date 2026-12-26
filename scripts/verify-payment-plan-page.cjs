@@ -487,6 +487,158 @@ test('草案API使用独立GET/PUT与原幂等键，不发送合同命令', asyn
 });
 
 const signingRoute = { mode: 'sign', customerId: '42' };
+
+function quoteAndDraft() {
+  const quote = { id: '81', customerId: '42', customerName: '本店客户', totalCents: '120000000', priceVersion: '客户报价 B' };
+  const draft = { customerId: '42', revision: 3, totalCents: 120000000, note: '付款约定', stages:
+    ['ON_SIGN', 'ON_START', 'ON_TOPPING', 'ON_FINISH'].map((trigger, i) => ({
+      trigger, sequence: i + 1, label: ['合同签约', '工程开工', '主体封顶', '整房交付'][i],
+      amountCents: [24000000, 12000000, 48000000, 36000000][i], ratioBps: [2000, 1000, 4000, 3000][i]
+    })) };
+  const source = { contracts: [], requirements: [{ id: '31' }], quotes: [{ ...quote, id: '82', priceVersion: '客户报价 A' }, quote], draft };
+  const h = harness({ role: 'sales', route: { ...signingRoute, quoteId: '81' }, api: {
+    prepare: async () => source,
+    create: async body => {
+      h.state.contract = { ...h.state.contract, totalCents: body.totalCents, revision: 1 };
+      h.state.stages = body.paymentStages.map((row, i) => ({ ...row, stageId: String(100 + i), sequence: i + 1,
+        amountCents: row.amountCents ?? model.ratioAmount(body.totalCents, row.ratioBps) }));
+      return { contractId: '91', revision: 1, confirmedRevision: 1, status: 'WAIT_SIGN' };
+    }
+  } });
+  const choose = plan => h.page.choosePlan(tap({ plan }));
+  const text = () => h.nodes().map(n => n.text || '').join('');
+  return { h, p: h.page, source, quote, draft, choose, text };
+}
+
+test('用这份报价先核对同额草案，沿用四期并保存重进，不重建、不改草案', async () => {
+  const { h, p, draft, choose, text } = quoteAndDraft(), before = copy(draft);
+  await h.open();
+  assert.equal(p.data.form.rows.length, 4, '四期草案不能初始化为三期');
+  assert.match(text(), /客户报价 B/); assert.doesNotMatch(text(), /客户报价 A/);
+  assert.match(text(), /付款草案 V3/); assert.match(text(), /工程开工/);
+  assert.match(text(), /沿用草案分期/); assert.match(text(), /使用默认三期/);
+  await p.nextStep(); await p.submit(); await p.submitSignature();
+  assert.equal(h.callsFor('create').length, 0); assert.equal(h.callsFor('sign').length, 0);
+  choose('draft'); p.onHide(); await h.open();
+  assert.equal(p.data.draftSource, 3); assert.equal(p.data.form.reason, '');
+  assert.equal(p.data.panel, 'payment'); assert.equal(p.data.dirty, false);
+  assert.deepEqual(p.data.summary.rows.map(r => r.amountCents), draft.stages.map(r => r.amountCents));
+  await p.nextStep();
+  const body = h.callsFor('create')[0].args[0];
+  assert.deepEqual([body.customerId, body.requirementId, body.totalCents], ['42', '31', 120000000]);
+  assert.deepEqual(body.paymentStages.map(r => [r.stageId, r.trigger, r.ratioBps]),
+    draft.stages.map(r => [null, r.trigger, r.ratioBps]));
+  assert.equal(body.paymentStages[3].afterDelivery, true);
+  assert.equal(p.data.panel, 'signature'); assert.equal(p.contractId, '91');
+  p.onHide(); await h.open(); await p.nextStep();
+  assert.equal(p.data.context.contractId, '91');
+  assert.deepEqual(p.data.summary.rows.map(r => r.amountCents), draft.stages.map(r => r.amountCents));
+  assert.equal(h.callsFor('create').length, 1); assert.equal(h.callsFor('save').length, 0);
+  assert.equal(h.callsFor('saveDraft').length, 0); assert.deepEqual(draft, before);
+});
+
+test('用这份报价尚未选择时回页展示新版本，已选择后不静默替换或复用过期草案', async () => {
+  const { h, p, draft, choose, text } = quoteAndDraft();
+  await h.open(); p.onHide(); draft.revision++; await h.open();
+  assert.match(text(), /付款草案 V4/); choose('draft');
+  p.onHide(); draft.revision++; await h.open();
+  assert.equal(p.data.conflict, true); assert.equal(p.data.draftSource, 4);
+  await p.nextStep(); assert.equal(h.callsFor('create').length, 0);
+  await p.reloadLatest(); assert.match(text(), /付款草案 V5/);
+  choose('standard'); p.onHide(); await h.open();
+  assert.equal(p.data.draftSource, 0); assert.equal(p.data.form.rows.length, 3);
+});
+
+test('用这份报价按金额沿用保留日期及交付条件，默认三期只能明确选用', async () => {
+  for (const plan of ['draft', 'standard']) {
+    const { h, p, draft, choose } = quoteAndDraft();
+    draft.stages.forEach(row => { delete row.ratioBps; });
+    Object.assign(draft.stages[1], { label: '约定日', trigger: 'DATE', dueDate: '2027-02-03', afterDelivery: true });
+    await h.open(); choose(plan); await p.nextStep();
+    const rows = h.callsFor('create')[0].args[0].paymentStages;
+    if (plan === 'draft') {
+      assert.deepEqual(rows.map(r => r.amountCents), draft.stages.map(r => r.amountCents));
+      assert.deepEqual([rows[1].label, rows[1].trigger, rows[1].dueDate, rows[1].afterDelivery], ['约定日', 'DATE', '2027-02-03', true]);
+    } else assert.deepEqual(rows.map(r => r.ratioBps), [3000, 4000, 3000]);
+    assert.equal(p.data.panel, 'signature'); assert.equal(h.callsFor('saveDraft').length, 0);
+  }
+});
+
+test('用这份报价遇到金额不符、客户不符或已有合同时不套用草案', async () => {
+  const { h, p, quote, choose, text } = quoteAndDraft();
+  quote.totalCents = 110000000; await h.open();
+  assert.match(text(), /1100000\.00/); assert.match(text(), /1200000\.00/); assert.doesNotMatch(text(), /沿用草案分期/);
+  choose('draft'); await p.nextStep(); assert.equal(h.callsFor('create').length, 0);
+  choose('standard'); assert.equal(p.data.form.total, '1100000.00'); assert.equal(p.data.draftSource, 0);
+  for (const key of ['draft', 'quote']) {
+    const other = quoteAndDraft(); other[key].customerId = '43'; await other.h.open();
+    assert.equal(other.p.data.ready, false); assert.doesNotMatch(other.text(), /沿用草案分期/);
+    await other.p.nextStep(); assert.equal(other.h.callsFor('create').length, 0);
+  }
+  const active = quoteAndDraft(); active.source.contracts = [active.h.state]; await active.h.open();
+  assert.equal(active.p.contractId, '91'); assert.equal(active.p.data.form.rows.length, 2);
+  assert.doesNotMatch(active.text(), /沿用草案分期/); assert.equal(active.h.callsFor('create').length, 0);
+});
+
+test('用这份报价建单超时后冻结原请求，重试前发现草案更新或已有合同不重发不签约', async () => {
+  for (const change of ['draft', 'contract', 'unchanged']) {
+    const { h, p, draft, source, choose } = quoteAndDraft();
+    await h.open(); choose('draft');
+    const create = h.overrides.create;
+    h.overrides.create = async () => { throw { code: -1 }; };
+    if (change === 'draft') { attachSignature(h); await p.submitSignature(); }
+    else await p.nextStep();
+    assert.equal(p.data.uncertain, true);
+    if (change === 'draft') draft.revision++;
+    if (change === 'contract') source.contracts = [h.state];
+    p.onHide(); await h.open();
+    assert.ok(h.nodes().some(n => n.attrs?.bindtap === 'runPending'));
+    h.overrides.create = create; await p.runPending();
+    const creates = h.callsFor('create');
+    if (change === 'unchanged') {
+      assert.equal(creates.length, 2); assert.deepEqual(creates[0].args, creates[1].args);
+      assert.equal(p.data.panel, 'signature');
+    } else {
+      assert.equal(creates.length, 1); assert.equal(h.callsFor('sign').length, 0);
+      assert.equal(p.data.conflict, true); assert.equal(p.data.uncertain, false);
+      if (change === 'contract') { await p.reloadLatest(); assert.equal(p.contractId, '91'); }
+    }
+  }
+});
+
+test('用这份报价核对中锁定编辑，切换身份或读取失败不写，多个合同可回去选择', async () => {
+  const { h, p, choose, source } = quoteAndDraft();
+  await h.open(); choose('draft');
+  const check = deferred(); h.overrides.prepare = () => check.promise;
+  const pending = p.nextStep(); await p.nextStep();
+  const inputs = h.nodes().filter(n => n.tag === 'input');
+  assert.ok(inputs.length && inputs.every(n => n.attrs.disabled));
+  h.switchSession(); check.resolve(source); await pending;
+  assert.equal(h.callsFor('create').length, 0);
+  const retry = quoteAndDraft(); await retry.h.open(); retry.choose('draft');
+  retry.h.overrides.prepare = async () => { throw { code: -1, msg: '读取失败' }; };
+  await retry.p.nextStep(); assert.equal(retry.h.callsFor('create').length, 0);
+  assert.equal(retry.p.editable(), true); assert.equal(retry.p.data.form.rows.length, 4);
+  retry.h.overrides.prepare = async () => ({ ...retry.source, contracts: [retry.h.state, plan()] });
+  await retry.p.load(); assert.ok(retry.h.nodes().some(n => n.attrs?.bindtap === 'chooseContract'));
+  await retry.p.nextStep(); assert.equal(retry.h.callsFor('create').length, 0);
+});
+
+test('用这份报价在保存和直接签约前核对版本，变更后保留输入且零写入', async () => {
+  for (const change of ['draft', 'quote', 'contract']) {
+    const { h, p, draft, quote, source, choose } = quoteAndDraft();
+    await h.open(); choose('draft');
+    p.input(event('label', '签约首款', p.data.form.rows[0].key));
+    if (change === 'draft') draft.revision++;
+    if (change === 'quote') quote.totalCents = 130000000;
+    if (change === 'contract') source.contracts = [h.state];
+    if (change === 'quote') { attachSignature(h); await p.submitSignature(); }
+    else await p.nextStep();
+    assert.equal(p.data.conflict, true); assert.equal(p.data.form.rows[0].label, '签约首款');
+    assert.equal(h.callsFor('create').length, 0); assert.equal(h.callsFor('sign').length, 0);
+    assert.equal(h.callsFor('saveDraft').length, 0);
+  }
+});
 const previewButton = h => h.nodes().find(node => node.attrs?.bindtap === 'previewOriginal');
 const preview = h => {
   const button = previewButton(h);
