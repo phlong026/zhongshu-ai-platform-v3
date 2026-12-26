@@ -1,5 +1,6 @@
 """Check Maven source consistency and the isolated offline boot gate."""
 from pathlib import Path
+import json
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,40 @@ class MavenCacheTest(unittest.TestCase):
             for repo in repos:
                 self.assertEqual(repo.findtext("{*}releases/{*}checksumPolicy"), "fail")
                 self.assertEqual(repo.findtext("{*}snapshots/{*}enabled"), "false")
+
+    def test_only_project_and_ci_repository_sources_are_used(self):
+        for name in ("backend-ci", "paired-release"):
+            workflow = (HERE.parents[2] / f".github/workflows/{name}.yml").read_text(encoding="utf-8")
+            args, = [line for line in workflow.splitlines() if "MAVEN_ARGS" in line]
+            self.assertIn("--ignore-transitive-repositories --global-settings", args)
+            self.assertNotIn("remoteRepositoryFilter", workflow)
+            self.assertIn("!~/.m2/repository/cn/iocoder/boot/**", workflow)
+
+
+class RehearsalStartupTest(unittest.TestCase):
+    def test_only_the_api_jvm_gets_the_short_lived_compiler_option(self):
+        from api_startup import api_overlay
+        training = (HERE.parents[1] / "deploy/platform/compose.training.yaml").read_text()
+        original = ["java", "-jar", "/opt/platform/app.jar"]
+        tuned = api_overlay(training, original)
+        option, = [line for line in tuned.splitlines(keepends=True) if "entrypoint:" in line]
+        self.assertEqual(json.loads(option.split(":", 1)[1]), ["java", "-XX:TieredStopAtLevel=1", *original[1:]])
+        self.assertEqual(tuned.replace(option, ""), training)
+        for source, entry in ((tuned, original), ("services: {}", original), (training, ["java", "other.jar"])):
+            with self.subTest(entry=entry), self.assertRaises(ValueError):
+                api_overlay(source, entry)
+
+    def test_receipt_retries_stop_on_arrival_and_still_require_the_current_attempt(self):
+        workflow = (HERE.parents[2] / ".github/workflows/paired-release.yml").read_text(encoding="utf-8")
+        receipt = workflow.split("      - &receive", 1)[-1].split("      - name: Include only matching", 1)[0]
+        self.assertNotIn("sleep 180", receipt)
+        self.assertIn('[[ -s "$RUNNER_TEMP/certified/business.json" ]]', receipt)
+        self.assertEqual(receipt.count("if: env.RECEIPT_READY != 'true'"), 3)
+        self.assertEqual(receipt.count("      - *receive\n      - *pause"), 5)
+        self.assertIn("sleep 30", receipt)
+        self.assertIn("pattern: business-receipt-${{ github.run_attempt }}", receipt)
+        self.assertIn("name: business-receipt-${{ github.run_attempt }}", receipt)
+        self.assertEqual(receipt.count("digest-mismatch: error"), 2)
 
 
 class OfflineBootTest(unittest.TestCase):

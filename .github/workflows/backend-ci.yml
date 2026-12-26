@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MAVEN_ARGS: -ntp --global-settings ${{ github.workspace }}/.github/maven-ci-settings.xml
+  MAVEN_ARGS: -ntp --ignore-transitive-repositories --global-settings ${{ github.workspace }}/.github/maven-ci-settings.xml
   MAVEN_OPTS: -XX:TieredStopAtLevel=1
 
 jobs:
