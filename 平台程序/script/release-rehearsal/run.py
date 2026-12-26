@@ -131,11 +131,10 @@ def prepare_api(env, ref):
     # Only the lab copy changes, after migration. The isolated cold boot reads unpacked.
     training = deploy / "compose.training.yaml"
     expected = json.loads(compose(env, "config", "--format", "json"))
-    if "entrypoint" in expected["services"]["api"]:
-        raise ValueError("Unexpected API entrypoint override")
+    service = expected["services"]["api"]
     entry = run("docker", "image", "inspect", "--format", "{{json .Config.Entrypoint}}", ref)
-    training.write_text(api_overlay(training.read_text(), json.loads(entry)))
-    expected["services"]["api"]["entrypoint"] = API_ENTRYPOINT
+    training.write_text(api_overlay(training.read_text(), json.loads(entry), service))
+    service["entrypoint"] = API_ENTRYPOINT
     assert json.loads(compose(env, "config", "--format", "json")) == expected
 
 

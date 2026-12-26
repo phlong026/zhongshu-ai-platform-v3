@@ -43,13 +43,17 @@ class RehearsalStartupTest(unittest.TestCase):
         from api_startup import api_overlay
         training = (HERE.parents[1] / "deploy/platform/compose.training.yaml").read_text()
         original = ["java", "-jar", "/opt/platform/app.jar"]
-        tuned = api_overlay(training, original)
+        tuned = api_overlay(training, original, {})
+        self.assertEqual(api_overlay(training, original, {"entrypoint": None}), tuned)
+        for override in ([], "", ["other"]):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                api_overlay(training, original, {"entrypoint": override})
         option, = [line for line in tuned.splitlines(keepends=True) if "entrypoint:" in line]
         self.assertEqual(json.loads(option.split(":", 1)[1]), ["java", "-XX:TieredStopAtLevel=1", *original[1:]])
         self.assertEqual(tuned.replace(option, ""), training)
         for source, entry in ((tuned, original), ("services: {}", original), (training, ["java", "other.jar"])):
             with self.subTest(entry=entry), self.assertRaises(ValueError):
-                api_overlay(source, entry)
+                api_overlay(source, entry, {})
 
     def test_receipt_retries_stop_on_arrival_and_still_require_the_current_attempt(self):
         workflow = (HERE.parents[2] / ".github/workflows/paired-release.yml").read_text(encoding="utf-8")
