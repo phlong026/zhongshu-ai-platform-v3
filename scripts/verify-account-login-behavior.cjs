@@ -20,6 +20,42 @@ test('员工账号开通 API 使用独立端点并原样提交岗位边界', asy
   assert.equal(call.payload, payload);
 });
 
+test('查看平台隐私指引不勾选协议，不消耗登录动作，失败后仍能重试和返回', () => {
+  const notices = [];
+  let calls = 0;
+  const { page, wx, saved, navigated } = createPage({ wx: {
+    showToast: ({ title }) => notices.push(title),
+    login: () => assert.fail('查看指引不应登录'),
+    openPrivacyContract(options) {
+      calls++;
+      if (calls === 1) options.fail({ errMsg: 'internal failure' });
+    }
+  }, accountLoginUtils: { saveConsent: () => assert.fail('查看不代表同意') } });
+  Object.assign(page.data, { consentOpen: true, consentChecked: false, consentDocument: 'policy' });
+  page.pendingConsentAction = 'wechat';
+  page.openPrivacyGuide();
+  assert.match(notices[0], /稍后重试/);
+  page.openPrivacyGuide();
+  assert.equal(calls, 2);
+  assert.equal(notices.length, 1);
+  assert.equal(page.data.consentDocument, 'policy');
+  assert.equal(page.data.consentChecked, false);
+  assert.equal(page.pendingConsentAction, 'wechat');
+  page.backToConsent();
+  assert.equal(page.data.consentOpen, true);
+  assert.equal(page.data.consentDocument, '');
+  page.data.view = 'policy';
+  wx.openPrivacyContract = () => { throw Error('bad host'); };
+  page.openPrivacyGuide();
+  assert.match(notices[1], /稍后重试/);
+  delete wx.openPrivacyContract;
+  page.openPrivacyGuide();
+  assert.match(notices[2], /升级/);
+  assert.equal(page.data.view, 'policy');
+  assert.deepEqual(saved, []);
+  assert.deepEqual(navigated, []);
+});
+
 test('注销申请需要二次确认，取消不提交，当次重试不重复通知，展示服务端回执', async () => {
  const pending=deferred(), calls=[];
  const {page}=createPage({http:{token:()=> 'active',post:(url,body)=>{calls.push({url,body});return pending.promise;}}});

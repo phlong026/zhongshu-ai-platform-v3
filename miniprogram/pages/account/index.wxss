@@ -20,6 +20,7 @@
 .login-consent-heading{font-size:34rpx;line-height:48rpx;font-weight:600}.login-consent-links{display:flex;flex-wrap:wrap;gap:8rpx}.login-consent-links button{background:transparent;color:var(--zs-brand);font-size:28rpx;padding:8rpx 0;margin:0}
 .login-consent-check{margin:28rpx 0;font-size:27rpx;min-height:72rpx;white-space:normal}.login-consent-actions{display:flex;gap:16rpx}.login-consent-actions button{flex:1;font-size:28rpx;min-width:0}.login-consent-actions .solid[disabled]{opacity:.45}
 .login-document-scroll{height:58vh;margin:20rpx 0}.login-document-scroll .card{padding:16rpx 0;margin:0;box-shadow:none;border-radius:0}.login-document-scroll .heading{font-size:30rpx}.login-document-scroll .body-text{font-size:27rpx;line-height:42rpx}
+.login-document-scroll .row{box-sizing:border-box;padding-right:24rpx}
 
 .login-remember-row{margin-top:20rpx;justify-content:space-between}.login-remember-row .remember-account{margin:0;flex:1;text-align:left}.login-remember-row .mini-action{font-size:var(--zs-font-caption)}
 
