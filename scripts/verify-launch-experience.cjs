@@ -126,6 +126,87 @@ test('未登录访客仍然看到带图的平台首页和登录入口', () => {
 });
 
 // ---------- 冷启动流程（真实页面生命周期） ----------
+async function launchSales(role, pathName = 'pages/home/index', query = {}) {
+  await connect({ lifecycles: true });
+  const auth = require('../miniprogram/api/auth');
+  auth.saveLogin({ accessToken: 'sales-launch-fixture', userId: 9 });
+  auth.savePosts([post(role)]);
+  auth.switchPost(31);
+  const requests = [];
+  wx.request = options => requests.push(options);
+  vm.runInNewContext(read('app.js'), {
+    App: definition => Object.assign(getApp(), definition), wx, require: createRequire(path.join(MINI, 'app.js'))
+  });
+  getApp().onLaunch({ path: pathName, query });
+  wx.reLaunch({ url: '/' + pathName + '?' + new URLSearchParams(query) });
+  return async (confirmedRole = role) => {
+    const index = requests.findIndex(req => req.url.endsWith('/platform/posts/mine'));
+    assert.notEqual(index, -1, '必须复核当前任职');
+    requests.splice(index, 1)[0].success({ statusCode: 200, data: { code: 0, data: [post(confirmedRole)] } });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+}
+
+for (const role of ['sales', 'sales-lead']) {
+  test(role + ' 正常冷启动先到业务工作台，主动切换仍可打开创作', async () => {
+    const confirmPost = await launchSales(role);
+    const entry = getCurrentPages().at(-1);
+    assert.equal(entry.route, 'pages/home/index');
+    assert.ok(!flat(render(home, entry.data)).some(n => n.attrs?.bindtap === 'extract'));
+    await confirmPost();
+    assert.equal(getCurrentPages().at(-1).route, 'pages/business/index');
+    assert.notEqual(entry.data.creationStatus, 'ready');
+    wx.switchTab({ url: '/pages/home/index' });
+    await confirmPost();
+    const creation = getCurrentPages().at(-1);
+    assert.equal(creation.route, 'pages/home/index');
+    assert.ok(flat(render(home, creation.data)).some(n => n.attrs?.bindtap === 'extract'));
+  });
+}
+
+test('业务岗冷启动按服务端复核后的实际岗位进入工作台', async () => {
+  const confirmPost = await launchSales('sales');
+  await confirmPost('engineer');
+  assert.equal(getCurrentPages().at(-1).route, 'pages/build/home/index');
+});
+
+test('业务工作台跳转失败可重试，成功后复用同一个 Tab 仍能主动进入创作', async () => {
+  const confirmPost = await launchSales('sales');
+  const page = getCurrentPages().at(-1);
+  const attempts = [];
+  wx.switchTab = options => attempts.push(options);
+  await confirmPost();
+  assert.equal(attempts[0].url, '/pages/business/index');
+  attempts[0].fail();
+  assert.ok(text(render(home, page.data)).includes('点此重试'));
+  const retry = page.login();
+  await confirmPost();
+  await retry;
+  assert.equal(attempts[1].url, '/pages/business/index');
+  page.onHide();
+  attempts[1].success();
+  const open = page.onShow();
+  await confirmPost();
+  await open;
+  assert.equal(page.data.creationStatus, 'ready');
+  assert.equal(attempts.length, 2, '手动进入不能又弹回工作台');
+});
+
+test('从其他页面启动后首次点击创作不触发首页跳转', async () => {
+  const confirmPost = await launchSales('sales', 'pages/business/index');
+  wx.switchTab({ url: '/pages/home/index' });
+  await confirmPost();
+  assert.equal(getCurrentPages().at(-1).data.creationStatus, 'ready');
+});
+
+test('业务岗明确指定创作编辑器时保留入口', async () => {
+  const confirmPost = await launchSales('sales', 'pages/home/index', { editor: '1' });
+  await confirmPost();
+  const page = getCurrentPages().at(-1);
+  assert.equal(page.data.creationStatus, 'ready');
+  assert.equal(page.data.sheet, 'editor');
+});
+
 test('已登录冷启动：停留骨架 → 并行预下载落地分包 → 任职复核通过后进入工作台', async () => {
   fresh('utils/subpackage-preload.js'); // 预下载记录按进程去重，这里从全新进程状态开始
   await connect({ lifecycles: true });

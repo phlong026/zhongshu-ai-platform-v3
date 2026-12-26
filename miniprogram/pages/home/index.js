@@ -19,7 +19,7 @@ require('../../utils/sales-native-tab').register('creation', {
     if(seq!==this.__resumeSeq)return;
     if(!post){this.finishResume(seq,false);return;}
     const home=O.navigation(O.apiContext(post)).tabs[0];
-    const options={url:home.url,fail:()=>this.finishResume(seq,true)};
+    const options={url:home.url,success:()=>{this.__launchHome=false;},fail:()=>this.finishResume(seq,true)};
     // 导航命令不等于目标页显示：继续保留骨架，实际离开本页时 onHide 才清除。
     return home.native?wx.switchTab(options):wx.reLaunch(options);
    }).catch(e=>{this.finishResume(seq,!!http.token(),e?.resumeId);});

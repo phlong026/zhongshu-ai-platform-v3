@@ -15,7 +15,7 @@ function register(kind, legacy) {
     salesPage.data.creationStatus='loading';
   }
   const definitions = { sales: salesPage, legacy };
-  const active = () => sales() ? 'sales' : 'legacy';
+  const active = page => !page?.__launchHome && sales() ? 'sales' : 'legacy';
   const initial = active();
   const definition = { data: { ...legacy.data, ...salesPage.data, salesNative: initial === 'sales' } };
   const lifecycle = new Set(['onLoad', 'onShow', 'onHide', 'onUnload']);
@@ -36,7 +36,7 @@ function register(kind, legacy) {
     }
   }
   function initialize(page, options) {
-    const next = active();
+    const next = active(page);
     if (page.__nativeMode !== next) {
       if (page.__nativeMode) definitions[page.__nativeMode].onUnload?.call(page);
       // An identity change invalidates pending requests in the underlying page.
@@ -45,9 +45,17 @@ function register(kind, legacy) {
       definitions[next].onLoad?.call(page, options || {});
     }
   }
-  definition.onLoad = function(options) { this.__nativeOptions = options || {}; initialize(this, options); };
+  definition.onLoad = function(options = {}) {
+    this.__nativeOptions = options;
+    const app = kind === 'creation' && typeof getApp === 'function' && getApp()?.globalData;
+    if (app?.launchHome) {
+      app.launchHome = false;
+      this.__launchHome = sales() && !options.editor && !options.section && !options.intent && !options.focus;
+    }
+    initialize(this, options);
+  };
   definition.onShow = function show(rechecked=false) {
-    const scope=navigation.scope(), creation=kind==='creation'&&sales();
+    const scope=navigation.scope(), creation=kind==='creation'&&active(this)==='sales';
     // 只允许同一会话和岗位保留上一帧已复核的内容。诊断号仅是错误附注，不代表就绪。
     const warm=creation&&this.__nativeMode==='sales'&&this.__nativeScope===scope&&this.data.creationStatus==='ready';
     if(kind==='creation'&&!warm&&(this.data.creationStatus!=='loading'||this.data.resumeId||this.data.salesNative!==creation)){
