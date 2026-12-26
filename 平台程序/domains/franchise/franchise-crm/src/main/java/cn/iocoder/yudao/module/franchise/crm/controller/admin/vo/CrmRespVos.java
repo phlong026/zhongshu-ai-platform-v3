@@ -36,7 +36,7 @@ public interface CrmRespVos {
                     String salesStage, boolean contractSigned,
                     cn.iocoder.yudao.module.franchise.crm.workflow.CustomerWorkflowModel.Summary workflow) {
         public static Customer of(CustomerDO c) {
-            return new Customer(c.getId(), c.getName(), c.getPhone(), c.getWechat(), c.getSource(),
+            return new Customer(c.getId(), c.getName(), c.getPhone(), null, c.getSource(),
                     c.getProvince(), c.getCity(), c.getSummary(), c.getStatus(), c.getOwnerUserId(),
                     c.getNextVisitDate(), c.getLastFollowAt(), c.getRevision(), c.getCreateTime(),
                     c.getDistrict(), c.getTown(), c.getVillage(), c.getRegionCode(), c.getAddressDetail(), c.getDesignStatus(),

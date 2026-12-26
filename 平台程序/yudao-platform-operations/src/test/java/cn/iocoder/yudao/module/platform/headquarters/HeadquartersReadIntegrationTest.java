@@ -591,6 +591,23 @@ class HeadquartersReadIntegrationTest extends PlatformPgIntegrationTest {
     }
 
     @Test
+    void customerReadsAndExportsExcludeWechatFromFieldsAndSearch() {
+        String mobile = "13812345678";
+        jdbc.update("UPDATE fr_customer SET phone=?,wechat='stored-wx' WHERE id=?", mobile, customerA);
+        var phone = new Filter(null, null, mobile, "", null, null, 1, 20);
+        var rows = reads.page("customers", phone).list();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0)).containsEntry("phone", mobile).doesNotContainKey("wechat");
+        assertThat(reads.detail("customers", customerA)).containsEntry("phone", mobile).doesNotContainKey("wechat");
+        var hidden = new Filter(null, null, "stored-wx", "", null, null, 1, 20);
+        assertThat(reads.page("customers", hidden).total()).isZero();
+        assertThat(new String(exports.export("customers", phone), StandardCharsets.UTF_8))
+                .contains(mobile, "甲公司客户").doesNotContain("stored-wx");
+        assertThat(new String(exports.export("customers", hidden), StandardCharsets.UTF_8))
+                .doesNotContain("甲公司客户", mobile, "stored-wx");
+    }
+
+    @Test
     void paginationIsStableAndKeywordWildcardsRemainLiteral() {
         var first = reads.page("customers", filter(null, null, 1, 1));
         var second = reads.page("customers", filter(null, null, 2, 1));

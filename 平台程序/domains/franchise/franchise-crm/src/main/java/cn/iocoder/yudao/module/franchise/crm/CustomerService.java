@@ -77,6 +77,11 @@ public class CustomerService {
         public UpdateCommand(String name, String wechat, String province, String city, String summary) {
             this(name,wechat,province,city,summary,null,null,null,null,null);
         }
+
+        private UpdateCommand withoutWechat() {
+            return wechat == null ? this : new UpdateCommand(name, null, province, city, summary,
+                    district, town, village, regionCode, addressDetail);
+        }
     }
 
     public record SchemeCommand(String kind, String title, String payload, BigDecimal width, BigDecimal depth,
@@ -478,8 +483,10 @@ public class CustomerService {
     @Transactional(rollbackFor = Exception.class)
     public Detail update(PostSnapshot post, long customerId, UpdateCommand command, long revision, String idempotencyKey) {
         CustomerDO customer = requireWritable(post, customerId);
-        UpdateCommand input = normalize(command);
-        if (commands.replayed(post, idempotencyKey, input).isEmpty()) {
+        // 旧请求中的微信号仅用于匹配已提交的历史指纹，新命令只记录可编辑资料。
+        UpdateCommand legacy = normalize(command);
+        UpdateCommand input = legacy.withoutWechat();
+        if (commands.replayed(post, idempotencyKey, input, legacy).isEmpty()) {
             boolean provinceOrCityChanged = !Objects.equals(input.province(), customer.getProvince())
                     || !Objects.equals(input.city(), customer.getCity());
             boolean replaceAddress = provinceOrCityChanged || command.district() != null || command.town() != null
@@ -493,7 +500,6 @@ public class CustomerService {
                     || !Objects.equals(input.addressDetail(), customer.getAddressDetail()));
             Revisions.requireUpdated(customerMapper.updateByRevision(customerId, revision, u -> u
                     .set(CustomerDO::getName, input.name())
-                    .set(CustomerDO::getWechat, input.wechat())
                     .set(CustomerDO::getProvince, input.province())
                     .set(CustomerDO::getCity, input.city())
                     .set(replaceAddress, CustomerDO::getDistrict, input.district())
@@ -708,7 +714,7 @@ public class CustomerService {
         String province = StrUtil.trimToNull(c.province());
         String city = StrUtil.trimToNull(c.city());
         String summary = StrUtil.trimToNull(c.summary());
-        if (StrUtil.isBlank(name) || name.length() > 64 || tooLong(wechat, 64) || tooLong(province, 64)
+        if (StrUtil.isBlank(name) || name.length() > 64 || tooLong(province, 64)
                 || tooLong(city, 64) || tooLong(summary, 500)) {
             throw exception(CUSTOMER_INPUT_INVALID);
         }

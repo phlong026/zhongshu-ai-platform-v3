@@ -31,6 +31,8 @@
 
 客户、工程、财务分页共用参数 `brandId,companyId,keyword,status,dateFrom,dateTo,pageNo,pageSize`。日期 `YYYY-MM-DD`；页码从 1 开始，单页 1–100，默认 20。关键词按字面匹配，不把 `%`、`_` 当作用户通配符。
 
+总部客户列表和详情返回联系电话，省略 `wechat`。客户列表与导出的 `keyword` 仅匹配姓名和手机号，客户 CSV 只导出联系电话。
+
 分页统一返回 `list,total,pageNo,pageSize,readOnly`。workflow-records 沿用 R05 的 `PageResult`：`list,total`。
 
 项目详情中的 `documents`、`siteRecords` 也是上述分页对象；不可将第一页当成全部资料。现场记录附件为 `assetIds:string[]`。资料只返回文件记录 ID、名称、类型、版本、资产 ID 和可发起受控下载标志，绝不返回原始 `file_ref`、对象 key、签名 URL。历史外部链接资料显示为无受控资产引用，不直接跳转或抓取。
