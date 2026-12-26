@@ -1,5 +1,6 @@
 """Build and exercise a paired release on a disposable GitHub-hosted Linux runner."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 import base64
 import hashlib
@@ -16,6 +17,7 @@ import urllib.request
 import zipfile
 import time
 import finance_recovery as finance
+from api_startup import API_ENTRYPOINT, api_overlay
 from offline_images import verify_offline, write_offline_images
 from web_entries import verify_web_entries
 
@@ -125,11 +127,26 @@ def image(source, tag):
     return run("docker","image","inspect","--format","{{index .RepoDigests 0}}",tag)
 
 
+def prepare_api(env, ref):
+    # Only the lab copy changes, after migration. The isolated cold boot reads unpacked.
+    training = deploy / "compose.training.yaml"
+    expected = json.loads(compose(env, "config", "--format", "json"))
+    service = expected["services"]["api"]
+    entry = run("docker", "image", "inspect", "--format", "{{json .Config.Entrypoint}}", ref)
+    training.write_text(api_overlay(training.read_text(), json.loads(entry), service))
+    service["entrypoint"] = API_ENTRYPOINT
+    assert json.loads(compose(env, "config", "--format", "json")) == expected
+
+
 def confirm_running(ref):
     expected = run("docker","image","inspect","--format","{{.Id}}",ref)
-    assert run("docker","inspect","--format","{{.Image}} {{.State.Health.Status}}","zhongshu-platform-b-api-1") == expected+" healthy"
+    container = json.loads(run("docker", "inspect", "zhongshu-platform-b-api-1"))[0]
+    assert container["Image"] == expected and container["State"]["Health"]["Status"] == "healthy"
+    assert container["Config"]["Entrypoint"] == API_ENTRYPOINT
     with urllib.request.urlopen("http://127.0.0.1:48081/actuator/health/readiness",timeout=10) as response:
         assert json.load(response) == {"status":"UP"}
+    started = datetime.fromisoformat(container["State"]["StartedAt"]).timestamp()
+    logging.info("Rehearsal API ready: %s %.1fs", "previous" if ref == oldref else "candidate", time.time() - started)
 
 
 def expect_migration_failure(env, prev):
@@ -250,6 +267,7 @@ for service in ("postgres-b","redis-b"):
 compose(oldenv,"up","-d","--wait","postgres-b","redis-b")
 ops(oldenv,"migrate")
 shutil.copyfile(unpacked/"deploy/platform/compose.training.yaml", deploy/"compose.training.yaml")
+prepare_api(oldenv, oldref)
 compose(oldenv,"up","--no-start","--no-deps","--pull","never","api")
 training_root="/var/lib/platform/training-private"
 run("docker","run","--rm","--network","none","--read-only","--user","0:0",
@@ -316,6 +334,7 @@ query("INSERT INTO org_point_ledger(id,org_id,biz_key,type,available_delta,opera
 expect_migration_failure(newenv,oldref)
 query("UPDATE org_point_simulation_review SET reviewed_ledger_count=4 WHERE source_ledger_id=810;")
 ops(newenv,"migrate","--previous-api-image",oldref)
+prepare_api(newenv, ref)
 ops(newenv,"start","--previous-api-image",oldref)
 confirm_running(ref)
 check_training()

@@ -101,7 +101,7 @@ jobs:
           cp .pair-executor/平台程序/script/release-rehearsal/media_deps.py .pair-executor/平台程序/script/release-rehearsal/verify_r01.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/平台程序/deploy/platform/cloud/pack_modules.py "$RUNNER_TEMP/paired-executor-tools/"
           cp .pair-executor/.github/maven-ci-settings.xml "$RUNNER_TEMP/paired-executor-tools/"
-          printf 'MAVEN_ARGS=%s\n' "-ntp --global-settings $RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml" >> "$GITHUB_ENV"
+          printf 'MAVEN_ARGS=%s\n' "-ntp --ignore-transitive-repositories --global-settings $RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml" >> "$GITHUB_ENV"
           digest=$(sha256sum "$RUNNER_TEMP/paired-executor-tools/maven-ci-settings.xml")
           echo "MAVEN_SETTINGS_SHA=${digest%% *}" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -392,9 +392,13 @@ jobs:
         with: *media-key
       - name: Build paired release and pre-spool baseline
         run: |
+          mvn --version
           git worktree add --detach "$RUNNER_TEMP/previous" "$PREVIOUS_REV"
           mvn -B -ntp -f "$RUNNER_TEMP/previous/平台程序/pom.xml" -pl yudao-platform-server -am -Dmaven.test.skip=true package > "$RUNNER_TEMP/old-build.log" || { tail -60 "$RUNNER_TEMP/old-build.log"; exit 1; }
           mvn -B -ntp -f 平台程序/pom.xml -pl yudao-platform-server -am -Dmaven.test.skip=true package > "$RUNNER_TEMP/build.log" || { tail -60 "$RUNNER_TEMP/build.log"; exit 1; }
+          for log in "$RUNNER_TEMP/old-build.log" "$RUNNER_TEMP/build.log"; do
+            awk '/GET request .*prefixes.txt failed/ {n++} END {print FILENAME, "prefix retries:", n+0}' "$log"
+          done
           cd 平台程序/admin-ui
           npx --yes pnpm@11.19.0 install --frozen-lockfile
           sed '/^NODE_ENV=/d' .env.example > .env.layout-release
@@ -411,24 +415,38 @@ jobs:
               docker logs --tail 600 "$service" 2>&1 | grep -Ei 'Caused by:|APPLICATION FAILED|permission denied|no space left|fatal:|unhealthy|configuration.*required' | grep -Eiv 'password|secret|credential|token|jdbc:' | tail -12 || true
             fi
           done
-      # The recovery exercise normally finishes several minutes after business.
-      # A slow runner gets a second chance. A missing or corrupt receipt never passes.
-      - name: Receive this attempt's business receipt
+      # Only the Actions artifact service is needed. Keep the three-minute grace period
+      # without granting the caller actions:read or sleeping past an available receipt.
+      - &receive
+        name: Look for this attempt's business receipt
+        if: env.RECEIPT_READY != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: business-receipt-${{ github.run_attempt }}
           merge-multiple: true
           digest-mismatch: error
           path: ${{ runner.temp }}/certified
-      - name: Allow a late business runner to finish
-        id: late
+      - &pause
+        name: Wait only while the receipt is missing
+        if: env.RECEIPT_READY != 'true'
         run: |
-          if [[ ! -s "$RUNNER_TEMP/certified/business.json" ]]; then
-            echo "retry=true" >> "$GITHUB_OUTPUT"
-            sleep 180
+          if [[ -s "$RUNNER_TEMP/certified/business.json" ]]; then
+            echo "RECEIPT_READY=true" >> "$GITHUB_ENV"
+          else
+            sleep 30
           fi
+      - *receive
+      - *pause
+      - *receive
+      - *pause
+      - *receive
+      - *pause
+      - *receive
+      - *pause
+      - *receive
+      - *pause
       - name: Require the late receipt by exact name
-        if: steps.late.outputs.retry == 'true'
+        if: env.RECEIPT_READY != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: business-receipt-${{ github.run_attempt }}
