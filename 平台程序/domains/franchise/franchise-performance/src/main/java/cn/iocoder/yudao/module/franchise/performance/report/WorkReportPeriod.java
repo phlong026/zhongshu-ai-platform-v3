@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.franchise.performance.report;
 import java.time.DateTimeException;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.temporal.IsoFields;
@@ -31,7 +32,16 @@ public record WorkReportPeriod(
     private static final Pattern MONTH_PATTERN = Pattern.compile("^(\\d{4})-(0[1-9]|1[0-2])$");
 
     public static LocalDate today() {
-        return LocalDate.now(SHANGHAI);
+        return now().toLocalDate();
+    }
+
+    public static LocalDateTime now() {
+        return LocalDateTime.now(SHANGHAI);
+    }
+
+    public boolean monthlyDigestDue(LocalDateTime shanghaiNow) {
+        // Finance closes the prior month's three-line report on day 3 at 09:00.
+        return "MONTHLY".equals(reportType) && !shanghaiNow.isBefore(endDateExclusive.plusDays(2).atTime(9, 0));
     }
 
     public static String validType(String reportType) {

@@ -127,6 +127,20 @@ public class WorkReportSnapshotService {
         return out;
     }
 
+    /** A later staff change must not expand a monthly batch already sent to its original recipients. */
+    @Transactional(rollbackFor = Exception.class)
+    public void repairMissingMonthlyBossDigest(long tenantId, long orgId, String periodKey) {
+        String batchKey = orgId + ":MONTHLY:" + periodKey + ":BOSS";
+        Boolean delivered = jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM fr_work_report_delivery
+                    WHERE tenant_id=? AND company_id=? AND batch_key=?
+                      AND channel='WORKBENCH' AND delivery_status='SENT')
+                """, Boolean.class, tenantId, orgId, batchKey);
+        if (!Boolean.TRUE.equals(delivered)) {
+            deliverBossDigest(tenantId, orgId, "MONTHLY", periodKey);
+        }
+    }
+
     /** 老板三线合稿推送：同一 (org, reportType, periodKey) 仅产生 1 个 BOSS 批次键，避免重复提醒。 */
     @Transactional(rollbackFor = Exception.class)
     public int deliverBossDigest(long tenantId, long orgId, String reportType, String periodKey) {

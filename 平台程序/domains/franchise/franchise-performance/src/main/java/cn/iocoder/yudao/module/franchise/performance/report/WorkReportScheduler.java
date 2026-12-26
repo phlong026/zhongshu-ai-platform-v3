@@ -4,9 +4,12 @@ import cn.iocoder.yudao.framework.tenant.core.context.TenantContextHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.TransientDataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
@@ -90,7 +93,15 @@ public class WorkReportScheduler {
             Long prevTenant = TenantContextHolder.getTenantId();
             try {
                 TenantContextHolder.setTenantId(store.tenantId());
-                reports.generateSnapshot(store.tenantId(), store.orgId(), line, reportType, periodKey);
+                try {
+                    reports.generateSnapshot(store.tenantId(), store.orgId(), line, reportType, periodKey);
+                } catch (DataAccessException failure) {
+                    // Monthly stock is measured at this run, not reconstructed several days later.
+                    if (!"MONTHLY".equals(reportType) || !retryableSnapshotFailure(failure)) throw failure;
+                    log.warn("retrying monthly snapshot once org={} line={} period={}: {}",
+                            store.orgId(), line, periodKey, failure.getClass().getSimpleName());
+                    reports.generateSnapshot(store.tenantId(), store.orgId(), line, reportType, periodKey);
+                }
             } catch (Exception ex) {
                 log.warn("work report generation failed org={} line={} type={} period={}: {}",
                         store.orgId(), line, reportType, periodKey, ex.getMessage());
@@ -99,6 +110,12 @@ public class WorkReportScheduler {
                 else TenantContextHolder.setTenantId(prevTenant);
             }
         }
+    }
+
+    private static boolean retryableSnapshotFailure(DataAccessException failure) {
+        // The active JDBC translator may leave PostgreSQL lock_not_available uncategorized.
+        return failure instanceof TransientDataAccessException
+                || (failure.getMostSpecificCause() instanceof SQLException sql && "55P03".equals(sql.getSQLState()));
     }
 
     private void deliverDigestForAllStores(String reportType, String periodKey) {
