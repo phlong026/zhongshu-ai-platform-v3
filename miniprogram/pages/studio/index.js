@@ -50,6 +50,12 @@ const lines=text.split(/\r?\n/);
 if(!/^(?:#{1,6}\s*)?(?:\*\*)?(?:标题|title)(?:\*\*)?\s*[:：]/i.test(lines[0]))return text;
 return lines.slice(1).join('\n').trim().replace(/^(?:\*\*)?(?:口播正文|口播文案|正文)(?:\*\*)?\s*[:：](?:\*\*)?\s*/, '');
 }
+function editDraftScript(state, text) {
+  state.scriptAi = state.scriptAi && !!text.trim();
+  state.scriptAiEdited = state.scriptAi && (state.scriptAiEdited || text.trim() !== state.script.trim());
+  state.script = text;
+  state.scriptEdited = true;
+}
 const titles = { remix: '文案二创', digital: '数字人口播', tasks: '任务中心', result: '视频结果', publish: '回填发布链接', receipt:'登记发布链接', records: '发布记录', detail: '发布详情', works: '我的作品', library: '素材库', recent: '全部创作' };
 const statusInfo = {
 publishing: { label: '待登记链接', icon: 'clock', tone: 'warm', action: '补填链接' },
@@ -65,6 +71,7 @@ Page({
 data: {
 ...MaterialLibrary.data,
 resultLoading:false,resultSaving:false,resultError:'',resultUrlNote:'',resultVideoHeight:1148,
+originalAi:false, scriptAi:false, scriptAiEdited:false,
 view: 'remix', pageTitle: '', original: '', script: '', title: studio.title, rewriteMode: 0, ipIndex: 0, rewriting: false, rewritePending:false, rewriteKnown:false, rewriteIssue:'', optimizing:false, optimizationRetry:false, operationError: '',
 ipOptions: ['不指定人物'], personaOptions: [{id:'',name:'不指定人物'}], selectedPersonaId: '', requirement: '',digitalSubmitting:false,digitalRetry:false,
 taskFilter: 0, recordFilter: 0, taskTabs: ['全部', '生成中', '已完成', '异常'], recordTabs: ['全部', '进行中', '已发布', '异常'],
@@ -84,7 +91,7 @@ const view = titles[options.view] ? options.view : 'remix';
 this.options = options;
 if(view==='tasks')this.__taskFollow=String(options.follow||'');
 const state = studio.read();
-this.setData({ view, pageTitle: titles[view], original: state.original, script: state.script, scriptShort: state.script.split('\n').slice(0, 2).join('\n'), title: view==='publish'&&options.work?'':state.title, taskId: options.task || '', recordId: options.record || '', workId: options.work || '' });
+this.setData({ originalAi: state.originalAi, scriptAi: state.scriptAi, scriptAiEdited: state.scriptAiEdited, view, pageTitle: titles[view], original: state.original, script: state.script, scriptShort: state.script.split('\n').slice(0, 2).join('\n'), title: view==='publish'&&options.work?'':state.title, taskId: options.task || '', recordId: options.record || '', workId: options.work || '' });
 if(view==='library'&&options.select)this.materialPickerInit(options.select);
 if(view==='digital')this.restoreDigitalAttempt();
 if (view === 'result' && options.task) {
@@ -155,7 +162,7 @@ refreshData() {
 if (http.token()) { // 仅在线路径：任务中心走后端列表；不装配本地演示 tasks/records/works
 if (['remix', 'digital'].includes(this.data.view)) { // 编辑器文案（草稿暂存键）仍回显
 const state = studio.read();
-this.setData({ title: state.title, original: state.original, script: state.script, scriptShort: state.script.split('\n').slice(0, 2).join('\n'), scriptLength: state.script.length, estimatedSeconds: Math.ceil(state.script.replace(/\s/g, '').length / 4), extraction: state.extraction || null, rewriteVersion: (state.rewriteHistory[state.rewriteHistory.length - 1] || {}).version || 0, optimizationRetry:!!state.optimizationAttempt });
+this.setData({ originalAi: state.originalAi, scriptAi: state.scriptAi, scriptAiEdited: state.scriptAiEdited, title: state.title, original: state.original, script: state.script, scriptShort: state.script.split('\n').slice(0, 2).join('\n'), scriptLength: state.script.length, estimatedSeconds: Math.ceil(state.script.replace(/\s/g, '').length / 4), extraction: state.extraction || null, rewriteVersion: (state.rewriteHistory[state.rewriteHistory.length - 1] || {}).version || 0, optimizationRetry:!!state.optimizationAttempt });
 }
 if (this.data.view === 'remix'&&!this.data.rewriting)this.restoreRewritePending();
 if (this.data.view === 'library') return this.materialInit();
@@ -241,6 +248,7 @@ syncApiWorks() {
       const parsed = typeof row.revision === 'string' && /^\d+$/.test(row.revision) ? Number(row.revision) : row.revision;
       const revision = Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
       works.push({id:String(id), taskId:row.taskId == null || String(row.taskId) === '0' ? '' : String(row.taskId),
+        aiGenerated: !!row.taskId && String(row.taskId) !== '0' && (kind === 'ai' || kind === 'digital'),
         title:String(row.title || '未命名作品'), kind, status:String(row.status || 'draft'), image:studio.imageFor({kind}),
         revision, canManage:row.canManage === true && revision !== null});
     }
@@ -450,24 +458,26 @@ this.setData({personaOptions:options,ipOptions:options.map(p=>p.name),ipIndex:Ma
 },
 openCharacters() { wx.navigateTo({url:'/pages/studio/characters/index'}); },
 inputRequirement(e) { this.setData({ requirement: e.detail.value, operationError: '' }); },
-inputOriginal(e) { const state=studio.read();state.original=String(e.detail.value||'');state.script='';state.rewriteHistory=[];delete state.extraction;studio.write(state);this.setData({original:state.original,script:'',scriptShort:'',scriptLength:0,estimatedSeconds:0,rewriteVersion:0,operationError:'',extraction:null}); },
+inputOriginal(e) { const state=studio.read();state.original=String(e.detail.value||'');state.script='';state.originalAi=false;state.scriptAi=false;state.scriptAiEdited=false;state.rewriteHistory=[];delete state.extraction;studio.write(state);this.setData({originalAi:false,scriptAi:false,scriptAiEdited:false,original:state.original,script:'',scriptShort:'',scriptLength:0,estimatedSeconds:0,rewriteVersion:0,operationError:'',extraction:null}); },
 inputCustomIp(e) { this.setData({ customIp: e.detail.value }); },
+saveRewrittenDraft(state) {
+const key=studio.scopedKey(require('../../utils/storage-keys').creationDraft),draft=wx.getStorageSync(key);
+if(draft&&draft.text===state.original)wx.setStorageSync(key,{...draft,rewrittenText:state.script,scriptAi:state.scriptAi,scriptAiEdited:state.scriptAiEdited,updatedAt:Date.now()});
+},
 inputRewrittenScript(e) {
 if(this.__closed||this.actorScope!==studio.scope()||this.actorSessionGeneration!==http.sessionGeneration())return;
 const text=String(e.detail.value||''),state=studio.read();
-state.script=text;state.scriptEdited=true;delete state.editorBuffer;studio.write(state);
-const key=studio.scopedKey(require('../../utils/storage-keys').creationDraft),draft=wx.getStorageSync(key);
-if(draft&&draft.text===state.original)wx.setStorageSync(key,Object.assign({},draft,{rewrittenText:text,updatedAt:Date.now()}));
-this.setData({script:text,scriptShort:text.split('\n').slice(0,2).join('\n'),scriptLength:text.length,estimatedSeconds:Math.ceil(text.replace(/\s/g,'').length/4),operationError:''});
+editDraftScript(state, text);delete state.editorBuffer;studio.write(state);
+this.saveRewrittenDraft(state);
+this.setData({scriptAi:state.scriptAi,scriptAiEdited:state.scriptAiEdited,script:text,scriptShort:text.split('\n').slice(0,2).join('\n'),scriptLength:text.length,estimatedSeconds:Math.ceil(text.replace(/\s/g,'').length/4),operationError:''});
 },
 editScript() { const buffer = studio.read().editorBuffer; this.setData({ sheet: 'editor', sheetTitle: '编辑口播文案', editingText: buffer && buffer.source === this.data.original ? buffer.text : this.data.script });keyboard.open(this); },
 editorKeyboardChange(e) { keyboard.update(this,e); },
 inputEdit(e) { this.setData({ editingText: e.detail.value }); const state = studio.read(); state.editorBuffer = { source: this.data.original, text: e.detail.value }; studio.write(state); },
 saveScript() {
 if (!this.data.editingText.trim()) { wx.showToast({ title: '请填写口播文案', icon: 'none' }); return; }
-const state = studio.read(); state.script = this.data.editingText.trim(); state.scriptEdited=true; delete state.editorBuffer; studio.write(state);
-const draft = wx.getStorageSync(studio.scopedKey(require('../../utils/storage-keys').creationDraft));
-if (draft && draft.text === state.original) wx.setStorageSync(studio.scopedKey(require('../../utils/storage-keys').creationDraft), Object.assign({}, draft, { rewrittenText: state.script, updatedAt: Date.now() }));
+const state = studio.read(); editDraftScript(state, this.data.editingText.trim()); delete state.editorBuffer; studio.write(state);
+this.saveRewrittenDraft(state);
 this.setData({ script: state.script, scriptShort: state.script.split('\n').slice(0, 2).join('\n'), sheet: '' }); keyboard.close(this);this.refreshData();
 },
 regenerate() {
@@ -540,11 +550,10 @@ try {
   const applied=state.copyRevision===context.revision&&state.original.trim()===source&&this.data.original.trim()===source
     &&this.data.sheet!=='editor'&&JSON.stringify(this.rewriteSelection())===JSON.stringify(context.settings);
   if(!state.rewriteHistory.some(row=>row.attemptKey===attempt.key)){
-    if(applied){state.script=text;delete state.editorBuffer;state.rewriteSettings=context.settings;}
+    if(applied){state.script=text;state.scriptAi=true;state.scriptAiEdited=false;delete state.editorBuffer;state.rewriteSettings=context.settings;}
     state.rewriteHistory=state.rewriteHistory.concat({version,online:true,mode:'api-optimize',persona:context.persona,
       requirement:context.settings.requirement,original:source,script:text,applied,at:Date.now(),attemptKey:attempt.key});
-    const key=studio.scopedKey(require('../../utils/storage-keys').creationDraft),draft=wx.getStorageSync(key);
-    if(applied&&draft&&draft.text===source)wx.setStorageSync(key,Object.assign({},draft,{rewrittenText:text,updatedAt:Date.now()}));
+    if(applied)this.saveRewrittenDraft(state);
     studio.write(state);
   }
   store.forget(attempt);this.showRewritePending(store.read());
@@ -645,11 +654,10 @@ const text=await this.resolveText(Promise.resolve(response),{isCurrent:alive,onP
 if(!alive())return;
 const latest=studio.read();if(latest.optimizationAttempt?.key!==attempt.key)return;
 const applied=latest.copyRevision===attempt.revision&&latest.original===attempt.original&&latest.script===attempt.payload.sourceText&&this.data.sheet!=='editor';
-if(applied)latest.script=text;
+if(applied){latest.script=text;latest.scriptAi=true;latest.scriptAiEdited=false;}
 latest.copyOptimizations=(latest.copyOptimizations||[]).concat({before:attempt.payload.sourceText,after:text,requirement:attempt.payload.requirement,taskId:attempt.taskId||'',applied,online:true,at:Date.now()}).slice(-20);
 // 先保存副草稿，再释放生成尝试。
-const key=studio.scopedKey(require('../../utils/storage-keys').creationDraft),draft=wx.getStorageSync(key);
-if(applied&&draft&&draft.text===latest.original)wx.setStorageSync(key,Object.assign({},draft,{rewrittenText:text,updatedAt:Date.now()}));
+if(applied)this.saveRewrittenDraft(latest);
 delete latest.optimizationAttempt;studio.write(latest);this.contentDropKey('optimize');
 if(this.data.sheet==='optimize')this.setData({sheet:''});
 this.refreshData();
@@ -671,7 +679,7 @@ wx.showToast({title:message,icon:'none'});
 },
 makeDigital() {
 if(!this.data.script.trim())return wx.showToast({title:'请先生成二创文案',icon:'none'});
-const state = studio.read(); state.script = this.data.script; state.title = this.data.title; studio.write(state);
+const state = studio.read(); state.scriptAi=state.scriptAi&&state.script===this.data.script; state.scriptAiEdited=state.scriptAi&&state.scriptAiEdited; state.script = this.data.script; state.title = this.data.title; studio.write(state);
 this.go('digital',this.data.selectedPersonaId?'&persona='+encodeURIComponent(this.data.selectedPersonaId):'');
 },
 restoreDigitalAttempt() {
@@ -679,9 +687,9 @@ const attempt=wx.getStorageSync(studio.scopedKey('zs-digital-attempt'));
 const payload=attempt&&attempt.payload;
 this.__digitalAttempt=attempt&&attempt.key&&payload&&payload.avatarCloneId&&payload.voiceCloneId&&typeof payload.text==='string'&&attempt.mock!==true&&attempt.demo!==true?attempt:null;
 if(!this.__digitalAttempt)this.setData({digitalRetry:false});
-if(this.__digitalAttempt){const {payload,personaId}=attempt,state=studio.read();state.script=payload.text;state.title=payload.title;studio.write(state);this.setData({digitalRetry:true,digitalPersonaId:personaId||'',script:payload.text,title:payload.title,scriptLength:payload.text.length});}
+if(this.__digitalAttempt){const {payload,personaId}=attempt,state=studio.read();state.scriptAi=attempt.scriptAi ?? (state.scriptAi&&state.script===payload.text);state.scriptAiEdited=state.scriptAi&&(attempt.scriptAiEdited ?? state.scriptAiEdited);state.script=payload.text;state.title=payload.title;studio.write(state);this.setData({scriptAi:state.scriptAi,scriptAiEdited:state.scriptAiEdited,digitalRetry:true,digitalPersonaId:personaId||'',script:payload.text,title:payload.title,scriptLength:payload.text.length});}
 },
-inputDigitalScript(e) {if(this.data.digitalSubmitting||this.data.digitalRetry)return;const text=e.detail.value,state=studio.read();state.script=text;state.scriptEdited=true;studio.write(state);this.setData({script:text,scriptLength:text.length,estimatedSeconds:Math.ceil(text.replace(/\s/g,'').length/4),operationError:''});},
+inputDigitalScript(e) {if(this.data.digitalSubmitting||this.data.digitalRetry)return;const text=e.detail.value,state=studio.read();editDraftScript(state, text);studio.write(state);this.setData({scriptAi:state.scriptAi,scriptAiEdited:state.scriptAiEdited,script:text,scriptLength:text.length,estimatedSeconds:Math.ceil(text.replace(/\s/g,'').length/4),operationError:''});},
 cancelDigitalResources(){this.__digitalProfilesFlight=null;this.__digitalClonesFlight=null;if(this.data.digitalLoading)this.setData({digitalLoading:false});},
 clearDigitalClones(patch={}){
 this.__digitalClonesFlight=null;this.__digitalClonePersona='';
@@ -783,8 +791,8 @@ if(!this.__digitalAttempt&&(this.data.digitalLoading||!this.data.avatarCloneId||
 const text=this.data.script.trim();
 const title=makeTaskTitle({kind:'digital',title:this.data.title,text});
 if(!this.__digitalAttempt&&(!text||text.length>10000))return this.setData({operationError:'口播文案须为1至10000字'});
-const state=studio.read();state.script=text;state.title=title;studio.write(state); // 本地留痕（script/title 非守卫键）
-if(!this.__digitalAttempt){this.__digitalAttempt={personaId:this.data.digitalPersonaId,payload:{kind:'digital',avatarCloneId:this.data.avatarCloneId,voiceCloneId:this.data.voiceCloneId,text,title},key:this.contentKey('task')};wx.setStorageSync(studio.scopedKey('zs-digital-attempt'),this.__digitalAttempt);}
+const state=studio.read();state.scriptAi=state.scriptAi&&state.script.trim()===text;state.scriptAiEdited=state.scriptAi&&state.scriptAiEdited;state.script=text;state.title=title;studio.write(state); // 本地留痕（script/title 非守卫键）
+if(!this.__digitalAttempt){this.__digitalAttempt={scriptAi:state.scriptAi,scriptAiEdited:state.scriptAiEdited,personaId:this.data.digitalPersonaId,payload:{kind:'digital',avatarCloneId:this.data.avatarCloneId,voiceCloneId:this.data.voiceCloneId,text,title},key:this.contentKey('task')};wx.setStorageSync(studio.scopedKey('zs-digital-attempt'),this.__digitalAttempt);}
 const attempt=this.__digitalAttempt,guard=http.requestGuard('digital-create'),identity=listIdentity();
 const alive=()=>!this.__closed&&guard()&&identity===listIdentity();
 this.__generating=true;
@@ -953,6 +961,8 @@ retryResult(){return this.loadApiResult(this.data.taskId);},
 useTextResult(){
  const task=this.data.activeTask;if(!task||task.outputType!=='text'||!task.resultText)return;
  const state=studio.read();state.original=task.resultText;state.script=task.taskKind==='copy'?task.resultText:'';
+ state.originalAi=state.scriptAi=task.aiGenerated===true;
+ state.scriptAiEdited=false;state.scriptEdited=state.scriptAi;state.rewriteHistory=[];delete state.extraction;
  state.title=task.resultText.split('\n')[0].slice(0,28);delete state.editorBuffer;studio.write(state);this.go('remix');
 },
 async loadApiResult(taskId) {
@@ -994,7 +1004,7 @@ editResult() {
 const state = studio.read(); const task = this.data.activeTask;
 if (!task) { this.refreshData(); return; }
 if (task.kind === 'ai') wx.navigateTo({ url: '/pages/ai-video/index?task=' + encodeURIComponent(task.id) });
-else { state.script = task.script || ''; state.scriptEdited=true; state.title = task.title; delete state.editorBuffer; studio.write(state); this.go('digital'); }
+else { state.script = task.script || ''; state.scriptAi=false; state.scriptAiEdited=false; state.scriptEdited=true; state.title = task.title; delete state.editorBuffer; studio.write(state); this.go('digital'); }
 },
 selectAccount(e) { return require('./publication-accounts').selectPlatform(this,this.publicationEnvironment(),e.currentTarget.dataset.index); },
 switchAccount() { this.setData({ sheet: 'accounts', sheetTitle: '更换账号' }); },

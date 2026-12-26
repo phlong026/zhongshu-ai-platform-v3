@@ -20,6 +20,57 @@ test('员工账号开通 API 使用独立端点并原样提交岗位边界', asy
   assert.equal(call.payload, payload);
 });
 
+test('注销申请需要二次确认，取消不提交，当次重试不重复通知，展示服务端回执', async () => {
+ const pending=deferred(), calls=[];
+ const {page}=createPage({http:{token:()=> 'active',post:(url,body)=>{calls.push({url,body});return pending.promise;}}});
+ page.data.view='privacy';
+ await page.submitClosure();
+ page.openClosure();
+ assert.equal(page.data.closureOpen,true);
+ page.cancelClosure();
+ await page.submitClosure();
+ assert.equal(calls.length,0);
+ page.openClosure();
+ const first=page.submitClosure();
+ await page.submitClosure();
+ assert.deepEqual(JSON.parse(JSON.stringify(calls)),[{url:'/platform/account/closure-requests',body:{confirmed:true}}]);
+ pending.resolve({requestId:'987654321098765432'});
+ await first;
+ assert.equal(page.data.closureReceipt,'987654321098765432');
+ await page.submitClosure();
+ assert.equal(calls.length,1);
+});
+
+test('注销请求未送达、无回执或未登录均不显示成功，保留客服入口和重试', async () => {
+ let calls=0;
+ const {page,http}=createPage({http:{post:async()=>{if(++calls===1)throw Error('网络异常');return {};}}});
+ page.data.view='privacy';
+ page.openClosure();
+ await page.submitClosure();
+ assert.equal(calls,0);
+ assert.match(page.data.closureError,/登录/);
+ http.token=()=> 'active';
+ page.openClosure();
+ for(let i=0;i<2;i++){
+  await page.submitClosure();
+  assert(!page.data.closureReceipt);
+  assert(!page.data.closureBusy);
+  assert.match(page.data.closureError,/客服|重试/);
+ }
+ assert.equal(calls,2);
+});
+
+test('注销申请晚到的回执不会显示给其他工作身份', async () => {
+ const pending=deferred();
+ const {page}=createPage({http:{token:()=> 'active',post:()=>pending.promise}});
+ page.data.view='privacy';page.paymentActorKey='old';
+ page.openClosure();
+ const first=page.submitClosure();
+ page.paymentActorKey='new';
+ pending.resolve({requestId:'91'});await first;
+ assert(!page.data.closureReceipt);
+});
+
 function setPath(target, key, value) {
   const parts = key.split('.');
   let cursor = target;

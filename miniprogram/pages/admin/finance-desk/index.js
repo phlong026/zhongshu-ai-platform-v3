@@ -48,6 +48,10 @@ const TODO_REFRESH_MS=30000;
 const BOOK_REFRESH_MS=30000;
 const PTPage=require('../../../utils/platform-todos-page'); // M+：API 态 tasks 视图/工作台待办接平台待办
 const perfApi=require('../../../api/franchise/performance'); // M+：月末对账改走平台 operating.reconcile
+function financeWebLink(){
+ try{return FrLink.buildFromContext(wx.getStorageSync(FrLink.STORAGE_KEY),'/fr/finance');}
+ catch(error){return '';}
+}
 const FrLink=require('../../../utils/fr-web-link'); // P1 §5.4：/fr Web 协同链接（复制不携凭据）
 const views={'design-fees':'原设计费用',desk:'财务工作台',flows:'收支',profile:'我的',projects:'项目账本',book:'项目账本',reimbursements:'报销办理',progress:'正在办理',partners:'加盟商往来',project:'项目账本',partner:'加盟商往来',statement:'设计款到账进度',tasks:'财务办理'};
 const accountingNoticeId=row=>row?.clickable===false&&/^fr-project-accounting-review:hold:([1-9]\d{0,18})$/.exec(row.key)?.[1]||'';
@@ -156,7 +160,7 @@ Page({
   }
   this.setData({projectLedgerReadOnly:false});
   if(this.data.view==='project'&&activePost&&['finance','finance-lead'].includes(activePost.roleCode)){this.options={...this.options,view:'book',bookScope:'project:'+this.id};this.setData({view:'book'});}
-  if(!this.__platformActions)require('./platform-actions')(this,financeApi,PF),this.__platformActions=true;if(!this.__workbench){require('./workbench')(this,financeApi);this.__workbench=true;}this.installWorkbenchActions();if(!this.__journey){require('./journey')(this,financeApi);this.__journey=true;}if(!this.__financeFlowAttached){const flowPage=require('./finance-flow-page');if(flowPage?.attach){flowPage.attach(this,financeApi,{pageSize:PAGE_SIZE});this.__financeFlowAttached=true;}}this.setData({journeyEnabled:activePost&&activePost.orgType==='store'&&['finance','finance-lead'].includes(activePost.roleCode)&&this.options.messageType!=='design_fee'});
+  if(!this.__platformActions)require('./platform-actions')(this,financeApi,PF),this.__platformActions=true;if(!this.__workbench){require('./workbench')(this,financeApi);this.__workbench=true;}this.installWorkbenchActions();if(!this.__journey){require('./journey')(this,financeApi);this.__journey=true;}if(!this.__financeFlowAttached){const flowPage=require('./finance-flow-page');if(flowPage?.attach){flowPage.attach(this,financeApi,{pageSize:PAGE_SIZE});this.__financeFlowAttached=true;}}this.setData({canCopyFrLink:!!financeWebLink(),journeyEnabled:activePost&&activePost.orgType==='store'&&['finance','finance-lead'].includes(activePost.roleCode)&&this.options.messageType!=='design_fee'});
   this.resumePayment();
   if(this.options?.payrollRecord)this.openPayrollExpense();
   if(!this.__ptSyncHook){const rawSetData=this.setData.bind(this);this.setData=(obj,cb)=>{rawSetData(obj,()=>{if(obj&&obj.platformTodos)this.syncPlatformTasks();if(cb)cb();});};this.__ptSyncHook=true;} // 平台待办到达后同步 tasks 视图行与工作台预览
@@ -486,9 +490,9 @@ Page({
  },
  dismissVoidNotice(){this.setData({voidNotice:'',ledgerError:''});},
  copyFrLink(){ // P1 §5.4：复制 /fr/finance 站内链接（主机=config/env.js FR_HOST 或 storage 覆写；不含任何 token）
-  const link=FrLink.buildFromContext(wx.getStorageSync(FrLink.STORAGE_KEY),'/fr/finance');
+  const link=financeWebLink();
   if(!link)return wx.showToast({title:FrLink.NOT_CONFIGURED,icon:'none'});
-  wx.setClipboardData({data:link,success:()=>wx.showToast({title:'链接已复制，请在 PC 浏览器登录后打开',icon:'none'})});
+  wx.setClipboardData({data:link,success:()=>wx.showToast({title:'链接已复制，请在 PC 浏览器登录后打开',icon:'none'}),fail:()=>wx.showToast({title:'复制失败，请重试',icon:'none'})});
  },
  loadMoreLedger(){ // M5 F3：滚动追加下一页（本地切片）
    if(this.data.journeyEnabled&&this.data.view==='flows'&&this.data.flowTab==='ledger'&&this.__financeFlowRevision&&this.loadFinanceFlows)

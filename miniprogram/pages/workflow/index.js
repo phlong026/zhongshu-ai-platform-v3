@@ -83,7 +83,7 @@ Page({
    const model=PFc.detailView(detail,{today:PFc.today(),canWrite:canW});
    this.__promoted=this.__promoted||{};
    this.setData({platformStatus:'ready',customer:model.customer,schemesList:(model.schemesList||[]).map(s2=>({...s2,formal:!!(this.__promoted[s2.id]||s2.formal)})),showSizeBlock:model.showSizeBlock,blocked:null,
-    customerInitial:(model.customer.name||'').slice(0,1),phone:PFc.maskPhone(model.customer.phone)||model.customer.wechat||'',
+    customerInitial:(model.customer.name||'').slice(0,1),phone:PFc.maskPhone(model.customer.phone)||'暂无联系方式',
     projectSummary:model.customer.summary||'',city:(model.customer.city||'').replace(/市$/,''),
     registered:model.customer.status==='已登记'});// 成功不清 error：版本冲突等提示保留至用户下次操作
    if(view==='transfer')this.reconcileTransferOwner();
@@ -204,7 +204,7 @@ Page({
  applyDetail(detail){
   const model=PF.detailView(detail,{today:PF.today(),canWrite:this.data.canFollow});
   this.setData({customer:model.customer,showSizeBlock:model.showSizeBlock,blocked:null,
-   customerInitial:(model.customer.name||'').slice(0,1),phone:PF.maskPhone(model.customer.phone)||model.customer.wechat||'',
+   customerInitial:(model.customer.name||'').slice(0,1),phone:PF.maskPhone(model.customer.phone)||'暂无联系方式',
    projectSummary:model.customer.summary||'',error:'',platformStatus:'ready'});
  },
  platformSubmitRegister(){
@@ -242,7 +242,7 @@ Page({
   if(!f)return fail('建房地址正在核对，请稍后再保存');
   const name=String(f.name||'').trim();
   if(!name||name.length>64)return fail('请填写客户姓名（64字以内）');
-  if(!PF.within(f.wechat,64)||!PF.within(f.summary,500))return fail('填写内容超过长度限制');
+  if(!PF.within(f.summary,500))return fail('填写内容超过长度限制');
   const addressError=PF.addressError(f,false);if(addressError)return fail(addressError);
   if(c?.revision==null)return fail('客户资料正在刷新，请稍后重试');
   return this.startCustomerWrite('update',PF.updatePayload(f,c.revision));
@@ -345,7 +345,7 @@ Page({
    if(this.stale(gen,sessionGen,postKey))return null;
    const model=PFc.detailView(detail,{today:PFc.today(),canWrite:canW}),customer=model.customer;
    this.setData({platformStatus:'ready',platformError:'',customer,showSizeBlock:model.showSizeBlock,blocked:null,
-    customerInitial:(customer.name||'').slice(0,1),phone:PFc.maskPhone(customer.phone)||customer.wechat||'',
+    customerInitial:(customer.name||'').slice(0,1),phone:PFc.maskPhone(customer.phone)||'暂无联系方式',
     projectSummary:customer.summary||'',city:(customer.city||'').replace(/市$/,''),customerNameText:customer.name||this.customerNameFallback()});
    return customer;
   }).catch(err=>{
@@ -774,7 +774,7 @@ Page({
   if(view==='customers')return this.returnToCustomers();
   if(view==='flow')return require('../../utils/page-navigation').open('/pages/customer-flow/index?customerId='+encodeURIComponent(id),{replace});
   if(view==='commission')return require('../../utils/page-navigation').open('/pages/workflow/commission/index?view=submit&customerId='+encodeURIComponent(id||this.id||''));if(view==='ai-facade')view='facade-config';if(!['customers','customer','arrival','transfer','requirement','budget','contract','delivery','progress'].includes(view)){require('../../utils/page-navigation').open('/pages/workflow/explore/index');return wx.showToast({title:'请在设计页办理',icon:'none'});}if(view==='arrival')view='customer';const target=id||this.id||'';return require('../../utils/page-navigation').open('/pages/workflow/index?view='+view+'&id='+encodeURIComponent(target),{replace});},
- openModal(name){if(this.data.busy)return;this.__customerWrite=null;this.setData({customerRetry:''});this.prepareFormSheet();this.__cmdKeys={};if(name==='register')return this.setData({form:{name:'',phone:'',source:'',summary:'',province:'',city:'',district:'',town:'',village:'',regionCode:'',addressDetail:''},modal:'register',error:''});if(name==='edit'){const c=this.data.customer;if(!c)return;return this.setData({form:{name:c.name,phone:c.phone,wechat:c.wechat,source:c.source,...PF.addressPayload(c),summary:c.summary},modal:'edit',error:''});}if(name==='follow')return this.openCustomerFlow();return this.setData({modal:'',error:''});},
+ openModal(name){if(this.data.busy)return;this.__customerWrite=null;this.setData({customerRetry:''});this.prepareFormSheet();this.__cmdKeys={};if(name==='register')return this.setData({form:{name:'',phone:'',source:'',summary:'',province:'',city:'',district:'',town:'',village:'',regionCode:'',addressDetail:''},modal:'register',error:''});if(name==='edit'){const c=this.data.customer;if(!c)return;return this.setData({form:{name:c.name,phone:c.phone,source:c.source,...PF.addressPayload(c),summary:c.summary},modal:'edit',error:''});}if(name==='follow')return this.openCustomerFlow();return this.setData({modal:'',error:''});},
  initFormKeyboard(){
   this.__keyboardHandler=event=>this.formKeyboardChanged(event);
   if(wx.onKeyboardHeightChange)wx.onKeyboardHeightChange(this.__keyboardHandler);

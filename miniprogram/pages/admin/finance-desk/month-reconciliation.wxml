@@ -24,5 +24,5 @@
  <button class="fin-primary" bindtap="reconcileBook" loading="{{busy}}" disabled="{{monthClosing.status!=='ready'||busy||monthClosingExportBusy||(monthClosing.confirmed&&!monthClosing.needsReview)}}">{{monthClosing.confirmed?(monthClosing.needsReview?'复核已入账收支':'已入账收支已确认'):'仅确认已入账收支'}}</button>
  <text wx:if="{{journeyEnabled&&monthClosing.exportCode}}" class="fin-note">本店导出标识：{{monthClosing.exportCode}}</text>
  <button wx:if="{{journeyEnabled}}" class="fin-outline fin-reconcile-export" bindtap="exportMonthClosing" loading="{{monthClosingExportBusy}}" disabled="{{monthClosing.status!=='ready'||busy||monthClosingExportBusy}}"><view wx:if="{{!monthClosingExportBusy}}" class="fin-reconcile-export-icon" aria-hidden="true"/>导出表格</button>
- <button wx:elif="{{hq}}" class="fin-text" bindtap="copyFrLink">在电脑端核对</button>
+ <button wx:elif="{{hq&&canCopyFrLink}}" class="fin-text" bindtap="copyFrLink">在电脑端核对</button>
 </view>

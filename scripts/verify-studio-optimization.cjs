@@ -92,6 +92,9 @@ test('ten optimization taps create one paid operation; success saves text/histor
   await run;
   const state = f.studio.read();
   assert.equal(state.script, '优化后的稿件');
+  assert.equal(page.data.scriptAi, true);
+  assert.equal(f.page({ view: 'digital' }).data.scriptAi, true);
+  assert.equal(f.wx.getStorageSync(f.studio.scopedKey('creation-draft')).scriptAi, true);
   assert.equal(state.optimizationAttempt, undefined);
   assert.equal(state.copyOptimizations.length, 1);
   assert.equal(state.copyOptimizations[0].taskId, '9007199254740993');
@@ -99,7 +102,11 @@ test('ten optimization taps create one paid operation; success saves text/histor
   assert.equal(page.data.scriptLength, state.script.length);
   assert.equal(page.data.optimizing, false);
   assert.equal(page.data.optimizationRetry, false);
+  page.editScript(); page.inputEdit(input('弹窗编辑稿')); page.saveScript();
+  assert.equal(page.data.scriptAiEdited, true);
+  assert.equal(f.wx.getStorageSync(f.studio.scopedKey('creation-draft')).scriptAiEdited, true);
   page.openOptimization(); await page.optimizeScript();
+  assert.equal(page.data.scriptAiEdited, false);
   assert.notEqual(f.requests[1].headers['Idempotency-Key'], saved.key);
 });
 
@@ -117,6 +124,7 @@ test('lost create response survives unload; retry keeps exact body/key despite e
   assert.deepEqual(f.requests[1], f.requests[0]);
   assert.deepEqual(f.polls, ['accepted-before-disconnect']);
   assert.equal(f.studio.read().script, '用户的新稿件');
+  assert.equal(page.data.scriptAi, false);
   assert.equal(f.studio.read().copyOptimizations[0].after, '优化后的稿件');
   assert.equal(f.studio.read().optimizationAttempt, undefined);
 });
@@ -293,6 +301,7 @@ for (const [label, edit] of [
   assert.equal(state.original, edited.original);
   assert.equal(state.rewriteHistory.at(-1).script, '迟到的二创结果');
   assert.equal(state.rewriteHistory.at(-1).applied, false);
+  assert.equal(page.data.scriptAi, false);
   assert.equal(page.data.rewriting, false);
 });
 
@@ -344,6 +353,16 @@ test('rewrite polling failure retains known task ID; reopen and read without ano
   f.confirm(false);await next.regenerate();
   assert.equal(f.requests.length,1);assert.deepEqual(f.polls,['9007199254740993','9007199254740993']);
   assert.equal(f.studio.read().script,'原二创稿');assert.equal(next.data.rewritePending,false);
+  assert.equal(next.data.scriptAi, true);
+  assert.equal(f.page().data.scriptAi, true);
+  next.inputRewrittenScript(input('人工替换的稿件'));
+  assert.equal(f.page().data.scriptAi, true);
+  assert.equal(f.page().data.scriptAiEdited, true);
+  assert.equal(f.wx.getStorageSync(f.studio.scopedKey('creation-draft')).scriptAiEdited, true);
+  next.inputRewrittenScript(input(''));
+  next.inputRewrittenScript(input('手写稿'));
+  assert.equal(f.page().data.scriptAi, false);
+  assert.equal(f.wx.getStorageSync(f.studio.scopedKey('creation-draft')).scriptAi, false);
   assert.equal(f.modals.length,0,'known tasks only do read-only recovery');
 });
 

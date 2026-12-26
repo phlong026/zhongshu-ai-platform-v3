@@ -3,6 +3,25 @@
 @import '../../styles/creation.wxss';
 .studio-card { padding: var(--zs-space-card); margin-bottom: var(--zs-space-section); }
 .studio-heading { display: flex; align-items: center; gap: 16rpx; min-height: 48rpx; font-size:var(--zs-font-title); line-height: 46rpx; font-weight: 600; margin-bottom: 16rpx; }
+.ai-label, .ai-video-label {
+  display: inline-block;
+  align-self: flex-start;
+  padding: 4rpx 14rpx;
+  border-radius: 8rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  line-height: 36rpx;
+  white-space: nowrap;
+  color: #fff;
+  background: #824019;
+}
+.digital-label .ai-label { margin-left: 16rpx; }
+.ai-video-label {
+  position: absolute;
+  top: 16rpx;
+  left: 16rpx;
+  background: rgba(38, 29, 24, .88);
+}
 .studio-bordered { border: 1rpx solid var(--creation-border); border-radius: 16rpx; }
 .studio-outline > image:not(.studio-chevron) { width: 32rpx; height: 32rpx; }
 .studio-chevron { width: 14rpx; height: 24rpx; flex-shrink: 0; }
