@@ -298,8 +298,13 @@ test('明确拒绝保留可修正草稿；版本冲突载入最新后才可继�
   await h.page.submit(); assert.equal(h.page.data.uncertain, false); assert.equal(h.page.data.dirty, true); assert.match(h.page.data.error, /到账登记/);
   h.overrides.save = async () => { throw { code: 1099000001, msg: '版本已变化' }; }; await h.page.submit();
   assert.equal(h.page.data.conflict, true); h.page.input(event('total', '200')); assert.equal(h.page.data.form.total, '100.00');
-  h.state.contract.revision = 4; h.page.reloadLatest(); h.modal.success({ confirm: true }); await tick();
-  assert.equal(h.page.data.conflict, false); assert.equal(h.page.data.context.revision, 4); assert.equal(h.page.data.dirty, false);
+  assert.match(h.page.data.error, /合同/);
+  h.state.contract.revision = 4; await h.page.reloadLatest();
+  assert.equal(h.page.data.conflict, false); assert.equal(h.page.data.context.revision, 4);
+  assert.equal(h.page.data.dirty, true); assert.equal(h.page.data.form.reason, '已与客户确认新付款安排');
+  assert.equal(h.callsFor('save').length, 2);
+  delete h.overrides.save; await h.page.submit();
+  assert.equal(h.callsFor('save')[2].args[1].revision, 4);
 });
 
 test('写开始前挂起的同会话GET不能覆盖已保存结果或重置新版本', async () => {
@@ -547,6 +552,219 @@ test('用这份报价尚未选择时回页展示新版本，已选择后不静�
   await p.reloadLatest(); assert.match(text(), /付款草案 V5/);
   choose('standard'); p.onHide(); await h.open();
   assert.equal(p.data.draftSource, 0); assert.equal(p.data.form.rows.length, 3);
+});
+
+test('核对只列实际变化的来源，同一提示能列出多个变化，不泄露其他客户报价', async () => {
+  for (const kind of ['quote', 'version', 'draft', 'removed', 'added', 'contract', 'requirement', 'all', 'other']) {
+    const { h, p, draft, source, quote, choose, text } = quoteAndDraft();
+    if (kind === 'added') source.draft = null;
+    await h.open(); choose('draft');
+    if (kind === 'quote' || kind === 'all') quote.totalCents = 130000000;
+    if (kind === 'version') quote.budgetVersion = 2;
+    if (kind === 'draft' || kind === 'all') draft.revision++;
+    if (kind === 'removed') source.draft = null;
+    if (kind === 'added') source.draft = draft;
+    if (kind === 'contract' || kind === 'all') source.contracts = [h.state];
+    if (kind === 'requirement') source.requirements[0].id = '32';
+    if (kind === 'other') Object.assign(quote, { customerId: '43', totalCents: 45678900 });
+    await p.nextStep();
+    assert.equal(p.data.conflict, true, kind); assert.equal(h.callsFor('create').length, 0);
+    assert.equal(h.nodes().filter(n => n.attrs?.bindtap === 'reloadLatest').length, 1);
+    const message = p.data.error;
+    assert.ok(text().includes(message));
+    assert.equal(message.includes('报价'), ['quote', 'version', 'all', 'other'].includes(kind), kind);
+    assert.equal(message.includes('付款草案'), ['draft', 'removed', 'added', 'all'].includes(kind), kind);
+    assert.equal(message.includes('合同'), ['contract', 'all'].includes(kind), kind);
+    if (kind === 'quote') assert.match(message, /1200000\.00.*1300000\.00/);
+    if (kind === 'draft') assert.match(message, /V3.*V4/);
+    if (kind === 'requirement') assert.match(message, /建房需求/);
+    if (kind === 'other') assert.doesNotMatch(message, /456789/);
+  }
+});
+
+test('草案更新后保留已填节点、日期、原件，带入另一节点的新值，再次确认才创建并能重进', async () => {
+  const { h, p, draft, choose, text } = quoteAndDraft();
+  await h.open(); choose('draft'); attachSignature(h);
+  p.input(event('label', '开工确认款', 'draft-1')); p.input(event('dueDate', '2027-01-10', 'draft-1'));
+  draft.revision++; draft.stages[2].label = '最新封顶款';
+  p.onHide(); await h.open(); assert.match(p.data.error, /付款草案.*V3.*V4/);
+  await p.reloadLatest();
+  assert.equal(p.data.conflict, false); assert.equal(p.data.planChoice, null); assert.equal(p.data.dirty, true);
+  assert.equal(p.data.draftSource, 4); assert.match(text(), /已保留.*分期.*签约日期/); assert.equal(h.modal, undefined);
+  assert.deepEqual(p.data.form.rows.map(r => r.label), ['合同签约', '开工确认款', '最新封顶款', '整房交付']);
+  assert.equal(p.data.form.rows[1].dueDate, '2027-01-10');
+  assert.equal(p.data.signatureDate, '2026-11-20'); assert.equal(p.data.signatureAsset, '900719925474099999');
+  assert.equal(h.callsFor('create').length, 0); assert.equal(h.callsFor('sign').length, 0);
+  await p.nextStep(); p.onHide(); await h.open();
+  assert.equal(h.callsFor('create').length, 1); assert.equal(h.callsFor('saveDraft').length, 0);
+  assert.equal(p.data.form.rows[1].label, '开工确认款'); assert.equal(p.data.form.rows[2].label, '最新封顶款');
+  assert.equal(p.data.form.rows[1].dueDate, '2027-01-10'); assert.equal(p.data.form.rows.length, 4);
+});
+
+test('新报价总额优先，比例随新总额重算，按金额保留填写但差额未补齐不能保存', async () => {
+  for (const mode of ['RATIO', 'AMOUNT']) {
+    const { h, p, quote, choose, text } = quoteAndDraft();
+    await h.open(); choose('draft'); p.chooseMode(tap({ mode }));
+    p.input(event('label', '签约首款', 'draft-0')); attachSignature(h);
+    quote.totalCents = 130000000; await p.submitSignature(); await p.reloadLatest();
+    assert.equal(p.data.form.total, '1300000.00'); assert.equal(p.data.form.mode, mode);
+    assert.equal(p.data.form.rows[0].label, '签约首款'); assert.equal(p.data.form.rows.length, 4);
+    assert.equal(p.data.signatureDate, '2026-11-20'); assert.equal(p.data.signatureAsset, '');
+    assert.equal(p.data.draftSource, 0); assert.match(text(), /原件/);
+    assert.equal(h.callsFor('create').length, 0); assert.equal(h.callsFor('sign').length, 0);
+    if (mode === 'RATIO') {
+      assert.equal(p.data.summary.rows[0].amountCents, 26000000); assert.match(text(), /重算/);
+    } else {
+      assert.equal(p.data.form.rows[0].amount, '240000.00'); assert.equal(p.data.summary.valid, false);
+      await p.nextStep(); assert.equal(h.callsFor('create').length, 0); assert.match(p.data.error, /合计|之和/);
+    }
+  }
+});
+
+test('只填签约资料时更新报价也要保留日期，金额变更不得沿用旧原件；等值类型变化不误报', async () => {
+  const { h, p, source, quote, choose } = quoteAndDraft();
+  await h.open(); choose('draft'); attachSignature(h);
+  source.requirements[0].id = 31; quote.totalCents = 120000000; quote.customerId = 42;
+  await p.load(); assert.equal(p.data.conflict, false);
+  quote.totalCents = 140000000; await p.submitSignature();
+  assert.equal(p.data.conflict, true); await p.reloadLatest();
+  assert.equal(p.data.signatureDate, '2026-11-20'); assert.equal(p.data.signatureAsset, '');
+  assert.equal(p.data.form.total, '1400000.00'); assert.equal(p.data.form.rows.length, 4);
+  assert.equal(h.callsFor('sign').length, 0); assert.equal(h.callsFor('create').length, 0);
+});
+
+test('草案改为按金额时不能静默丢弃本页比例，取消或切岗后旧确认不能生效', async () => {
+  const { h, p, draft, choose } = quoteAndDraft();
+  await h.open(); choose('draft'); p.input(event('ratio', '25', 'draft-0'));
+  draft.revision++; draft.stages.forEach(r => { delete r.ratioBps; });
+  await p.load(); const reloading = p.reloadLatest(); await tick();
+  assert.match(h.modal.content, /分期方式|比例/);
+  h.switchSession({ roleCode: 'finance' }); await h.open(); h.modal.success({ confirm: true }); await reloading;
+  assert.equal(p.data.form, null); assert.equal(p.data.ready, false); assert.equal(h.callsFor('create').length, 0);
+});
+
+test('合同与草案重载按节点保留非冲突输入，服务端调整同一项须确认，取消或读取失败不丢输入', async () => {
+  const h = harness({ role: 'sales', route: { ...signingRoute, contractId: '91' } }), p = h.page;
+  await h.open(); attachSignature(h);
+  p.input(event('label', '我的尾款', p.data.form.rows[1].key)); p.input(event('reason', '交付日确认'));
+  h.state.contract.revision++; h.state.stages[1].label = '最新尾款';
+  await p.load(); assert.match(p.data.error, /合同/);
+  const loading = p.reloadLatest(); await tick();
+  assert.match(h.modal.content, /名称/); h.modal.success({ confirm: false }); await loading;
+  assert.equal(p.data.conflict, true); assert.equal(p.data.form.rows[1].label, '我的尾款');
+  const retry = p.reloadLatest(); await tick(); h.modal.success({ confirm: true }); await retry;
+  assert.equal(p.data.conflict, false); assert.equal(p.data.form.rows[1].label, '最新尾款');
+  assert.equal(p.data.form.reason, '交付日确认'); assert.equal(p.data.signatureAsset, '900719925474099999');
+  assert.equal(h.callsFor('save').length, 0); assert.equal(h.callsFor('sign').length, 0);
+  const d = harness({ role: 'sales', route: { customerId: '42', draft: '1' } });
+  d.draftState = quoteAndDraft().draft; await d.open(); d.page.input(event('reason', '保留草案说明'));
+  d.draftState.revision++; d.draftState.stages[0].label = '签约新约定';
+  await d.page.load(); assert.match(d.page.data.error, /付款草案.*V3.*V4/);
+  d.overrides.draft = async () => { throw { code: -1, msg: '连接失败' }; };
+  await d.page.reloadLatest(); assert.equal(d.page.data.conflict, true);
+  assert.equal(d.page.data.form.reason, '保留草案说明');
+  delete d.overrides.draft; await d.page.reloadLatest();
+  assert.equal(d.page.data.form.rows[0].label, '签约新约定'); assert.equal(d.page.data.form.reason, '保留草案说明');
+  assert.equal(d.page.data.conflict, false); assert.equal(d.callsFor('saveDraft').length, 0);
+  await d.page.submit(); assert.equal(d.callsFor('saveDraft')[0].args[1].revision, 4);
+});
+
+test('别处新建合同只在明确确认后切换，旧的签约日期和原件不能跨合同复用', async () => {
+  for (const fromQuote of [true, false]) {
+    const { h, p, choose, source } = fromQuote ? quoteAndDraft() : (() => {
+      const source = { contracts: [], quotes: [], requirements: [] };
+      const h = harness({ role: 'sales', route: signingRoute, api: { prepare: async () => source } });
+      return { h, p: h.page, choose: () => fillNewPlan(h), source };
+    })();
+    await h.open(); choose('draft'); attachSignature(h);
+    p._acceptedOriginal = { ...p.originalTarget(), assetId: p.data.signatureAsset };
+    source.contracts = [h.state]; await p.nextStep();
+    assert.equal(h.callsFor('create').length, 0); assert.match(p.data.error, /合同/);
+    p.reloadLatest(); assert.match(h.modal.content, /原件/); h.modal.success({ confirm: true }); await tick();
+    assert.equal(p.contractId, '91'); assert.equal(p.data.signatureAsset, ''); assert.equal(p.data.signatureDate, '');
+    assert.equal(p._acceptedOriginal, null); assert.equal(p.data.signatureDirty, false); assert.equal(p.data.dirty, false);
+    await p.submitSignature(); assert.equal(h.callsFor('sign').length, 0);
+  }
+});
+
+test('从客户直接签约也核对正式报价，查看分期不丢变更提示，重载后使用新总额', async () => {
+  const workflow = await quoteWorkflow();
+  const h = harness({ role: 'sales', route: signingRoute, api: { workflow: async () => workflow } }), p = h.page;
+  await h.open(); assert.equal(p.data.form.total, '1200000.00');
+  workflow.steps[0].fields.amountCents = '130000000';
+  p.onHide(); await h.open(); assert.equal(p.data.form.total, '1300000.00');
+  p.input(event('label', '新首款', 'new-1')); attachSignature(h);
+  workflow.steps[0].fields.amountCents = '140000000'; await p.submitSignature();
+  assert.equal(h.callsFor('create').length, 0); assert.match(p.data.error, /正式报价.*1300000.*1400000/);
+  p.openStage(tap({ stage: 1 })); assert.match(p.data.error, /正式报价/);
+  await p.reloadLatest();
+  assert.equal(p.data.form.total, '1400000.00'); assert.equal(p.data.form.rows[0].label, '新首款');
+  assert.equal(p.data.signatureAsset, ''); assert.equal(p.data.signatureDate, '2026-11-20');
+});
+
+test('本次已创建合同后签约遇到冲突，待签合同和分期匹配时保留原件及日期，不重复建单', async () => {
+  const { h, p, choose } = quoteAndDraft(); await h.open(); choose('draft'); attachSignature(h);
+  p._acceptedOriginal = { ...p.originalTarget(), assetId: p.data.signatureAsset };
+  h.overrides.sign = async () => { throw { code: 409, msg: '版本已变化' }; };
+  await p.submitSignature(); assert.equal(p.data.conflict, true); assert.equal(p.contractId, '91');
+  await p.reloadLatest(); assert.equal(p.data.conflict, false); assert.equal(p.data.signatureDate, '2026-11-20');
+  assert.equal(p.data.signatureAsset, '900719925474099999'); assert.ok(p.isOriginalTarget(p._acceptedOriginal));
+  assert.equal(h.callsFor('create').length, 1); assert.equal(h.callsFor('sign').length, 1);
+});
+
+test('本次创建后合同被改价，重新读取不自动沿用变更前的签约原件', async () => {
+  const { h, p, choose } = quoteAndDraft(); await h.open(); choose('draft'); attachSignature(h);
+  h.overrides.sign = async () => {
+    h.state.contract.totalCents = 130000000; h.state.contract.revision++;
+    h.state.stages.forEach(row => { row.amountCents = 13000 * row.ratioBps; });
+    throw { code: 409, msg: '合同版本变化' };
+  };
+  await p.submitSignature(); assert.equal(p.data.conflict, true); await p.reloadLatest();
+  assert.equal(p.data.form.total, '1300000.00'); assert.equal(p.data.signatureAsset, '');
+  assert.equal(h.callsFor('sign').length, 1);
+});
+
+test('取消选原件回页，普通刷新途中填入的签约日期不被迟到的合同覆盖', async () => {
+  const h = harness({ role: 'sales', route: { ...signingRoute, contractId: '91' } }), p = h.page;
+  await h.open(); p.chooseOriginal(tap({ source: 'file' })); p.onHide(); h.selectedFile.fail({ errMsg: 'cancel' });
+  const read = deferred(); h.overrides.get = () => read.promise; const loading = h.open();
+  p.setSignatureDate({ detail: { value: '2026-11-20' } }); assert.equal(p.data.signatureDirty, true);
+  read.resolve(copy(h.state)); await loading;
+  assert.equal(p.data.signatureDate, '2026-11-20'); assert.equal(p.data.signatureDirty, true);
+});
+
+test('同一合同换了原件，保留本次签约日期并展示最新原件，已放弃的调整不再要求填写原因', async () => {
+  const h = harness({ role: 'sales', route: { ...signingRoute, contractId: '91' } }), p = h.page;
+  h.state.contract.assetId = '301'; await h.open();
+  p.setSignatureDate({ detail: { value: '2026-11-20' } });
+  p.input(event('label', '第一笔', p.data.form.rows[0].key));
+  h.state.contract.revision++; h.state.contract.assetId = '302'; h.state.stages[0].label = '新备料款';
+  await p.load(); const loading = p.reloadLatest(); await tick();
+  assert.match(h.modal.content, /第1期节点名称/); h.modal.success({ confirm: true }); await loading;
+  assert.equal(p.data.form.rows[0].label, '新备料款'); assert.equal(p.data.dirty, false);
+  assert.equal(p.data.signatureAsset, '302'); assert.equal(p.data.signatureDate, '2026-11-20');
+  await p.nextStep(); assert.equal(p.data.panel, 'signature'); assert.equal(h.callsFor('save').length, 0);
+});
+
+test('原有待签合同总额变化，重载和再次回页都不能把旧原件自动填回来', async () => {
+  const h = harness({ role: 'sales', route: { ...signingRoute, contractId: '91' } }), p = h.page;
+  h.state.contract.assetId = '301'; await h.open();
+  p.input(event('reason', '客户确认调整付款计划'));
+  h.state.contract.revision++; h.state.contract.totalCents = 12000; h.state.stages[1].amountCents = 6000;
+  await p.load(); await p.reloadLatest();
+  assert.match(p.data.reloadNotice, /重新选择合同原件/);
+  assert.equal(p.data.signatureAsset, ''); assert.equal(p.data.form.reason, '客户确认调整付款计划');
+  p.onHide(); await h.open(); assert.equal(p.data.signatureAsset, '');
+  assert.equal(h.callsFor('sign').length, 0);
+});
+
+test('草案移除时仅保留本页已填的分期，说明来源已失效且不写回草案', async () => {
+  const { h, p, choose, source, text } = quoteAndDraft();
+  await h.open(); choose('draft'); p.input(event('label', '已约定首款', 'draft-0'));
+  source.draft = null; await p.nextStep(); await p.reloadLatest();
+  assert.equal(p.data.form.rows[0].label, '已约定首款'); assert.equal(p.data.draftSource, 0);
+  assert.match(text(), /原付款草案已不可用/); assert.equal(h.callsFor('saveDraft').length, 0);
+  assert.equal(h.callsFor('create').length, 0);
 });
 
 test('用这份报价按金额沿用保留日期及交付条件，默认三期只能明确选用', async () => {
