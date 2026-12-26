@@ -1,5 +1,5 @@
 // 微信官方登录与头像昵称能力静态验证（对标同行做法）：
-// 1) 一键登录按钮=微信官方绿 + 官方双气泡图标；2) 资料页=官方头像昵称填写能力（chooseAvatar/type=nickname）
+// 1) 登录页使用自有品牌和手机号验证组件；2) 资料页使用头像昵称填写能力（chooseAvatar/type=nickname）
 // 3) 头像上传链（http.upload → /infra/file/upload → PUT /platform/profile/mine avatar URL）。
 // 用法：node scripts/verify-wechat-login-official.cjs
 const assert = require('node:assert/strict');
@@ -15,12 +15,9 @@ const http = read('miniprogram/api/http.js');
 const wxss = read('miniprogram/pages/account/index.wxss');
 const profile = require('../miniprogram/utils/platform-profile');
 
-// 1) 登录按钮：官方绿底 + 官方图标；绑定由登录后的同账号接口完成
+// 1) 保留登录和验证能力，避免在手机号验证前置页混淆官方身份。
 assert(wxml.includes('bindtap="wechatLogin"') && wxml.includes('open-type="getPhoneNumber"'), '首次微信登录使用官方手机号授权');
-assert(wxml.includes('class="wechat-login-icon" src="/pages/account/assets/wechat-logo.png"'), '一键登录按钮使用微信官方双气泡图标');
-assert(fs.existsSync(path.join(root, 'miniprogram/pages/account/assets/wechat-logo.png')), '微信官方图标资产存在');
-assert(wxss.includes('.login-card .solid.wechat-login-btn{display:flex;align-items:center;justify-content:center;gap:12rpx;background:#07c160!important;color:#fff!important}'), '一键登录按钮为微信官方绿（!important 穿透品牌渐变）');
-assert(wxss.includes('.wechat-login-icon{width:44rpx;height:44rpx;flex-shrink:0}'), '官方图标尺寸样式存在');
+assert.doesNotMatch(wxml,/wechat-logo\.png|wechat-login-icon|微信一键登录|授权手机号并登录/i,'不复用被驳回的官方图标和登录文案');
 
 // 2) 资料页：微信官方头像昵称填写能力（2022-10 后 getUserProfile 已废，官方唯一正道）
 assert(wxml.includes('open-type="chooseAvatar"') && wxml.includes('bind:chooseavatar="onChooseAvatar"'), '头像按钮走官方 chooseAvatar 能力');
@@ -33,12 +30,11 @@ assert(wxml.includes('class="login-brand" src="/assets/brand.png"'), '登录页�
 assert(!wxml.includes('<text class="large">众墅之家</text>'), '大标题已删（logo 自含品牌名，不再重复）');
 assert(!wxml.includes('wechat-login-tip') && !wxml.includes('使用微信绑定的手机号一键登录'), '微信 tab 静态说明文字已精简删除');
 assert(!wxml.includes('无法授权手机号时'), '静态 fallback 提示已删（退路改为失败时动态提示）');
-assert(wxml.includes('<text>微信一键登录</text>'), '按钮文案与 tab 同名（精简）');
+assert(wxml.includes('>一键登录<') && wxml.includes('>手机号快捷登录<'), '一键登录和补验手机号分步展示');
 assert(js.includes('wechatPhoneRequired:true') && !js.includes('bindWechatAfterLogin'), '未识别微信时授权手机号，不要求手动绑定');
 assert(js.includes('phoneCode:phoneCode||undefined'), '微信授权 code 提交后端自动匹配');
 assert(wxss.includes('.login-brand{display:block;margin:0 auto 24rpx;width:440rpx;height:120rpx}'), '品牌字标横条样式存在');
-assert(wxss.includes('background:#07c160!important;color:#fff!important}'), '一键登录按钮官方绿以 !important 穿透（实测普通声明被品牌渐变压过）');
-assert(wxss.includes('.wechat-actions{margin-top:40rpx}'), '微信 tab seg 与按钮拉开呼吸间距（40rpx）');
+assert(wxss.includes('.wechat-actions{margin-top:40rpx}'), '快捷登录页签与按钮保持间距（40rpx）');
 const layout = read('miniprogram/pages/account/layout.wxss');
 assert(!layout.includes('.login-card>.solid{margin:32rpx 0 15rpx}'), '按钮老结构死规则已清（page-actions 包裹后无目标）');
 
@@ -62,6 +58,6 @@ const remote = { id: 7, nickname: '当前用户', mobile: '13800000000', avatar:
 assert.equal(profile.mergeProfile(cached, remote, 7).avatar, remote.avatar, '后端头像 URL 合入同用户资料');
 assert.equal(profile.mergeProfile(cached, { ...remote, avatar: null }, 7).avatar, '/assets/account-avatar.jpg', '后端空头像不保留旧头像');
 
-console.log('verify-wechat-login-official ✔  全部断言通过（官方图标登录 + 头像昵称官方能力 + 上传链契约完整）');
 assert(wxml.includes('login-consent-panel') && !wxml.includes('login-agreement'), '协议改为两通道共用弹窗');
 assert(wxss.includes('.login-password-input{letter-spacing:0!important'), '密码输入恢复正常字距');
+console.log('verify-wechat-login-official ✔  全部断言通过（品牌登录 + 手机号验证 + 头像昵称与上传）');
