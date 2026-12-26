@@ -38,18 +38,22 @@ function setup(){
   const http={tenantId:()=>1,token:()=>true,sessionGeneration:()=>1,requestGuard:()=>()=>active,sessionGuard:()=>()=>active};
   wx.navigateTo=opt=>opt.success({eventChannel:{emit:(event,source)=>callbacks.push([opt.url,event,source])}});
   const modules={};
-  const upload=(kind,person,alive,progress)=>{onProgress=progress;return new Promise((resolve,reject)=>{resolveUpload=resolve;rejectUpload=reject;});};
+  const upload=(file,kind,person,alive,progress)=>{onProgress=progress;return new Promise((resolve,reject)=>{resolveUpload=resolve;rejectUpload=reject;});};
+  upload.choose=()=>new Promise((resolve,reject)=>{chosen=resolve;rejectUpload=reject;});
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/studio/characters/index.js'),'utf8'),{Page:p=>definition=p,wx,Date:class extends Date {static now(){return now;}},
     setInterval(fn){timer=fn;return 1;},clearInterval(){timer=null;},setTimeout,clearTimeout,
     require:p=>p.endsWith('/http')?http:p.endsWith('/studio')?{scope:()=>1,guard:()=>true}:p.endsWith('/auth')?{currentApiPost:()=>({orgId:1,userId:2,postId:3})}:p.endsWith('/clone-media')?{checkVideo:async()=>({duration:18,width:1080,height:1920})}:p.endsWith('/clone-upload')?upload:p.endsWith('/platform-content')?{degradeMessage:e=>e.message}:modules});
   const page={...definition,data:structuredClone(definition.data),__scope:1,__generation:1,setData(p){Object.assign(this.data,p);patches.push(p);}};
   Object.assign(page.data,{canManage:true,digitalPersona:{id:'42'},cloneKind:'AVATAR',cloneQuote:{available:true},cloneUploadId:'old',cloneConsented:true});
-  return {page,upload,patches,callbacks,advance:ms=>{now+=ms;timer?.();},running:()=>!!timer,phase:(n,text,state)=>onProgress(n,text,state),
+  return {page,upload,patches,callbacks,choose:()=>chosen({path:'wxfile://person.mp4',name:'person.mp4',sizeBytes:1048576}),
+    async startUpload(){const picking=page.uploadClone();this.choose();await picking;page.consent({detail:{value:['authorized']}});},
+    advance:ms=>{now+=ms;timer?.();},running:()=>!!timer,phase:(n,text,state)=>onProgress(n,text,state),
     resolve:()=>resolveUpload({id:'new-upload',name:'person.mp4',size:1048576,preview:{uploadId:'new-upload'}}),reject:()=>rejectUpload(Error('上传中断')),cancel:()=>rejectUpload({cancelled:true}),inactive:()=>active=false};
 }
-test('return from the embedded picker requires a new consent for the new file',async()=>{
-  const h=setup();const done=h.page.uploadClone();
+test('return from the picker requires new consent before uploading the new file',async()=>{
+  const h=setup();const picking=h.page.uploadClone();h.choose();await picking;
   assert.equal(h.page.data.cloneUploadId,'');assert.equal(h.page.data.cloneConsented,false);
+  h.page.consent({detail:{value:['authorized']}});const done=h.page.submitCloneFile();
   h.resolve();await done;assert.equal(h.page.data.cloneUploadId,'new-upload');assert.equal(h.page.data.cloneFileName,'person.mp4');
   assert.equal(h.page.data.cloneUploading,false);
   h.page.replayUpload();
@@ -60,7 +64,7 @@ test('return from the embedded picker requires a new consent for the new file',a
   assert.equal(h.callbacks.length,count);
 });
 test('failed replacement cannot submit the previous file',async()=>{
-  const h=setup();const done=h.page.uploadClone();h.reject();await done;
+  const h=setup();await h.startUpload();const done=h.page.submitCloneFile();h.reject();await done;
   assert.equal(h.page.data.cloneUploadId,'');assert.match(h.page.data.cloneError,/上传中断/);
   assert.equal(h.running(),false);
 });
@@ -68,19 +72,17 @@ test('opening the picker and waiting for file selection never starts upload acti
   const h=setup(),done=h.page.uploadClone();
   assert.equal(h.page.data.cloneUploadPhase,0);
   assert.equal(h.page.data.cloneSelecting,true);assert.equal(h.page.data.cloneUploading,false);assert.equal(h.running(),false);
-  h.phase(1,'正在申请直传凭证…');h.advance(6000);
-  h.phase(2,'等待选择素材…');h.advance(6000);
+  h.advance(12000);
   assert.equal(h.page.data.cloneUploading,false);assert.equal(h.running(),false);assert.equal(h.page.data.cloneUploadElapsed,0);
   assert.ok(h.patches.every(p=>p.cloneUploading!==true));
   h.cancel();await done;assert.equal(h.page.data.cloneSelecting,false);assert.equal(h.page.data.cloneError,'');
 });
 test('cancelled selection preserves the previous confirmed file and its consent',async()=>{
-  for(const phase of [0,2]) {
+  for(const replace of [false,true]) {
     const h=setup(),preview={uploadId:'old',previewKey:'old-preview'};
     h.page.__clonePreview=preview;
     Object.assign(h.page.data,{cloneFileName:'原素材.mp4',cloneFileMeta:'1 MiB',canReplayUpload:true,cloneVideoPath:'wxfile://old.mp4'});
-    const done=h.page.uploadClone();
-    if(phase)h.phase(phase,'等待选择素材…');
+    const done=replace?h.page.replaceCloneFile():h.page.uploadClone();
     h.cancel();await done;
     assert.equal(h.page.data.cloneUploadId,'old');assert.equal(h.page.data.cloneConsented,true);
     assert.equal(h.page.data.cloneFileName,'原素材.mp4');assert.equal(h.page.data.cloneVideoPath,'wxfile://old.mp4');
@@ -89,8 +91,8 @@ test('cancelled selection preserves the previous confirmed file and its consent'
   }
 });
 test('receipt confirmation starts its own elapsed time and stops on completion',async()=>{
-  const h=setup(),done=h.page.uploadClone();
-  h.phase(2,'等待选择素材…');h.advance(20000);
+  const h=setup();await h.startUpload();const done=h.page.submitCloneFile();
+  h.advance(20000);
   h.phase(3,'正在确认上传回执…');
   assert.equal(h.page.data.cloneUploadElapsed,0);assert.equal(h.page.data.cloneUploading,true);assert.equal(h.page.data.cloneSelecting,false);
   h.page.__hidden=true;h.advance(6200);
@@ -103,7 +105,7 @@ test('receipt confirmation starts its own elapsed time and stops on completion',
   h.advance(9000);assert.equal(h.page.data.cloneUploadElapsed,8);
 });
 test('a selected native file starts activity during upload and format processing',async()=>{
-  const h=setup(),done=h.page.uploadClone();
+  const h=setup();await h.startUpload();const done=h.page.submitCloneFile();
   assert.equal(h.page.data.cloneUploading,false);
   h.phase(0,'正在读取素材…',{selected:true});
   assert.equal(h.page.data.cloneUploading,true);assert.equal(h.page.data.cloneSelecting,false);
@@ -112,7 +114,7 @@ test('a selected native file starts activity during upload and format processing
   h.resolve();await done;assert.equal(h.running(),false);
 });
 test('returning after an account switch cannot restore previous media',async()=>{
-  const h=setup();const done=h.page.uploadClone();h.inactive();const count=h.patches.length;h.resolve();await done;
+  const h=setup();const done=h.page.uploadClone();h.inactive();const count=h.patches.length;h.choose();await done;
   assert.equal(h.patches.length,count);
   assert.equal(h.running(),false);
 });
@@ -169,12 +171,21 @@ test('lost confirmations survive reopening the correct persona and resume creati
   vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/studio/characters/hifly-upload.js'),'utf8'),{
     module:mod,wx,require:()=>api
   });
+  const legacy = mod.exports;
+  const upload = (file,...args)=>legacy(...args);
+  upload.choose = async ()=>({path:'wxfile://sample.mp4',name:'样本.mp4',sizeBytes:75});
+  upload.confirmReceipt = legacy.confirmReceipt;
+  async function submit(page,replace=false) {
+    await (replace?page.replaceCloneFile():page.uploadClone());
+    page.consent({detail:{value:['authorized']}});
+    await page.submitCloneFile();
+  }
   function enter(person='42',kind='AVATAR') {
     let definition;
     const http={tenantId:()=>tenant,token:()=>true,sessionGeneration:()=>1,requestGuard:()=>()=>true};
     const studio={scope:()=>post.postId,scopedKey:k=>k};
     const deps={'../../../api/http':http,'../../../api/auth':{currentApiPost:()=>post},'../../../api/franchise/content':api,
-      '../../../utils/studio':studio,'./clone-upload':mod.exports,'../../../utils/platform-content':{degradeMessage:e=>e.message}};
+      '../../../utils/studio':studio,'./clone-upload':upload,'../../../utils/platform-content':{degradeMessage:e=>e.message}};
     vm.runInNewContext(fs.readFileSync(require.resolve('../miniprogram/pages/studio/characters/index.js'),'utf8'),{
       Page:p=>definition=p,wx,require:key=>deps[key]||{},setInterval:()=>1,clearInterval(){}
     });
@@ -185,7 +196,7 @@ test('lost confirmations survive reopening the correct persona and resume creati
     return page;
   }
   const first=enter();
-  await first.uploadClone();
+  await submit(first);
   assert.equal(first.data.cloneReceiptPending,true);
   assert.equal(first.data.cloneUploadId,'');
   assert.equal(requests.length,2);
@@ -214,22 +225,22 @@ test('lost confirmations survive reopening the correct persona and resume creati
   assert.deepEqual([picks,tickets,transfers,receipts.size],[1,1,1,1]);
   assert.equal(storage.size,0);
   online=false;
-  await first.uploadClone();
+  await submit(first);
   assert.equal(first.data.cloneReceiptPending,true);
   online=true;
-  await first.replaceCloneFile();
+  await submit(first,true);
   assert.equal(first.data.cloneReceiptPending,false);
   assert.equal(first.data.cloneUploadId,'3');
   assert.deepEqual([picks,tickets,transfers],[3,3,3]);
   for(const denied of [{code:403,message:'当前岗位没有权限'},{code:1114000001,message:'上传凭证过期或文件已变化'}]){
-    online=false;await first.uploadClone();
+    online=false;await submit(first);
     const count=picks;
     rejection=denied;await first.uploadClone();
     assert.equal(first.data.cloneError,denied.message);
     assert.equal(first.data.cloneReceiptPending,false);
     assert.equal(picks,count);
     assert.equal(enter().data.cloneReceiptPending,false);
-    rejection=null;online=true;await first.uploadClone();
+    rejection=null;online=true;await submit(first);
     assert.equal(picks,count+1);
     assert.equal(first.data.cloneUploadId,String(count+1));
   }
@@ -266,7 +277,11 @@ function nativeUploadHarness({kind='AVATAR',file={tempFilePath:'wxfile://origina
     module,wx,require:key=>deps[key]
   });
   return {module,api,deps,events,progress,remembered,
-    run:()=>module.exports(kind,'42',()=>valid,(...args)=>progress.push(args),source=>{remembered.push(source);events.push(['remember',source.assetId]);}),
+    run:async()=>{
+      const selected=await module.exports.choose(kind,()=>valid);
+      assert.equal(events.length,0);
+      return module.exports(selected,kind,'42',()=>valid,(...args)=>progress.push(args),source=>{remembered.push(source);events.push(['remember',source.assetId]);});
+    },
     choose:()=>select.success({tempFiles:file?[file]:[]}),cancel:()=>select.fail({errMsg:'chooseMedia:fail cancel'}),
     change:()=>valid=false,alive:()=>valid};
 }

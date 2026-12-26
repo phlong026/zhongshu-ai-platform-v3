@@ -1,5 +1,6 @@
 const DEFAULT_KEY = 'zs-login-default-account-v1';
-const CONSENT_KEY = 'zs-login-consent-v1';
+// 旧包也能拿到新版本号，但只能展示旧正文，不能沿用它缓存的确认。
+const CONSENT_KEY = 'zs-login-consent-v2';
 
 function publicAccount(account) {
   if (!account || account.accountId === undefined || !account.loginName) return null;

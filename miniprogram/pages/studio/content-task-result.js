@@ -5,12 +5,15 @@ function describe(task) {
   if (!info) return null;
   const result = task.result || {};
   const httpUrl = value => /^https?:\/\//i.test(String(value || '')) ? String(value) : '';
-  return { taskKind: task.kind, kindLabel: info[0], outputType: info[1],
-    resultText: String(result.text || result.script || ''),
+  const resultText = String(result.text || result.script || '');
+  const videoReady = info[1] === 'video' && task.status === 'SUCCEEDED' && !!httpUrl(task.resultUrl);
+  const aiGenerated = videoReady || (task.kind === 'copy' && task.status === 'SUCCEEDED' && !!resultText.trim());
+  return { aiGenerated, taskKind: task.kind, kindLabel: info[0], outputType: info[1],
+    resultText,
     // Source-media URLs must never stand in for a generated video.
     resultUrl: info[1] === 'video' ? httpUrl(task.resultUrl) : '',
     sourceVideoUrl: info[1] === 'source' ? httpUrl(result.videoUrl) : '',
     sourceTitle: String(result.title || ''),
-    videoReady: info[1] === 'video' && task.status === 'SUCCEEDED' && !!httpUrl(task.resultUrl) };
+    videoReady };
 }
 module.exports = { describe };

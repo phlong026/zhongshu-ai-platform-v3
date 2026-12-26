@@ -37,7 +37,7 @@ Page({
     if (!studio.guard()) return;
     const post = auth.currentApiPost();
     this.__hidden=false;
-    if(this.__scope!==studio.scope()||this.__generation!==http.sessionGeneration()) {this.__cloneManagement=null;this.__pendingReceipt=null;this.__clonePreview=null;this.resetAudioPreview();this.stopUploadClock();this.cancelCloneRefresh();this.__cloneAttempt=null;this.__pendingCloneKind=null;if(this.__audio)this.__audio.destroy();this.setData({view:'home',pageTitle:'人物库',rows:[],filtered:[],editing:false,form:{},editId:'',digitalPersona:null,digitalPeople:[],cloneEntryKind:'',cloneRows:[],visibleCloneRows:[],avatarCloneRows:[],cloneListError:'',avatarCount:0,voiceCount:0,canUseDigital:false,cloneLoading:false,cloneBusy:false,cloneError:'',cloneRetry:false,cloneSelecting:false,cloneUploading:false,clonePreviewOpen:false,cloneAudioPath:'',cloneVideoPath:'',cloneVideoPoster:'',cloneUploadId:'',canReplayUpload:false,cloneReceiptPending:false,cloneFileName:'',cloneFileMeta:'',clonePreviewError:'',cloneConsented:false});}
+    if(this.__scope!==studio.scope()||this.__generation!==http.sessionGeneration()) {this.__cloneManagement=null;this.__pendingReceipt=null;this.__cloneFile=null;this.__clonePreview=null;this.resetAudioPreview();this.stopUploadClock();this.cancelCloneRefresh();this.__cloneAttempt=null;this.__pendingCloneKind=null;if(this.__audio)this.__audio.destroy();this.setData({view:'home',pageTitle:'人物库',rows:[],filtered:[],editing:false,form:{},editId:'',digitalPersona:null,digitalPeople:[],cloneEntryKind:'',cloneRows:[],visibleCloneRows:[],avatarCloneRows:[],cloneListError:'',avatarCount:0,voiceCount:0,canUseDigital:false,cloneLoading:false,cloneBusy:false,cloneError:'',cloneRetry:false,cloneSelecting:false,cloneUploading:false,clonePreviewOpen:false,cloneAudioPath:'',cloneVideoPath:'',cloneVideoPoster:'',cloneUploadId:'',canReplayUpload:false,cloneReceiptPending:false,cloneFileName:'',cloneFileMeta:'',clonePreviewError:'',cloneConsented:false});}
     this.__scope = studio.scope();
     this.__generation=http.sessionGeneration();
     if (this.__uploadTick) this.__uploadTick();
@@ -54,7 +54,7 @@ Page({
     if(this.__audio)this.__audio.stop(); },
   alive() { return !this.__closed && !!http.token() && this.__scope === studio.scope()&&this.__generation===http.sessionGeneration(); },
   showView(view) {this.pauseAudioPreview();this.cancelCloneRefresh();this.setData({cloneRefreshError:'',view,pageTitle:view==='edit'&&this.data.editId?'编辑定位':TITLES[view],error:''});if(wx.pageScrollTo)wx.pageScrollTo({scrollTop:0,duration:0});},
-  back() {if(this.data.clonePreviewOpen)return this.closeClonePreview();if(this.data.saving||this.data.cloneBusy)return;if(this.data.view==='supplement')return this.showView('edit');if(this.data.view==='edit')return this.close();this.__cloneAttempt=null;this.setData({cloneRetry:false});this.showView(this.data.view==='detail'?'home':this.data.digitalPersona?'detail':'home');},
+  back() {if(this.data.clonePreviewOpen)return this.closeClonePreview();if(this.data.saving||this.data.cloneBusy)return;if(this.data.view==='supplement')return this.showView('edit');if(this.data.view==='edit')return this.close();this.__cloneAttempt=null;this.__cloneFile=null;this.setData({cloneRetry:false,cloneConsented:false});this.showView(this.data.view==='detail'?'home':this.data.digitalPersona?'detail':'home');},
   detail(e) {const row=this.data.rows.find(r=>r.id===String(e.currentTarget.dataset.id));if(row&&this.alive()){this.setData({digitalPersona:row,canManage:this.canEditPersona(row),profileExpanded:false});this.showView('detail');}},
   toggleProfile() {this.setData({profileExpanded:!this.data.profileExpanded});},
   supplement() {if(this.data.editing&&!this.data.saving)this.showView('supplement');},
@@ -187,7 +187,7 @@ Page({
     const id=e.currentTarget.dataset.id||this.data.digitalPersona&&this.data.digitalPersona.id;
     const row=this.data.rows.find(r=>r.id===String(id));if(!row)return;
     const kind=['AVATAR','VOICE'].includes(e.currentTarget.dataset.kind)?e.currentTarget.dataset.kind:'AVATAR';
-    this.__clonePreview=null;this.resetAudioPreview();this.__cloneTitleAuto=true;
+    this.__cloneFile=null;this.__clonePreview=null;this.resetAudioPreview();this.__cloneTitleAuto=true;
     this.setData({digitalPersona:row,canManage:this.canEditPersona(row),digitalPersonIndex:Math.max(0,this.data.digitalPeople.findIndex(person=>person.id===row.id)),cloneEntryKind:kind,cloneRows:[],visibleCloneRows:[],avatarCloneRows:[],cloneListError:'',avatarCount:0,voiceCount:0,canUseDigital:false,cloneKind:kind,cloneTitle:(row.name.slice(0,9)+' · '+(kind==='AVATAR'?'视频分身':'克隆声音')+' 1'),cloneUploadId:'',canReplayUpload:false,cloneReceiptPending:false,cloneConsented:false,cloneQuote:null,cloneRetry:false,cloneError:'',cloneFileName:'',cloneUploadStatus:'',cloneSelecting:false,cloneUploading:false,clonePreviewOpen:false,cloneAudioPath:'',cloneVideoPath:'',cloneVideoPoster:'',cloneFileMeta:'',clonePreviewError:'',cloneCreatedNotice:''});
     this.__cloneAttempt = null;
     if (resourcesOnly) {
@@ -332,7 +332,10 @@ Page({
     }
   },
   cloneTitle(e) {if(!this.data.cloneRetry){this.__cloneTitleAuto=false;this.setData({cloneTitle:e.detail.value});}},
-  consent(e) {this.setData({cloneConsented:e.detail.value.includes('authorized')});},
+  consent(e) {
+    if(this.data.cloneBusy||this.data.cloneRetry||(!this.__cloneFile&&!this.data.cloneUploadId))return;
+    this.setData({cloneConsented:e.detail.value.includes('authorized'),cloneError:''});
+  },
   receiptKey(person,kind) {
     const post = auth.currentApiPost();
     if (!post?.userId || !post.orgId || !post.postId) return '';
@@ -357,39 +360,54 @@ Page({
     }
   },
   replaceCloneFile() { return this.uploadClone(true); },
-  async uploadClone(discardPending) {
-    if(!this.alive()||!this.data.canManage||this.data.cloneBusy||this.data.cloneRetry||!this.data.digitalPersona)return;
-    const kind=this.data.cloneKind,person=this.data.digitalPersona.id;
+  async uploadClone(replace) {
+    const {digitalPersona,cloneKind:kind} = this.data;
+    if(!this.alive()||!this.data.canManage||this.data.cloneBusy||this.data.cloneRetry||!digitalPersona||digitalPersona.enabled===false)return;
+    const person = digitalPersona.id;
     const key = this.receiptKey(person,kind);
     if (!key) return this.setData({cloneError:'请重新选择当前岗位再上传素材'});
-    let pending = this.pendingReceipt(key);
-    const guard=http.requestGuard('clone-upload');
-    const alive=()=>guard()&&this.alive()&&this.data.digitalPersona&&this.data.digitalPersona.id===person&&this.data.cloneKind===kind;
-    if (discardPending === true) {
+    const pending = this.pendingReceipt(key);
+    if (pending && replace !== true) return this.submitCloneFile();
+    const guard = http.requestGuard('clone-picker');
+    const alive = () => guard() && this.alive() && this.receiptKey(this.data.digitalPersona?.id,this.data.cloneKind) === key;
+    this.setData({cloneBusy:true,cloneSelecting:true,cloneError:''});
+    try {
+      const file = await require('./clone-upload').choose(kind,alive);
+      if (!alive() || !this.data.canManage || this.data.digitalPersona.enabled === false) return;
       this.forgetReceipt(key,pending);
-      pending = null;
-      this.setData({cloneReceiptPending:false,cloneFileName:'',cloneError:''});
+      this.resetAudioPreview();
+      this.__cloneFile = {file,key};
+      this.__clonePreview = null;
+      this.setData({
+        cloneUploadId:'',canReplayUpload:false,cloneConsented:false,cloneReceiptPending:false,
+        cloneFileName:file.name,cloneFileMeta:(file.sizeBytes/1024/1024).toFixed(1)+' MiB',
+        cloneVideoPath:kind==='AVATAR'?file.path:'',cloneAudioPath:kind==='VOICE'?file.path:'',
+        cloneVideoPoster:'',clonePreviewError:'',cloneUploadStatus:'',cloneUploadElapsed:0,cloneUploadPhase:0
+      });
+    } catch (error) {
+      if (alive() && !error.cancelled) this.setData({cloneError:P.degradeMessage(error)});
+    } finally {
+      if (alive()) { this.setData({cloneBusy:false,cloneSelecting:false}); this.scheduleRefresh(); }
     }
-    if (!pending && !this.data.cloneQuote?.available) {
-      this.setData({cloneBusy:true});
-      try { await this.loadQuote(); } finally { if (alive()) this.setData({cloneBusy:false}); }
-      if (!alive()) return;
-      if (!this.data.cloneQuote?.available) return this.setData({cloneError:this.data.cloneQuote?.message||'暂时无法获取制作价格，请重试'});
-    }
-    const previous = Object.fromEntries(['cloneUploadId','canReplayUpload','cloneConsented','cloneFileName','cloneFileMeta',
-      'cloneVideoPath','cloneAudioPath','cloneVideoPoster','cloneUploadStatus','cloneReceiptPending','clonePreviewError']
-      .map(field => [field,this.data[field]]));
-    const previousPreview = this.__clonePreview;
+  },
+  async submitCloneFile() {
+    const {digitalPersona,cloneKind:kind} = this.data;
+    if(!this.alive()||!this.data.canManage||this.data.cloneBusy||this.data.cloneRetry||!digitalPersona||digitalPersona.enabled===false)return;
+    const person = digitalPersona.id;
+    const key = this.receiptKey(person,kind);
+    let pending = this.pendingReceipt(key);
+    const selection = this.__cloneFile;
+    if (!key || (!pending && (!this.data.cloneConsented || !this.data.cloneQuote?.available || selection?.key !== key))) return;
+    const guard = http.requestGuard('clone-upload');
+    const active = () => guard() && this.alive() && this.receiptKey(this.data.digitalPersona?.id,this.data.cloneKind) === key;
+    const alive = () => active() && this.data.canManage && this.data.digitalPersona.enabled !== false &&
+      (!selection || (this.__cloneFile === selection && this.data.cloneConsented));
     this.resetAudioPreview();
-    this.__clonePreview = null;
-    this.setData({cloneBusy:true,cloneSelecting:!pending,cloneUploading:false,cloneError:'',cloneUploadId:'',canReplayUpload:false,cloneConsented:false,
-      cloneFileName:'',cloneFileMeta:'',cloneVideoPath:'',cloneAudioPath:'',cloneVideoPoster:'',
+    this.setData({cloneBusy:true,cloneError:'',cloneUploadId:'',canReplayUpload:false,
       cloneReceiptPending:!!pending,cloneUploadElapsed:0,cloneUploadPhase:pending?3:0,cloneUploadStatus:''});
     let tick;
     const progress = (phase, status, state = {}) => {
       if (!alive()) return;
-      // Native uploads signal selection explicitly; legacy web-view receipts arrive
-      // after transfer. Preparing a picker or grant must never look like an upload.
       if (state.selected || phase >= 3) {
         if (!tick) tick = this.startUploadClock(alive);
         tick();
@@ -400,13 +418,14 @@ Page({
     try {
       const upload = require('./clone-upload');
       const uploaded = pending ? await upload.confirmReceipt(pending,alive,progress) :
-        await upload(kind,person,alive,progress,source => {
+        await upload(selection.file,kind,person,alive,progress,source => {
           if (alive()) { pending = source; this.rememberReceipt(key,source); }
         });
       if(alive()) {
         this.forgetReceipt(key,pending);
+        this.__cloneFile = null;
         this.__clonePreview = uploaded.preview;
-        this.setData({cloneReceiptPending:false,cloneUploadId:uploaded.id,cloneFileName:uploaded.name,canReplayUpload:!!uploaded.preview,
+        this.setData({cloneReceiptPending:false,cloneConsented:!!selection&&this.data.cloneConsented,cloneUploadId:uploaded.id,cloneFileName:uploaded.name,canReplayUpload:!!uploaded.preview,
           cloneFileMeta:(uploaded.size/1024/1024).toFixed(1)+' MiB',cloneUploadStatus:'素材已上传'});
         if (!this.data.cloneQuote?.available) this.loadQuote();
       }
@@ -414,17 +433,18 @@ Page({
       if(alive()) {
         const code = Number(error.code);
         const transient = code === -1 || code === 408 || code === 429 || code === 1114000012 || (code >= 500 && code < 600);
-        if (pending && code > 0 && !transient) { this.forgetReceipt(key,pending); pending = null; }
+        const rejected = pending && code > 0 && !transient;
+        if (rejected) { this.forgetReceipt(key,pending); pending = null; }
         const reason = error.cancelled ? '' : P.degradeMessage(error);
         const message = pending && code === -1 ? '文件已传完，网络恢复后可重试确认。' : reason;
-        if (error.cancelled && !pending) {
-          this.__clonePreview = previousPreview;
-          this.setData({...previous,cloneError:''});
-        } else this.setData({cloneReceiptPending:!!pending,cloneFileName:pending?.name||'',cloneError:message,cloneUploadStatus:''});
+        if (pending || rejected || code === 403) this.__cloneFile = null;
+        this.setData({cloneReceiptPending:!!pending,cloneFileName:pending?.name||this.__cloneFile?.file.name||'',
+          cloneConsented:!!this.__cloneFile&&this.data.cloneConsented,cloneError:message,cloneUploadStatus:'',
+          ...(!pending&&!this.__cloneFile?{cloneVideoPath:'',cloneAudioPath:'',cloneFileMeta:''}:{})});
       }
     } finally {
       if (tick && this.__uploadTick === tick) this.stopUploadClock();
-      if(alive()){this.setData({cloneBusy:false,cloneSelecting:false,cloneUploading:false});this.scheduleRefresh();}
+      if(active()){this.setData({cloneBusy:false,cloneUploading:false});this.scheduleRefresh();}
     }
   },
   async replayUpload() {
@@ -484,8 +504,14 @@ Page({
     if(!this.__cloneAttempt){
       const title = String(this.data.cloneTitle || '').trim();
       if(!title || title.length > CLONE_TITLE_LIMIT)return this.setData({cloneError:CLONE_TITLE_ERROR});
-      if(!this.data.cloneUploadId||!this.data.cloneConsented)return this.setData({cloneError:'请上传素材并确认授权'});
+      if(!this.data.cloneConsented||(!this.data.cloneUploadId&&!this.__cloneFile))return this.setData({cloneError:'请选择素材并确认授权'});
       if(!quote||!quote.available)return this.setData({cloneError:quote&&quote.message||'请先获取制作价格'});
+      if (!this.data.cloneUploadId) {
+        await this.submitCloneFile();
+        if (!this.alive() || !this.data.canManage || this.data.digitalPersona?.id !== person ||
+          this.data.digitalPersona.enabled === false || !this.data.cloneUploadId || !this.data.cloneConsented ||
+          this.data.cloneQuote !== quote || this.data.cloneTitle.trim() !== title) return;
+      }
       this.__cloneAttempt={key:'clone-'+Date.now()+'-'+Math.floor(Math.random()*1e8),body:{kind:this.data.cloneKind,title,sourceUploadId:this.data.cloneUploadId,consentVersion:quote.consentVersion,confirmedCredits:quote.credits}};
       wx.setStorageSync(studio.scopedKey('zs-clone-attempt:'+person),this.__cloneAttempt);
     }

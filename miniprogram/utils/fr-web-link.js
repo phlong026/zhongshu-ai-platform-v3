@@ -21,7 +21,7 @@
 const ALLOWED_NEXT = ['/fr/finance'];
 const DEFAULT_NEXT = '/fr/finance';
 const STORAGE_KEY = 'zs-fr-host';
-const NOT_CONFIGURED = 'Web 门户地址未配置：请在 config/env.js 填入 FR_HOST，或经 storage zs-fr-host 覆写';
+const NOT_CONFIGURED = '电脑端核对暂不可用，请联系管理员';
 const CREDENTIAL_PATTERN = /token|access[-_]?refresh|authorization|cookie|session|secret/i;
 const HOST_PATTERN = /^https:\/\/([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(0|[1-9][0-9]{0,4}))?$/;
 const HOST_MAX = 253;

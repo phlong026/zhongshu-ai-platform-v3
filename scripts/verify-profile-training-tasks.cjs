@@ -279,7 +279,7 @@ test('用户协议归入隐私政策，返回协议上一级仍是隐私政策',
   await runtime.callWxMethod('navigateTo',{url:'/pages/account/index?view=policy'});await flush();
   const page=getCurrentPages().at(-1),ui=await runtime.currentPage();
   const screen=allText(render(path.resolve(__dirname,'../miniprogram/pages/account/index.wxml'),page.data));
-  assert.match(screen,/生效日期.*2026-11-15.*用户协议.*我们收集的信息/s);
+  assert.match(screen,/生效日期.*2026-12-26.*用户协议.*我们收集的信息.*数字人.*撤回授权/s);
   await (await ui.$('button[data-view="agreement"]')).tap();await flush();
   const agreement=getCurrentPages().at(-1);
   assert.equal(agreement.data.view,'agreement');

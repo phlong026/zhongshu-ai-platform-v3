@@ -15,6 +15,8 @@ function pickerError(error) {
 }
 
 async function choose(kind, alive) {
+  if (!['AVATAR','VOICE'].includes(kind)) throw Error('请选择分身或声音');
+  ensure(alive);
   let fromChat = kind === 'VOICE';
   if (!fromChat) {
     const choice = await new Promise((resolve, reject) => wx.showActionSheet({
@@ -39,10 +41,9 @@ async function choose(kind, alive) {
     mimeType:file.mimeType || '', sizeBytes:Number(file.size) || 0};
 }
 
-async function upload(kind, personaId, alive, progress = () => {}, remember = () => {}) {
+async function upload(file, kind, personaId, alive, progress = () => {}, remember = () => {}) {
   if (!['AVATAR','VOICE'].includes(kind)) throw Error('请选择分身或声音');
   ensure(alive);
-  const file = await choose(kind, alive);
   const onStage = stage => {
     if (alive() && stages[stage]) progress(...stages[stage], {selected:true});
   };
@@ -98,5 +99,6 @@ async function previewSource(source, alive) {
 }
 
 module.exports = upload;
+module.exports.choose = choose;
 module.exports.confirmReceipt = confirmReceipt;
 module.exports.previewSource = previewSource;

@@ -102,7 +102,7 @@ function customerRow(c, ctx) {
   const fresh = !c.lastFollowAt;
   const lastDate = toDate(c.lastFollowAt);
   const name = c.name || '';
-  const phoneText = c.phone ? maskPhone(c.phone) : (c.wechat || '暂无联系方式');
+  const phoneText = maskPhone(c.phone) || '暂无联系方式';
   const searchText = [c.name, c.phone, c.province, c.city, c.district, c.town, c.village, c.addressDetail].filter(Boolean).join(' ');
   const lost = !!flow && flow.status === 'LOST';
   const paused = !!flow && flow.status === 'PAUSED';
@@ -273,7 +273,7 @@ function detailView(detail, ctx) {
   const id = String(c.id);
   return {
     customer: {
-      id, name: c.name || '', phone: c.phone || '', wechat: c.wechat || '',
+      id, name: c.name || '', phone: c.phone || '',
       source: c.source || '', province: c.province || '', city: c.city || '',
       district: c.district || '', town: c.town || '', village: c.village || '',
       regionCode: c.regionCode || '', addressDetail: c.addressDetail || '',
@@ -334,11 +334,10 @@ function capturePayload(form) {
   };
 }
 
-/** 编辑客户：{name,wechat,province,city,summary,revision}（phone/source 不可改） */
+/** 编辑客户：{name,province,city,summary,revision}（phone/source 不可改） */
 function updatePayload(form, revision) {
   return {
     name: String(form.name || '').trim(),
-    wechat: String(form.wechat || '').trim(),
     province: String(form.province || '').trim(),
     city: String(form.city || '').trim(),
     ...addressPayload(form),

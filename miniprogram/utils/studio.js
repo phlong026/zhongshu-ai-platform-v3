@@ -49,6 +49,16 @@ state.copyRevision = Number.isSafeInteger(state.copyRevision) && state.copyRevis
 state.rewriteHistory = Array.isArray(state.rewriteHistory) ? state.rewriteHistory.filter(Boolean) : [];
 if(!state.scriptEdited&&!state.rewriteHistory.some(row=>row.online===true)&&demoScripts.includes(state.script))state.script='';
 if(!state.scriptEdited&&!state.rewriteHistory?.length&&(state.script===state.original||raw?.version<3&&state.script===script))state.script='';
+state.originalAi = !!state.original.trim() && state.originalAi === true;
+// 旧稿仅在生成记录明确已应用，且正文与原文仍匹配时恢复标识。
+if (state.scriptAi === undefined) {
+  const applied = row => row?.online === true && row.applied === true && row.original === state.original;
+  state.scriptAi = state.rewriteHistory.some(row => applied(row) && row.script === state.script)
+    || (Array.isArray(state.copyOptimizations) && state.copyOptimizations.some(row =>
+      row?.online === true && row.applied === true && row.after === state.script));
+}
+state.scriptAi = !!state.script.trim() && state.scriptAi === true;
+state.scriptAiEdited = state.scriptAi && state.scriptAiEdited === true;
 state.publishDrafts = state.publishDrafts && typeof state.publishDrafts === 'object' ? state.publishDrafts : {};
 if (state.publishDraft && state.publishDraft.workId && !state.publishDrafts[state.publishDraft.workId]) state.publishDrafts[state.publishDraft.workId] = clone(state.publishDraft);
 delete state.publishDraft;
@@ -131,6 +141,8 @@ return list;
 function restoreManualDraft() {
 const draft = wx.getStorageSync(scopedKey(require('./storage-keys').creationDraft));
 if (!draft || !draft.text || (typeof draft.workingText === 'string' && draft.workingText !== draft.text)) return false;
-const state = read(); delete state.extraction;state.rewriteHistory=[];state.original = draft.text; state.script = draft.rewrittenText && draft.rewrittenText !== draft.text ? draft.rewrittenText : ''; state.title = draft.text.split('\n')[0].slice(0, 28); delete state.editorBuffer; write(state); return true;
+const state = read(); delete state.extraction;state.rewriteHistory=[];state.original = draft.text; state.script = draft.rewrittenText && draft.rewrittenText !== draft.text ? draft.rewrittenText : ''; state.originalAi = false; state.scriptAi = !!state.script && draft.scriptAi === true;
+state.scriptAiEdited = state.scriptAi && draft.scriptAiEdited === true;
+state.title = draft.text.split('\n')[0].slice(0, 28); delete state.editorBuffer; write(state); return true;
 }
 module.exports = { KEY, title, original, script, initial,scopedKey,scope:storageKey,guard,allowed, read, write, completeTask, saveWork, createPublication,  normalizePublishedUrl, scheduleError, imageFor, kindLabel, formatTime, recentItems, restoreManualDraft, accounts, publicationPlatforms };

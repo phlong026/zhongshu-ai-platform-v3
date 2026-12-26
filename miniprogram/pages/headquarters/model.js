@@ -85,7 +85,7 @@ function customer(row, register) {
       || !Array.isArray(workflow.steps) || workflow.steps.some(step => step.canWrite || step.canComplete || step.canReopen))) throw Error('客户步骤权限格式不正确');
   return {
     id, companyId: api.id(row.companyId), name: text(row.name), companyName: text(row.companyName), brandName: brand(row), status: status(row.status),
-    fields: fields(row, { phone: '电话', wechat: '微信', ownerName: '跟进人员', source: '客户来源', nextVisitDate: '下次联系', lastFollowAt: '最近跟进', summary: '客户需求' }).concat([
+    fields: fields(row, { phone: '电话', ownerName: '跟进人员', source: '客户来源', nextVisitDate: '下次联系', lastFollowAt: '最近跟进', summary: '客户需求' }).concat([
       { label: '建房地址', value: [row.province, row.city, row.district, row.town, row.village, row.addressDetail].filter(Boolean).join(' ') || '—' }
     ]),
     progress: workflow ? Number(workflow.progressPercent) || 0 : 0,

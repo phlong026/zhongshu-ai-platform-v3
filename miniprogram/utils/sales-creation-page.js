@@ -139,7 +139,7 @@ const text=String((task.result&&(task.result.text||task.result.script))||'').tri
 if(!text)throw Error('未提取到口播文案，可手动填写');
 const state=studio.read();
 state.title=text.split('\n')[0].slice(0,28);
-state.original=text;state.script='';state.rewriteHistory=[];state.copyOptimizations=[];
+state.original=text;state.script='';state.originalAi=false;state.scriptAi=false;state.scriptAiEdited=false;state.rewriteHistory=[];state.copyOptimizations=[];
 state.extraction={online:true,taskId:String(task.id||''),sourceTitle:String(media.title||url),sourceUrl:url,extractedAt:Date.now()};
 delete state.editorBuffer;
 if(!alive())return;
@@ -178,12 +178,13 @@ saveDraft() {
 const text = this.data.editorText.trim();
 if (!text) { wx.showToast({ title: '请先填写文案', icon: 'none' }); return; }
 const previous = wx.getStorageSync(studio.scopedKey(require('./storage-keys').creationDraft)) || {};
-const draft = { text, rewrittenText: previous.text === text ? previous.rewrittenText || '' : '', updatedAt: Date.now() };
+const rewrittenText = previous.text === text ? previous.rewrittenText || '' : '';
+const draft = { text, rewrittenText, scriptAi: !!rewrittenText && previous.scriptAi === true, scriptAiEdited: !!rewrittenText && previous.scriptAiEdited === true, updatedAt: Date.now() };
 wx.setStorageSync(studio.scopedKey(require('./storage-keys').creationDraft), draft);
 this.setData({ draft, sheet: '' });
 keyboard.close(this);this.getTabBar?.()?.setData({hidden:false});
 const state = studio.read(); delete state.editorBuffer;
-state.original = text; state.script = draft.rewrittenText; state.title = text.split('\n')[0].slice(0, 28); delete state.extraction;state.rewriteHistory=[];studio.write(state);
+state.original = text; state.originalAi = false; state.script = draft.rewrittenText; state.scriptAi = draft.scriptAi; state.scriptAiEdited = draft.scriptAi && draft.scriptAiEdited; state.title = text.split('\n')[0].slice(0, 28); delete state.extraction;state.rewriteHistory=[];studio.write(state);
 wx.navigateTo({ url: '/pages/studio/index?view=remix' });
 },
 startVideo() { wx.navigateTo({ url: '/pages/ai-video/index' }); },

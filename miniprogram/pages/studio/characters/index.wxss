@@ -19,3 +19,7 @@ page{background:#faf8f4;color:#272321;font-size:30rpx}.characters-page{min-heigh
 .resource-management { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; margin-top: 16rpx; }
 .resource-management .small-button { min-height: 44px; display: flex; align-items: center; justify-content: center; }
 .resource-management .resource-delete { color: var(--zs-danger); background: var(--zs-danger-bg); }
+
+.clone-consent .resource-help{margin-bottom:16rpx}
+.clone-consent .consent-row{align-items:flex-start;line-height:1.6}
+.clone-consent checkbox{flex-shrink:0}
