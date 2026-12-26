@@ -9,6 +9,7 @@ import cn.iocoder.yudao.module.franchise.crm.CustomerService.UpdateCommand;
 import cn.iocoder.yudao.module.franchise.crm.LeadService.CaptureCommand;
 import cn.iocoder.yudao.module.franchise.crm.LeadService.CaptureOutcome;
 import cn.iocoder.yudao.module.franchise.crm.LeadService.CaptureResult;
+import cn.iocoder.yudao.module.franchise.crm.controller.admin.CustomerController;
 import cn.iocoder.yudao.module.franchise.crm.dal.CustomerDO;
 import cn.iocoder.yudao.module.franchise.crm.dal.CustomerMapper.FollowFilter;
 import cn.iocoder.yudao.module.franchise.crm.dal.CustomerFollowDO;
@@ -49,6 +50,8 @@ class CrmIntegrationTest extends FranchisePgIntegrationTest {
     private LeadImportService imports;
     @Resource
     private CustomerService customers;
+    @Resource
+    private FranchiseCommands commands;
     @Resource
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
@@ -360,6 +363,69 @@ class CrmIntegrationTest extends FranchisePgIntegrationTest {
         assertThat(as(salesA1,()->customers.follow(salesA1,id,command,"two-fields")).follows()).hasSize(1);
         org.assertj.core.api.Assertions.assertThatThrownBy(()->as(salesA1,()->customers.follow(salesA1,other,command,"two-fields"))).isInstanceOf(RuntimeException.class);
         org.assertj.core.api.Assertions.assertThatThrownBy(()->as(salesA1,()->customers.follow(salesA1,id,new FollowCommand("回访",null,"VISIT",null),"two-fields"))).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void customerReadsHideStoredWechatAndKeepPhoneSearch() {
+        long user = FakeSystemDirectory.INSTANCE.createUser("客户经理", phone(), null);
+        var owner = fixture.postFor(user, store.orgId(), SALES, store.salesTeamA());
+        String mobile = phone();
+        long id = capture(owner, mobile).customerId();
+        jdbc.update("UPDATE fr_customer SET wechat='stored-wx' WHERE id=?", id);
+        var controller = new CustomerController(customers, currentPost, FakeSystemDirectory.INSTANCE);
+        var rows = as(owner, () -> controller.page(page(), mobile, null, null, null)).getData().getList();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0).phone()).isEqualTo(mobile);
+        assertThat(rows.get(0).wechat()).isNull();
+        assertThat(as(owner, () -> controller.page(page(), "stored-wx", null, null, null))
+                .getData().getList()).isEmpty();
+        var detail = as(owner, () -> controller.get(id)).getData().customer();
+        assertThat(detail.phone()).isEqualTo(mobile);
+        assertThat(detail.wechat()).isNull();
+    }
+
+    @Test
+    void customerEditsIgnoreWechatAndKeepRevisionAndIdempotency() {
+        String mobile = phone();
+        long id = capture(salesA1, mobile).customerId();
+        jdbc.update("UPDATE fr_customer SET wechat='stored-wx' WHERE id=?", id);
+        var controller = new CustomerController(customers, currentPost, FakeSystemDirectory.INSTANCE);
+        long revision = 1;
+        for (String wechat : new String[]{null, "", "other-wx"}) {
+            long expected = revision++;
+            String key = "edit-" + id + "-" + expected;
+            var edit = new CustomerController.UpdateReq("陈女士", wechat, "湖北省", "武汉市", "三层", expected);
+            var updated = as(salesA1, () -> controller.update(id, edit, key)).getData().customer();
+            assertThat(updated.revision()).isEqualTo(revision);
+            assertThat(updated.name()).isEqualTo("陈女士");
+            assertThat(updated.phone()).isEqualTo(mobile);
+            assertThat(updated.wechat()).isNull();
+            assertThat(jdbc.queryForObject("SELECT wechat FROM fr_customer WHERE id=?", String.class, id))
+                    .isEqualTo("stored-wx");
+            assertThat(jdbc.queryForObject("""
+                    SELECT payload::text FROM pf_command_event
+                    WHERE aggregate_type='customer' AND aggregate_id=? AND revision=?
+                    """, String.class, id, revision)).doesNotContain("stored-wx", "other-wx");
+            var retry = new CustomerController.UpdateReq("陈女士", null, "湖北省", "武汉市", "三层", expected);
+            assertThat(as(salesA1, () -> controller.update(id, retry, key)).getData().customer().revision())
+                    .isEqualTo(revision);
+            var changed = new CustomerController.UpdateReq("另一姓名", null, "湖北省", "武汉市", "三层", expected);
+            assertError(() -> as(salesA1, () -> controller.update(id, changed, key)),
+                    cn.iocoder.yudao.framework.common.exception.ZhongshuErrorCodeConstants.IDEMPOTENCY_KEY_REUSED);
+        }
+    }
+
+    @Test
+    void customerEditReplaysAKeyRecordedBeforeWechatWasIgnored() {
+        long id = capture(salesA1, phone()).customerId();
+        var legacy = new UpdateCommand("陈先生", "stored-wx", null, null, "两层乡墅");
+        var key = "old-edit-" + id;
+        jdbc.update("UPDATE fr_customer SET wechat=?, summary=?, revision=2 WHERE id=?",
+                legacy.wechat(), legacy.summary(), id);
+        commands.record(salesA1, CustomerService.AGGREGATE, id, 2, "customer-profile-update", legacy, key);
+        var replay = as(salesA1, () -> customers.update(salesA1, id, legacy, 1, key));
+        assertThat(replay.customer().getRevision()).isEqualTo(2L);
+        assertThat(replay.customer().getWechat()).isEqualTo("stored-wx");
     }
 
     @Test

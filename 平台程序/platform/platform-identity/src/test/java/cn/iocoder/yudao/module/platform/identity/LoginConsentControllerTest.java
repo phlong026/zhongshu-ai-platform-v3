@@ -23,7 +23,7 @@ class LoginConsentControllerTest {
     private final StaffWechatLoginService wechat = mock(StaffWechatLoginService.class);
     private MockMvc mvc;
     private static final String ID = "12345678-1234-1234-1234-123456789012";
-    private static final LoginPolicy.Consent CURRENT = new LoginPolicy.Consent(true,"2026-11-15","2026-11-15");
+    private static final LoginPolicy.Consent CURRENT = new LoginPolicy.Consent(true,"2026-11-15","2026-12-26");
     @BeforeEach void setup() {
         var controller = new PlatformAuthController();
         ReflectionTestUtils.setField(controller, "franchiseAccountAuthService", account);
@@ -39,10 +39,12 @@ class LoginConsentControllerTest {
     @Test void publishesCurrentVersionAndSimplePasswordPolicy() throws Exception {
         mvc.perform(get("/platform/auth/login-policy")).andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.agreementVersion").value(LoginPolicy.current().agreementVersion()))
+                .andExpect(jsonPath("$.data.privacyVersion").value(CURRENT.privacyVersion()))
                 .andExpect(jsonPath("$.data.passwordMinLength").value(6));
     }
     @Test void bothPathsRejectMissingFalseOrOutdatedConsentBeforeAuthenticating() throws Exception {
-        for (var consent : new LoginPolicy.Consent[]{null,new LoginPolicy.Consent(false,"2026-11-15","2026-11-15"),new LoginPolicy.Consent(true,"old","old")}) {
+        for (var consent : new LoginPolicy.Consent[]{null,new LoginPolicy.Consent(false,"2026-11-15","2026-12-26"),
+                new LoginPolicy.Consent(true,"2026-11-15","2026-11-15"),new LoginPolicy.Consent(true,"old","old")}) {
             for (boolean isWechat : new boolean[]{false,true}) mvc.perform(post("/platform/auth/"+(isWechat?"wechat-login":"account/login"))
                     .contentType(MediaType.APPLICATION_JSON).content(body(isWechat,consent))).andExpect(jsonPath("$.code").value(1104000016));
         }

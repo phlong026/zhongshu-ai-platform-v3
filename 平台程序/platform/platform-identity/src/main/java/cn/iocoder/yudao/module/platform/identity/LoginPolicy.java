@@ -8,7 +8,7 @@ public final class LoginPolicy {
     private LoginPolicy() { }
     public record Policy(String agreementVersion, String privacyVersion, int passwordMinLength, int passwordMaxLength) { }
     public record Consent(Boolean accepted, String agreementVersion, String privacyVersion) { }
-    public static Policy current() { return new Policy("2026-11-15", "2026-11-15", 6, 64); }
+    public static Policy current() { return new Policy("2026-11-15", "2026-12-26", 6, 64); }
     public static void require(Consent consent, Integer loginVersion) {
         // 已上线旧版使用底部勾选，继续兼容其原请求；新版两条通道必须提交明确同意及版本。
         if (consent == null && loginVersion == null) return;

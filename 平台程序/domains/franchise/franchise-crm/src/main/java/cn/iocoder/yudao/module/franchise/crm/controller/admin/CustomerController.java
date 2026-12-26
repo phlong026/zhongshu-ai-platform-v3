@@ -108,7 +108,7 @@ public class CustomerController {
                         .stream().collect(java.util.stream.Collectors.toMap(
                                 SystemDirectory.UserBrief::userId, SystemDirectory.UserBrief::name));
         return new PageResult<>(result.getList().stream().map(c -> new CustomerRow(
-                c.getId(), c.getName(), c.getPhone(), c.getWechat(), c.getSource(), c.getProvince(),
+                c.getId(), c.getName(), c.getPhone(), null, c.getSource(), c.getProvince(),
                 c.getCity(), c.getSummary(), c.getStatus(), c.getOwnerUserId(),
                 ownerNames.getOrDefault(c.getOwnerUserId(), ""), c.getNextVisitDate(), c.getLastFollowAt(),
                 c.getRevision(), c.getCreateTime(), c.getDistrict(), c.getTown(), c.getVillage(), c.getRegionCode(),
@@ -152,7 +152,7 @@ public class CustomerController {
     }
 
     @PutMapping("/{id}")
-    @Operation(summary = "编辑客户基本信息（手机号不可改）")
+    @Operation(summary = "编辑客户基本信息（手机号不可改，忽略旧客户端的微信号）")
     @PreAuthorize("@post.has('franchise:customer:write')")
     public CommonResult<CustomerDetail> update(@PathVariable long id, @RequestBody UpdateReq req,
                                        @RequestHeader(value = IDEMPOTENCY_HEADER, required = false) String key) {

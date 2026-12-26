@@ -49,12 +49,12 @@ public class HeadquartersReadService {
     record Dataset(String table, String columns, String joins, String keyword, String date, String extra) { }
     static final Map<String,Dataset> DATASETS = Map.of(
         "customers",new Dataset("fr_customer", """
-            r.id::text AS id,r.name,r.phone,r.wechat,r.source,r.status,r.summary,
+            r.id::text AS id,r.name,r.phone,r.source,r.status,r.summary,
             r.province,r.city,r.district,r.town,r.village,r.address_detail AS "addressDetail",
             r.owner_user_id::text AS "ownerUserId",u.nickname AS "ownerName",r.team_id::text AS "teamId",
             r.next_visit_date AS "nextVisitDate",r.last_follow_at AS "lastFollowAt",r.create_time AS "createTime",r.update_time AS "updateTime"
             """," LEFT JOIN system_users u ON u.id=r.owner_user_id AND u.tenant_id=:tenant AND u.deleted=0 ",
-            "concat_ws(' ',r.name,r.phone,r.wechat)","r.create_time::date","TRUE"),
+            "concat_ws(' ',r.name,r.phone)","r.create_time::date","TRUE"),
         "projects",new Dataset("fr_eng_project", """
             r.id::text AS id,r.name,r.customer_id::text AS "customerId",r.customer_name AS "customerName",r.phone,
             r.status,r.source_type AS "sourceType",r.city,r.area,r.floors,r.manager_user_id::text AS "managerUserId",
