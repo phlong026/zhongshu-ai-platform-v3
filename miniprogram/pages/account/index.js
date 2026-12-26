@@ -531,6 +531,11 @@ Page({
  },
  closeLoginConsent(){this.pendingConsentAction='';this.setData({consentOpen:false,consentChecked:false,consentDocument:'',error:''});},
  readLoginDocument(e){const document=e.currentTarget.dataset.document;if(['agreement','policy'].includes(document))this.setData({consentDocument:document});},
+ openPrivacyGuide(){
+  if(typeof wx.openPrivacyContract!=='function')return wx.showToast({title:'请升级客户端后查看指引',icon:'none'});
+  const fail=()=>wx.showToast({title:'指引暂时打不开，请稍后重试',icon:'none'});
+  try{wx.openPrivacyContract({fail});}catch{fail();}
+ },
  backToConsent(){this.setData({consentDocument:''});},
  togglePasswordVisibility(e){const keys={password:'passwordVisible',newPassword:'newPasswordVisible',confirmPassword:'confirmPasswordVisible'},key=keys[e.currentTarget.dataset.field];if(key)this.setData({[key]:!this.data[key]});},
  loginError(error,fallback){

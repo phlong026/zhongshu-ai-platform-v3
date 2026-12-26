@@ -1,15 +1,23 @@
 <template name="loginPrivacy">
-  <view class="card"><view class="heading">隐私政策</view><text class="hint">生效日期：2026-12-26　本政策适用于「众墅之家」小程序及配套服务（运营主体：湖北众墅之家展陈设计有限公司，下称"我们"）。</text></view>
-  <view wx:if="{{showAgreement}}" class="card"><button class="row" data-view="agreement" bindtap="go"><image class="row-icon" src="/pages/account/assets/account-agreement.jpg" mode="aspectFit"/><text class="grow">用户协议</text><text class="arrow">›</text></button></view>
+  <view class="card"><text class="hint">生效日期：2026-12-26　本政策适用于「众墅之家」小程序及配套服务（运营主体：湖北众墅之家展陈设计有限公司，下称"我们"）。</text></view>
+  <view class="card">
+    <button wx:if="{{showAgreement}}" class="row" data-view="agreement" bindtap="go"><image class="row-icon" src="/pages/account/assets/account-agreement.jpg" mode="aspectFit"/><text class="grow">用户协议</text><text class="arrow">›</text></button>
+    <button class="row" bindtap="openPrivacyGuide"><image class="row-icon" src="/pages/account/assets/access-lock.jpg" mode="aspectFit"/><text class="grow">查看小程序隐私保护指引</text><text class="arrow">›</text></button>
+  </view>
   <view class="card"><view class="heading">一、我们收集的信息</view>
     <text class="body-text">登录与个人资料。我们使用账号标识和登录凭证验证身份，密码不以明文保存。快捷登录需补充验证时，我们在你授权后使用手机号匹配并自动关联已开通的员工账号。也可使用账号密码登录。头像、昵称用于展示个人资料，姓名、公司及岗位用于识别工作身份。</text>
     <text class="body-text">业务办理。按岗位需要，你可录入客户姓名、联系电话、地址，上传现场照片、合同和收付款凭据，用于客户服务、项目交接、履约和对账。录入他人信息前，请确认有权提供。</text>
-    <text class="body-text">设备信息与操作日志用于保障服务安全、排查故障。</text></view>
+    <text class="body-text">充值企业积分时，使用订单号、金额和支付结果核对到账情况。设备信息与操作日志用于适配设备、保障服务安全和排查故障。</text></view>
   <view class="card"><view class="heading">二、设备权限与内容创作</view>
-    <text class="body-text">选择拍摄、上传或保存时，我们按需使用相机、相册和你选取的文件。点击粘贴时读取剪贴板以填入素材链接，点击复制时写入所选内容。拒绝相关权限仅影响对应功能。</text>
+    <text class="body-text">拍摄或上传时，按需使用相机、相册和你选取的文件。你可将图片保存到相册、下载或转发业务文件。转发前请核对接收人。</text>
+    <text class="body-text">点击粘贴时读取剪贴板以填入素材链接，点击复制时写入所选内容。点击拨打电话时，将所选客户的电话号码交给系统拨号。拒绝相关权限仅影响对应功能。</text>
     <text class="body-text">创作服务按需处理输入的链接、文案、图片、音频和视频，用于提取文案、改写或生成作品。制作数字人时，经单独确认后上传人物视频或声音样本，提取人脸形象或声音特征，用于生成口播。涉及他人须事先告知并取得其单独同意。不使用此功能无需提供样本。</text></view>
   <view class="card"><view class="heading">三、信息的共享与存储</view>
-    <text class="body-text">业务信息按任职权限供协作人员使用。腾讯云受托提供短信验证、境内对象存储和内容安全审核。使用内容创作时，按所选功能向受托的文案处理、语音及视频合成服务商发送完成任务所需的素材和参数。请勿在创作素材中包含无关的客户资料。</text>
+    <text class="body-text">业务信息按任职权限供协作人员使用。腾讯云受托提供短信验证、境内对象存储和内容安全审核。创作时，仅按你选择的功能发送所需素材和参数。请勿在素材中包含无关的客户资料。</text>
+    <text class="body-text">提取文案时，豆一豆（Diadi）解析你提交的视频分享链接。阿里云百炼（DashScope）通过音视频或其访问链接将语音转写为文字。</text>
+    <text class="body-text">改写文案时，DeepSeek 根据原文和你的创作要求生成或优化脚本。</text>
+    <text class="body-text">制作数字人时，HiFly 处理资源名称、人物视频或声音样本，用于制作分身或克隆声音。合成口播视频时，使用文案及所选分身、声音的标识。</text>
+    <text class="body-text">生成视频时，通过 Metaso 接入的 MiniMax-H3 处理你的描述、参考图、音频、视频和生成参数。</text>
     <text class="body-text">我们在实现相应用途所需的期限内保存信息。超过期限后依法删除或匿名化，法律法规另有要求的除外。</text></view>
   <view class="card"><view class="heading">四、你的权利</view>
     <text class="body-text">在“我的”查看和更正个人资料，在小程序设置中管理设备权限。你可通过下方联系方式申请查阅、更正、删除个人信息或撤回授权，包括数字人形象和声音的使用授权。</text>

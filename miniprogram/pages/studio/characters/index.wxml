@@ -44,7 +44,7 @@
         <button wx:if="{{cloneReceiptPending&&!cloneBusy&&!cloneRetry}}" class="outline-button" bindtap="replaceCloneFile">放弃本次，换一个文件</button>
         <button wx:if="{{cloneUploadId&&canReplayUpload}}" class="outline-button" bindtap="replayUpload" disabled="{{cloneBusy}}">{{cloneKind==='AVATAR'?'回放刚上传的视频':'试听刚上传的声音'}}</button>
         <view wx:if="{{!cloneRetry&&(cloneVideoPath||cloneAudioPath||cloneUploadId)&&!cloneReceiptPending}}" class="clone-consent">
-          <text class="resource-help">{{view==='avatar'?'将上传人物视频，提取人脸和形象特征，制作口播分身':'将上传声音样本，提取声音特征，克隆声音'}}，用于生成口播视频。</text>
+          <text class="resource-help">确认上传后，HiFly 将{{view==='avatar'?'从人物视频中提取人脸和形象特征，制作口播分身':'从声音样本中提取声音特征，克隆声音'}}，用于生成口播视频。</text>
           <checkbox-group bindchange="consent">
             <label class="consent-row"><checkbox value="authorized" checked="{{cloneConsented}}" disabled="{{cloneBusy}}" color="#824019"/><text>我同意上述处理。涉及他人时，我已告知对方上述用途并取得其单独同意。</text></label>
           </checkbox-group>
